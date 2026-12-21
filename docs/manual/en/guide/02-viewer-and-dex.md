@@ -35,8 +35,8 @@ Drag the Floating Box (`[≡]`) anywhere along the screen edges; it snaps neatly
 ## Quick Keys, S Pen, Mouse, and Hardware Keyboard
 
 - **Quick Keys bar**: Toggleable row for `Esc`, `Tab`, `Ctrl`, `Alt`, `Super`, `Ctrl+Alt+Del`, and function keys.
-- **S Pen / Stylus**: Supports hover cursor preview and side-button right-click on API 14+.
-- **Physical Mouse**: Supports wheel, middle/right buttons, and pointer capture (`requestPointerCapture`) on API 26+.
+- **S Pen / Stylus**: Supports hover cursor preview and side-button right-click on API 14+ (Android 4.0+).
+- **Physical Mouse**: Supports wheel, middle/right buttons, and pointer capture (`requestPointerCapture`) on API 26+ (Android 8.0+).
 - **Hardware Keyboard**: Translates keys to XT Set 1 scancodes, including Korean **Hangul (`한/영`)** and **Hanja (`한자`)** keys.
 
 ## Independent Margins for Phones, Tablets, and Samsung DeX

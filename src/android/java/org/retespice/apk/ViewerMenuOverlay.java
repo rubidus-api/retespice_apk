@@ -17,11 +17,11 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import org.retespice.core.InanisPalette;
+import org.retespice.core.AppPalette;
 import org.retespice.core.config.GlobalSettings;
 
 /**
- * Full-screen inanis-themed menu overlay:
+ * Full-screen document-themed menu overlay:
  * 1-column portrait scroll / 2-3 column dashboard on tablets and Samsung DeX.
  * Swallows every touch event while visible so taps never leak to the guest.
  */
@@ -52,7 +52,7 @@ final class ViewerMenuOverlay extends FrameLayout {
 
     ViewerMenuOverlay(
             Activity act,
-            InanisPalette pal,
+            AppPalette pal,
             SpiceSession session,
             String formFactor,
             boolean quickKeysVisible,
@@ -208,7 +208,7 @@ final class ViewerMenuOverlay extends FrameLayout {
     }
 
     private static void addScaleBtn(
-            Activity act, InanisPalette pal, LinearLayout row, SpiceSession session,
+            Activity act, AppPalette pal, LinearLayout row, SpiceSession session,
             final String mode, int labelRes, final Actions actions) {
         boolean active = mode.equals(session.settings.scaleMode);
         Button b = UiTheme.makeButton(act, pal, act.getString(labelRes), active ? 1 : 0);
@@ -223,7 +223,7 @@ final class ViewerMenuOverlay extends FrameLayout {
     }
 
     private static void addBtnPair(
-            Activity act, InanisPalette pal, LinearLayout parent,
+            Activity act, AppPalette pal, LinearLayout parent,
             String l1, int k1, final Runnable r1,
             String l2, int k2, final Runnable r2) {
         LinearLayout row = new LinearLayout(act);
@@ -257,7 +257,7 @@ final class ViewerMenuOverlay extends FrameLayout {
     }
 
     /** Shared Guest Setup Help (?) dialog callable from ConnectionsActivity and ViewerActivity. */
-    static void showGuestSetupHelpDialog(Activity act, InanisPalette pal) {
+    static void showGuestSetupHelpDialog(Activity act, AppPalette pal) {
         TextView tv = UiTheme.makeLabel(act, pal, act.getString(R.string.guest_help_body), false, 13, false);
         tv.setBackgroundColor(pal.bg);
         int p = UiTheme.dp(act, 14);
@@ -275,7 +275,7 @@ final class ViewerMenuOverlay extends FrameLayout {
     /** Independent D8 bar-guard tuner dialog with presets and live preview callback. */
     static void showMarginsTunerDialog(
             final Activity act,
-            final InanisPalette pal,
+            final AppPalette pal,
             final String formFactor,
             final GlobalSettings.FormFactorLayout fl,
             final Runnable onPreviewChanged,
@@ -379,7 +379,7 @@ final class ViewerMenuOverlay extends FrameLayout {
     }
 
     private static void addPreset(
-            Activity act, InanisPalette pal, LinearLayout row, int labelRes,
+            Activity act, AppPalette pal, LinearLayout row, int labelRes,
             final int top, final int bot, final int[] vals, final Runnable refresh) {
         Button b = UiTheme.makeButton(act, pal, act.getString(labelRes), 0);
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
@@ -399,7 +399,7 @@ final class ViewerMenuOverlay extends FrameLayout {
     }
 
     private static void addStepper(
-            Activity act, InanisPalette pal, LinearLayout row, String txt,
+            Activity act, AppPalette pal, LinearLayout row, String txt,
             final int idx, final int delta, final int[] vals, final Runnable refresh) {
         Button b = UiTheme.makeButton(act, pal, txt, 0);
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);

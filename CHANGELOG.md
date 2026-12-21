@@ -6,18 +6,27 @@ This project follows Keep a Changelog.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-21
+
+### Changed
+
+- Switched default light/dark theme palette from `inanis` to the neutral `document` palette (`#FAFAF8` / `#1A4F8A` light, `#121314` / `#8AB4E8` dark).
+- Updated app launcher icons to the `rete` series chili pepper (`#9B1B30`) plate with `RETE` wordmark and a hollow monitor + cursor glyph, plus API 26+ (Android 8.0+) adaptive icon and dedicated Android 13+ (API 33+) monochrome themed layer.
+- Cleaned documentation to remove device-specific model references, paired Android versions alongside API levels throughout, and shortened the `Slim 28/44` margins preset label so portrait buttons never clip.
+- Recaptured all documentation screenshots under the `document` palette.
+
 ## [0.1.0] - 2026-12-21
 
 ### Added
 
 - Pure-Java SPICE v2.2 protocol core (`src/core/`, zero `android.*`) with Main, Display, Inputs, Cursor, `vdagent`, Audio Playback, Audio Record, and WebDAV channels, plus unified `MSG_LIST` unwrapping and `SET_ACK`/`ACK`/`PING`/`PONG` handling.
-- Pure-Java image decoders: `BITMAP` (all 10 formats), `LZ_RGB`, `LZ_PLT`, `GLZ`, `ZLIB_GLZ_RGB`, `LZ4`, and `QUIC`, plus `BitmapFactory` JPEG/MJPEG and API 16+ `MediaCodec` H.264/VP9/VP8/HEVC video stream decoding with 3-failure auto-drop back to MJPEG.
-- Mobile-first and Samsung DeX UI built with `inanis` light/dark palette (system auto default with manual lock), Direct Touch and Touchpad modes, draggable edge-snapping Floating Box (`[≡]`), full-screen menu overlay (`Ctrl+Alt+M` / `Alt+F10`), RDP-style Floating Pan button (`[✥]`), Zoom Control Mode, Quick Keys bar, IME area exclusion, S Pen hover/side button, physical mouse (+ API 26+ `requestPointerCapture`), and XT Set 1 hardware keyboard (including Hangul/Hanja keys).
+- Pure-Java image decoders: `BITMAP` (all 10 formats), `LZ_RGB`, `LZ_PLT`, `GLZ`, `ZLIB_GLZ_RGB`, `LZ4`, and `QUIC`, plus `BitmapFactory` JPEG/MJPEG and API 16+ (Android 4.1+) `MediaCodec` H.264/VP9/VP8/HEVC video stream decoding with 3-failure auto-drop back to MJPEG.
+- Mobile-first and Samsung DeX UI built with `inanis` light/dark palette (system auto default with manual lock), Direct Touch and Touchpad modes, draggable edge-snapping Floating Box (`[≡]`), full-screen menu overlay (`Ctrl+Alt+M` / `Alt+F10`), RDP-style Floating Pan button (`[✥]`), Zoom Control Mode, Quick Keys bar, IME area exclusion, S Pen hover/side button, physical mouse (+ API 26+ / Android 8.0+ `requestPointerCapture`), and XT Set 1 hardware keyboard (including Hangul/Hanja keys).
 - Independent, composable per-form-factor (`phone_portrait`, `phone_landscape`, `tablet`, `dex_external`) `autoInsets`, `immersive`, and `extraGuard` (`top/bottom/left/right` dp) margins with live preview shading and post-margin `MONITORS_CONFIG` auto-resize.
 - `vdagent` support: debounced `MONITORS_CONFIG` auto-resize, manual `Redraw Guest Screen` (`-8px` bounce), clipboard sync policies with manual Paste -> Guest button, SAF file upload, and guest-to-host file receive (`off`/`ask`/`auto`, default `ask`).
-- Audio playback (`AudioTrack` S16 PCM API 9+, `MediaCodec` Opus API 21+), optional `AudioRecord` microphone capture (API 23+ runtime permission), and in-process HTTP/1.1 WebDAV server (`org.spice-space.webdav.0`) with read-only toggle.
+- Audio playback (`AudioTrack` S16 PCM API 9+ / Android 2.3+, `MediaCodec` Opus API 21+ / Android 5.0+), optional `AudioRecord` microphone capture (API 23+ / Android 6.0+ runtime permission), and in-process HTTP/1.1 WebDAV server (`org.spice-space.webdav.0`) with read-only toggle.
 - Line-preserving in-place `retespice.ini` persistence, RubraSpice `.ini` import/export, bilingual English/Korean strings (`values` and `values-ko`), and in-app Guest Setup Help (`?`).
-- SDK CLI-only reproducible single-dex build (`aapt2`, two-pass `javac`, `api-check.py` for `minSdk 9`, `d8`, `zipalign`, `apksigner`), plus pure-Java unit, loopback, HTTP/DAV, and soak test suites (`TestRunner`).
+- SDK CLI-only reproducible single-dex build (`aapt2`, two-pass `javac`, `api-check.py` for `minSdk 9` / Android 2.3, `d8`, `zipalign`, `apksigner`), plus pure-Java unit, loopback, HTTP/DAV, and soak test suites (`TestRunner`).
 
 ### Security
 

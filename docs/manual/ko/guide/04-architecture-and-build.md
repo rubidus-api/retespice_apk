@@ -4,8 +4,8 @@
 
 - **`src/core/java/org/retespice/core/`**: `android.*` 의존성이 전혀 없는 순수 Java SPICE v2.2 코어 — 프로토콜 프레이밍, RSA-OAEP-SHA1, TLS 래퍼, 코덱, 디스플레이 상태·예산, XT 스캔코드, 커서 상태, `vdagent`, 비디오 협상, 오디오 상태 머신, HTTP/1.1 WebDAV 서버, INI 저장, 인증서 핀 저장소, 메모리 링 로그.
 - **`vendor/reteget_tls/`**: 읽기 전용 순수 Java TLS 1.3/1.2 구현(`org.reteget.core.tls`)과 내장 루트 인증서(`src/android/res/raw/trusted_roots.pem`).
-- **`src/android/java-modern/`**: `android-34` 기준 1패스 컴파일되는 API 20–34 헬퍼(인셋, immersive, 포인터 캡처, SAF, `MediaCodec`, 클립보드, Opus, 런타임 권한).
-- **`src/android/java/`**: `android-19` 기준 2패스 컴파일 후 `api-check.py`로 `minSdk 9` 안전성을 검증하는 UI 및 엔진.
+- **`src/android/java-modern/`**: `android-34` (Android 14) 기준 1패스 컴파일되는 API 20–34 (Android 4.4W–14) 헬퍼(인셋, immersive, 포인터 캡처, SAF, `MediaCodec`, 클립보드, Opus, 런타임 권한).
+- **`src/android/java/`**: `android-19` (Android 4.4) 기준 2패스 컴파일 후 `api-check.py`로 `minSdk 9` (Android 2.3) 안전성을 검증하는 UI 및 엔진.
 - **`tests/core/`**: 독립 JVM 단위·코덱·루프백 SPICE·WebDAV·소크 테스트(`TestRunner`).
 
 ## 재현 가능한 Zero-Gradle 빌드
@@ -14,7 +14,7 @@ JDK와 Android SDK CLI 도구(`aapt2`, `javac`, `d8`, `zipalign`, `apksigner`)�
 
 ```sh
 sh scripts/test.sh                 # 순수 Java 단위·코덱·루프백·소크 테스트 450개 실행
-sh scripts/build.sh                # 2-pass javac, api-check (minSdk 9), 단일 dex 디버그 APK
+sh scripts/build.sh                # 2-pass javac, api-check (minSdk 9 / Android 2.3), 단일 dex 디버그 APK
 sh scripts/build.sh --unsigned     # 재현성 검증용 미서명 결정적 APK 빌드
 ```
 

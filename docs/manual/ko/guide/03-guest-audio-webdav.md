@@ -21,8 +21,8 @@
 
 ## 오디오 재생과 마이크
 
-- **재생**: API 9+ `AudioTrack` S16 PCM을 기본 지원하며 API 21+에서는 `MediaCodec` Opus 디코딩을 지원합니다.
-- **녹음(선택)**: API 23+ 런타임 권한 요청과 함께 `AudioRecord` 마이크 입력을 지원합니다.
+- **재생**: API 9+ (Android 2.3+) `AudioTrack` S16 PCM을 기본 지원하며 API 21+ (Android 5.0+)에서는 `MediaCodec` Opus 디코딩을 지원합니다.
+- **녹음(선택)**: API 23+ (Android 6.0+) 런타임 권한 요청과 함께 `AudioRecord` 마이크 입력을 지원합니다.
 - 별도의 네이티브 라이브러리 없이 음소거와 볼륨 조절이 가능합니다.
 
 ## 공유 폴더 (WebDAV)
@@ -40,6 +40,6 @@ ReteSpice는 다음 클린룸 순수 Java 디코더를 내장합니다.
 - `BITMAP` (10종 포맷 전부)
 - `LZ_RGB`, `LZ_PLT`, `GLZ`, `ZLIB_GLZ_RGB`, `LZ4`, `QUIC`
 - Android `BitmapFactory` 기반 JPEG/MJPEG
-- API 16+ Android `MediaCodec` 기반 비디오 스트림(`H.264`, `VP9`, `VP8`, `HEVC`)
+- API 16+ (Android 4.1+) Android `MediaCodec` 기반 비디오 스트림(`H.264`, `VP9`, `VP8`, `HEVC`)
 
 비디오 스트림에서 0프레임 오류가 3회 연속 발생하면 자동으로 MJPEG로 폴백해 세션이 끊기지 않도록 유지하며, 서버 GStreamer 판정 결과는 세션 로그에 기록됩니다.

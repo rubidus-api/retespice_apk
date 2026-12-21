@@ -2,10 +2,12 @@
 package org.retespice.core;
 
 /**
- * Inanis palette tokens (ARGB hex) for light and dark themes.
+ * Color palette tokens (ARGB hex) for light and dark themes.
+ * Defaults to the neutral {@code document} palette (LIGHT / DARK);
+ * {@code inanis} values remain available as secondary constants.
  * Zero android.* dependencies so core tests verify contrast/distinctness on JVM.
  */
-public final class InanisPalette {
+public final class AppPalette {
 
     public static final int VIEWER_CANVAS = 0xFF121418;
 
@@ -25,7 +27,23 @@ public final class InanisPalette {
     public final int danger;
     public final int ok;
 
-    public static final InanisPalette LIGHT = new InanisPalette(
+    public static final AppPalette DOCUMENT_LIGHT = new AppPalette(
+            0xFFFAFAF8, 0xFFF2F2F0, 0xFFE6E6E3,
+            0xFF141414, 0xFF555555,
+            0xFFC9C9C9, 0xFF8A8A8A,
+            0xFF1A4F8A, 0xFFFFFFFF, 0xFF96530F,
+            0xFFF2B04A, 0xFF2B1D00, 0xFF855400,
+            0xFF9B1B30, 0xFF1D6E37);
+
+    public static final AppPalette DOCUMENT_DARK = new AppPalette(
+            0xFF121314, 0xFF1C1E20, 0xFF2A2C2F,
+            0xFFE8E8E8, 0xFFA6A6A6,
+            0xFF3A3D40, 0xFF75787C,
+            0xFF8AB4E8, 0xFF121314, 0xFFD4883B,
+            0xFFF2B04A, 0xFF121314, 0xFFF2B04A,
+            0xFFF07A8C, 0xFF7BCB95);
+
+    public static final AppPalette INANIS_LIGHT = new AppPalette(
             0xFFF8F6FB, 0xFFEEEAF4, 0xFFE0D8EC,
             0xFF221E2C, 0xFF595066,
             0xFFCEC5DB, 0xFF937FB0,
@@ -33,7 +51,7 @@ public final class InanisPalette {
             0xFFF2B04A, 0xFF2B1D00, 0xFF855400,
             0xFF9B1B30, 0xFF1D6E37);
 
-    public static final InanisPalette DARK = new InanisPalette(
+    public static final AppPalette INANIS_DARK = new AppPalette(
             0xFF1B1822, 0xFF231F2C, 0xFF332C40,
             0xFFE6E1EE, 0xFFAAA1B8,
             0xFF3E3650, 0xFF726393,
@@ -41,7 +59,10 @@ public final class InanisPalette {
             0xFFF2B04A, 0xFF1B1822, 0xFFF2B04A,
             0xFFF07A8C, 0xFF7BCB95);
 
-    private InanisPalette(
+    public static final AppPalette LIGHT = DOCUMENT_LIGHT;
+    public static final AppPalette DARK = DOCUMENT_DARK;
+
+    private AppPalette(
             int bg, int bg2, int bg3,
             int fg, int muted,
             int line, int lineStrong,
@@ -65,7 +86,7 @@ public final class InanisPalette {
         this.ok = ok;
     }
 
-    public static InanisPalette resolve(ThemeMode mode, boolean systemDark) {
+    public static AppPalette resolve(ThemeMode mode, boolean systemDark) {
         if (mode == ThemeMode.DARK) return DARK;
         if (mode == ThemeMode.LIGHT) return LIGHT;
         return systemDark ? DARK : LIGHT;

@@ -37,7 +37,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import org.retespice.core.InanisPalette;
+import org.retespice.core.AppPalette;
 import org.retespice.core.ViewportMath;
 import org.retespice.core.config.GlobalSettings;
 import org.retespice.core.cursor.CursorState;
@@ -75,7 +75,7 @@ public class ViewerActivity extends Activity implements
     private boolean imeGuard;
     private boolean marginPreviewActive;
 
-    private InanisPalette pal;
+    private AppPalette pal;
     private ViewerTouchController touchController;
     private final Handler handler = new Handler();
     private final Paint drawPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
@@ -151,7 +151,7 @@ public class ViewerActivity extends Activity implements
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         if (session == null) return;
-        pal = InanisPalette.resolve(session.settings.themeMode, isSystemDark());
+        pal = AppPalette.resolve(session.settings.themeMode, isSystemDark());
         if (floatingBox != null) floatingBox.setPalette(pal);
         if (panButton != null) panButton.setPalette(pal);
         applyImmersiveForCurrentFormFactor();
@@ -226,7 +226,7 @@ public class ViewerActivity extends Activity implements
     }
 
     private void buildUi() {
-        pal = InanisPalette.resolve(session.settings.themeMode, isSystemDark());
+        pal = AppPalette.resolve(session.settings.themeMode, isSystemDark());
         root = new FrameLayout(this);
         root.setBackgroundColor(CANVAS_BG);
 

@@ -21,8 +21,8 @@ Choose your clipboard policy in **Settings** (`bidirectional`, `host_to_guest`, 
 
 ## Audio Playback and Microphone
 
-- **Playback**: Uses `AudioTrack` S16 PCM on API 9+ and adds `MediaCodec` Opus decoding on API 21+.
-- **Record (optional)**: Uses `AudioRecord` microphone capture with runtime permission prompt on API 23+.
+- **Playback**: Uses `AudioTrack` S16 PCM on API 9+ (Android 2.3+) and adds `MediaCodec` Opus decoding on API 21+ (Android 5.0+).
+- **Record (optional)**: Uses `AudioRecord` microphone capture with runtime permission prompt on API 23+ (Android 6.0+).
 - Both channels expose mute and gain controls without requiring external native libraries.
 
 ## Shared Folder (WebDAV)
@@ -40,6 +40,6 @@ ReteSpice includes clean-room pure-Java decoders for:
 - `BITMAP` (all 10 SPICE bitmap formats)
 - `LZ_RGB`, `LZ_PLT`, `GLZ`, `ZLIB_GLZ_RGB`, `LZ4`, and `QUIC`
 - JPEG/MJPEG via Android `BitmapFactory`
-- Video streams (`H.264`, `VP9`, `VP8`, `HEVC`) via Android `MediaCodec` on API 16+
+- Video streams (`H.264`, `VP9`, `VP8`, `HEVC`) via Android `MediaCodec` on API 16+ (Android 4.1+)
 
 If a video stream reports 3 consecutive zero-frame failures, ReteSpice automatically drops back to MJPEG so the session stays usable. Server GStreamer capability verdicts are recorded in the session log.

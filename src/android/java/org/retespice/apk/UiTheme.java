@@ -12,10 +12,10 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import org.retespice.core.InanisPalette;
+import org.retespice.core.AppPalette;
 
 /**
- * Lightweight inanis palette widget helpers (API 9 safe, uses setBackgroundDrawable).
+ * Lightweight document palette widget helpers (API 9 safe, uses setBackgroundDrawable).
  * Crisp flat borders, >= 40dp visible height, >= 44dp hit target, zero heavy shadows.
  */
 final class UiTheme {
@@ -50,7 +50,7 @@ final class UiTheme {
         return sld;
     }
 
-    static Button makeButton(Context ctx, InanisPalette pal, String text, int kind) {
+    static Button makeButton(Context ctx, AppPalette pal, String text, int kind) {
         // kind: 0=normal, 1=accent(primary), 2=danger
         Button b = new Button(ctx);
         b.setText(text);
@@ -75,7 +75,7 @@ final class UiTheme {
         return b;
     }
 
-    static EditText makeEdit(Context ctx, InanisPalette pal, String hint, String value) {
+    static EditText makeEdit(Context ctx, AppPalette pal, String hint, String value) {
         EditText e = new EditText(ctx);
         e.setHint(hint);
         if (value != null) e.setText(value);
@@ -89,7 +89,7 @@ final class UiTheme {
         return e;
     }
 
-    static TextView makeLabel(Context ctx, InanisPalette pal, String text, boolean muted, int sp, boolean bold) {
+    static TextView makeLabel(Context ctx, AppPalette pal, String text, boolean muted, int sp, boolean bold) {
         TextView tv = new TextView(ctx);
         tv.setText(text);
         tv.setTextColor(muted ? pal.muted : pal.fg);
@@ -98,7 +98,7 @@ final class UiTheme {
         return tv;
     }
 
-    static LinearLayout makeCard(Context ctx, InanisPalette pal) {
+    static LinearLayout makeCard(Context ctx, AppPalette pal) {
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.VERTICAL);
         int p = dp(ctx, 10);

@@ -6,18 +6,18 @@ ReteSpice는 안드로이드 프레임워크만 사용해 순수 Java로 작성�
 
 | 단계 | API 범위 | 비고 |
 | --- | --- | --- |
-| 노력 목표 하한 | API 9–15 | 순수 Java TLS 1.3/1.2, 소프트웨어 디코더 + `BitmapFactory`, `AudioTrack` PCM, `RGB_565` 티어 옵션 |
-| 과도기 지원 | API 16–20 | `MediaCodec` H.264/VP8, 호버/스타일러스, `IMMERSIVE_STICKY`, SAF 파일 선택 추가 |
-| 최소 보장 기준 | API 21–25 | 갤럭시탭A 9.7 (`SM-T550` / `SM-P550`): 전체 기준선 (`ARGB_8888`, Opus, `WindowInsets`) |
-| 최신 및 DeX | API 26–36 (`targetSdk 28`) | 포인터 캡처, 컷아웃, 삼성 DeX 여백 가드 및 keep-alive 힌트 |
+| 노력 목표 하한 | API 9–15 (Android 2.3–4.0) | 순수 Java TLS 1.3/1.2, 소프트웨어 디코더 + `BitmapFactory`, `AudioTrack` PCM, `RGB_565` 티어 옵션 |
+| 과도기 지원 | API 16–20 (Android 4.1–4.4) | `MediaCodec` H.264/VP8, 호버/스타일러스, `IMMERSIVE_STICKY`, SAF 파일 선택 추가 |
+| 최소 보장 기준 | API 21–25 (Android 5.0–7.1) | 전체 기준선 (`ARGB_8888`, Opus, `WindowInsets`) |
+| 최신 및 DeX | API 26–36 (Android 8.0–16, `targetSdk 28` / Android 9) | 포인터 캡처, 컷아웃, 삼성 DeX 여백 가드 및 keep-alive 힌트 |
 
 ## 설치
 
-[GitHub Releases](https://github.com/rubidus-api/retespice_apk/releases) 페이지에서 `retespice-0.1.0.apk`를 내려받아(필요 시 `SHA256SUMS`로 체크섬 검증) 기기에 설치하세요. 별도의 라이브러리나 서비스가 필요하지 않습니다.
+[GitHub Releases](https://github.com/rubidus-api/retespice_apk/releases) 페이지에서 `retespice-0.1.1.apk`를 내려받아(필요 시 `SHA256SUMS`로 체크섬 검증) 기기에 설치하세요. 별도의 라이브러리나 서비스가 필요하지 않습니다.
 
 ## 접속 화면
 
-앱을 실행하면 플랫 `inanis` 팔레트가 적용된 **접속 목록** 화면이 열립니다. 기본 테마는 시스템 라이트/다크 설정을 자동 추종(`SYSTEM`)하며, **설정**에서 `LIGHT` 또는 `DARK`로 고정할 수 있습니다.
+앱을 실행하면 플랫 `document` 팔레트가 적용된 **접속 목록** 화면이 열립니다. 기본 테마는 시스템 라이트/다크 설정을 자동 추종(`SYSTEM`)하며, **설정**에서 `LIGHT` 또는 `DARK`로 고정할 수 있습니다.
 
 ![다크 모드 ReteSpice 접속 목록 화면](../../../../docs/screenshots/connections-dark.png)
 

@@ -92,7 +92,7 @@ public final class TestRunner {
     }
 
     private static void testVersion() {
-        checkEq("Version.displayTitle", "ReteSpice 0.1.0", Version.displayTitle());
+        checkEq("Version.displayTitle", "ReteSpice 0.1.1", Version.displayTitle());
     }
 
     private static void testThemeMode() {
@@ -104,13 +104,21 @@ public final class TestRunner {
     }
 
     private static void testPalette() {
-        check("LIGHT opaque bg", (InanisPalette.LIGHT.bg & 0xFF000000) == 0xFF000000);
-        check("DARK opaque bg", (InanisPalette.DARK.bg & 0xFF000000) == 0xFF000000);
-        check("LIGHT != DARK bg", InanisPalette.LIGHT.bg != InanisPalette.DARK.bg);
-        checkEq("resolve SYSTEM light", InanisPalette.LIGHT, InanisPalette.resolve(ThemeMode.SYSTEM, false));
-        checkEq("resolve SYSTEM dark", InanisPalette.DARK, InanisPalette.resolve(ThemeMode.SYSTEM, true));
-        checkEq("resolve LIGHT ignores dark", InanisPalette.LIGHT, InanisPalette.resolve(ThemeMode.LIGHT, true));
-        checkEq("resolve DARK ignores light", InanisPalette.DARK, InanisPalette.resolve(ThemeMode.DARK, false));
+        check("LIGHT opaque bg", (AppPalette.LIGHT.bg & 0xFF000000) == 0xFF000000);
+        check("DARK opaque bg", (AppPalette.DARK.bg & 0xFF000000) == 0xFF000000);
+        check("LIGHT != DARK bg", AppPalette.LIGHT.bg != AppPalette.DARK.bg);
+        checkEq("default LIGHT is document", AppPalette.DOCUMENT_LIGHT, AppPalette.LIGHT);
+        checkEq("default DARK is document", AppPalette.DOCUMENT_DARK, AppPalette.DARK);
+        checkEq("document LIGHT bg", 0xFFFAFAF8, AppPalette.LIGHT.bg);
+        checkEq("document LIGHT accent", 0xFF1A4F8A, AppPalette.LIGHT.accent);
+        checkEq("document DARK bg", 0xFF121314, AppPalette.DARK.bg);
+        checkEq("document DARK accent", 0xFF8AB4E8, AppPalette.DARK.accent);
+        checkEq("document DARK accentFg == bg", AppPalette.DARK.bg, AppPalette.DARK.accentFg);
+        check("inanis LIGHT != document LIGHT", AppPalette.INANIS_LIGHT.bg != AppPalette.DOCUMENT_LIGHT.bg);
+        checkEq("resolve SYSTEM light", AppPalette.LIGHT, AppPalette.resolve(ThemeMode.SYSTEM, false));
+        checkEq("resolve SYSTEM dark", AppPalette.DARK, AppPalette.resolve(ThemeMode.SYSTEM, true));
+        checkEq("resolve LIGHT ignores dark", AppPalette.LIGHT, AppPalette.resolve(ThemeMode.LIGHT, true));
+        checkEq("resolve DARK ignores light", AppPalette.DARK, AppPalette.resolve(ThemeMode.DARK, false));
     }
 
     private static void testViewportDexAdditive() {

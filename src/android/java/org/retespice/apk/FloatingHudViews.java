@@ -14,11 +14,11 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import org.retespice.core.InanisPalette;
+import org.retespice.core.AppPalette;
 import org.retespice.core.input.XtScancode;
 
 /**
- * Lightweight inanis palette HUD views (API 9 safe, flat lines + L-brackets, zero heavy shadows).
+ * Lightweight document palette HUD views (API 9 safe, flat lines + L-brackets, zero heavy shadows).
  * All controls always accept direct finger touch even when Touchpad Mode is active (D6/D7).
  */
 final class FloatingHudViews {
@@ -39,7 +39,7 @@ final class FloatingHudViews {
             void onDragEnd();
         }
 
-        private InanisPalette pal;
+        private AppPalette pal;
         private final Callback cb;
         private final Paint paint = new Paint();
         private final int insetPx;
@@ -49,7 +49,7 @@ final class FloatingHudViews {
         private float downRawX, downRawY, lastRawX, lastRawY;
         private boolean dragging;
 
-        FloatingBoxView(Context ctx, InanisPalette pal, Callback cb) {
+        FloatingBoxView(Context ctx, AppPalette pal, Callback cb) {
             super(ctx);
             this.pal = pal;
             this.cb = cb;
@@ -59,7 +59,7 @@ final class FloatingHudViews {
             setContentDescription("Menu");
         }
 
-        void setPalette(InanisPalette p) {
+        void setPalette(AppPalette p) {
             this.pal = p;
             invalidate();
         }
@@ -158,7 +158,7 @@ final class FloatingHudViews {
             void onPanDelta(float dx, float dy);
         }
 
-        private InanisPalette pal;
+        private AppPalette pal;
         private final Callback cb;
         private final Paint paint = new Paint();
         private final int insetPx;
@@ -166,7 +166,7 @@ final class FloatingHudViews {
         private boolean pressed;
         private float lastRawX, lastRawY;
 
-        PanButtonView(Context ctx, InanisPalette pal, Callback cb) {
+        PanButtonView(Context ctx, AppPalette pal, Callback cb) {
             super(ctx);
             this.pal = pal;
             this.cb = cb;
@@ -175,7 +175,7 @@ final class FloatingHudViews {
             setContentDescription("Pan");
         }
 
-        void setPalette(InanisPalette p) {
+        void setPalette(AppPalette p) {
             this.pal = p;
             invalidate();
         }
@@ -246,7 +246,7 @@ final class FloatingHudViews {
 
     /** Zoom Control HUD bar: [-] 150% [+] [1:1] [Fit] [Done]. */
     static LinearLayout makeZoomHud(
-            Context ctx, InanisPalette pal,
+            Context ctx, AppPalette pal,
             final Runnable onMinus, final Runnable onPlus,
             final Runnable onOneToOne, final Runnable onFit, final Runnable onDone,
             TextView[] outPctLabel) {
@@ -281,7 +281,7 @@ final class FloatingHudViews {
 
     /** Optional compact Quick Keys strip (Esc / Tab / Ctrl / Alt / Win / Arrows / Keyboard). */
     static LinearLayout makeQuickKeysBar(
-            final Context ctx, final InanisPalette pal,
+            final Context ctx, final AppPalette pal,
             final SpiceSession session, final Runnable onToggleKeyboard) {
         LinearLayout bar = new LinearLayout(ctx);
         bar.setOrientation(LinearLayout.HORIZONTAL);
@@ -307,7 +307,7 @@ final class FloatingHudViews {
     }
 
     private static void addTapKey(
-            Context ctx, LinearLayout bar, InanisPalette pal, String label, final int xt,
+            Context ctx, LinearLayout bar, AppPalette pal, String label, final int xt,
             final SpiceSession session) {
         Button b = hudBtn(ctx, pal, label, 0, new Runnable() {
             @Override public void run() {
@@ -319,7 +319,7 @@ final class FloatingHudViews {
     }
 
     private static void addStickyKey(
-            final Context ctx, LinearLayout bar, final InanisPalette pal, String label,
+            final Context ctx, LinearLayout bar, final AppPalette pal, String label,
             final int xt, final boolean[] state, final int idx, final SpiceSession session) {
         final Button b = UiTheme.makeButton(ctx, pal, label, 0);
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
@@ -341,7 +341,7 @@ final class FloatingHudViews {
         bar.addView(gap(ctx, 4));
     }
 
-    private static Button hudBtn(Context ctx, InanisPalette pal, String text, int kind, final Runnable r) {
+    private static Button hudBtn(Context ctx, AppPalette pal, String text, int kind, final Runnable r) {
         Button b = UiTheme.makeButton(ctx, pal, text, kind);
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         b.setPadding(UiTheme.dp(ctx, 8), 0, UiTheme.dp(ctx, 8), 0);

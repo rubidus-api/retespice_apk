@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Chili pepper (#9B1B30) plate shared across the rete family launcher icons. -->
+    <color name="ic_launcher_background">#FF9B1B30</color>
+</resources>

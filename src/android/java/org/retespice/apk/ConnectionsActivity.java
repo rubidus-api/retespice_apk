@@ -41,7 +41,7 @@ import java.util.Set;
 import org.reteget.core.tls.CertificatePolicy;
 import org.reteget.core.tls.TlsConnection;
 import org.reteget.core.tls.X509Cert;
-import org.retespice.core.InanisPalette;
+import org.retespice.core.AppPalette;
 import org.retespice.core.ThemeMode;
 import org.retespice.core.Version;
 import org.retespice.core.config.ConfigStore;
@@ -88,7 +88,7 @@ public class ConnectionsActivity extends Activity {
     private CheckBox wideChkTls;
     private String wideDraftWg = "";
 
-    private InanisPalette pal;
+    private AppPalette pal;
     private boolean caPickerTargetWide;
     private EditText activeCaField;
 
@@ -215,7 +215,7 @@ public class ConnectionsActivity extends Activity {
     }
 
     private void buildUi() {
-        pal = InanisPalette.resolve(settings.themeMode, isSystemDark());
+        pal = AppPalette.resolve(settings.themeMode, isSystemDark());
         int pad = UiTheme.dp(this, 10);
         int gap = UiTheme.dp(this, 8);
 

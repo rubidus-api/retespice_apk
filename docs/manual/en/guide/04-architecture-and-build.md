@@ -4,8 +4,8 @@
 
 - **`src/core/java/org/retespice/core/`**: Pure-Java SPICE v2.2 core with zero `android.*` dependencies — protocol framing, RSA-OAEP-SHA1, TLS wrapper, codecs, display state/budget, XT scancodes, cursor state, `vdagent`, video negotiation, audio FSM, HTTP/1.1 WebDAV server, INI persistence, certificate pin store, and in-memory log ring.
 - **`vendor/reteget_tls/`**: Read-only pure-Java TLS 1.3/1.2 implementation (`org.reteget.core.tls`) paired with bundled root certificates (`src/android/res/raw/trusted_roots.pem`).
-- **`src/android/java-modern/`**: API 20–34 helpers compiled in pass 1 against `android-34` (window insets, immersive mode, pointer capture, SAF, `MediaCodec`, clipboard, Opus, runtime permissions).
-- **`src/android/java/`**: Floor-safe UI and engines compiled in pass 2 against `android-19` and checked against `minSdk 9` with `api-check.py`.
+- **`src/android/java-modern/`**: API 20–34 (Android 4.4W–14) helpers compiled in pass 1 against `android-34` (Android 14) (window insets, immersive mode, pointer capture, SAF, `MediaCodec`, clipboard, Opus, runtime permissions).
+- **`src/android/java/`**: Floor-safe UI and engines compiled in pass 2 against `android-19` (Android 4.4) and checked against `minSdk 9` (Android 2.3) with `api-check.py`.
 - **`tests/core/`**: Standalone JVM unit, codec, loopback SPICE, WebDAV, and soak test suite (`TestRunner`).
 
 ## Reproducible Zero-Gradle Build
@@ -14,7 +14,7 @@ ReteSpice requires only a JDK and Android SDK command-line tools (`aapt2`, `java
 
 ```sh
 sh scripts/test.sh                 # Run 450 pure-Java unit, codec, loopback & soak tests
-sh scripts/build.sh                # Two-pass javac, api-check (minSdk 9), single-dex debug APK
+sh scripts/build.sh                # Two-pass javac, api-check (minSdk 9 / Android 2.3), single-dex debug APK
 sh scripts/build.sh --unsigned     # Deterministic unsigned APK for reproducibility verification
 ```
 

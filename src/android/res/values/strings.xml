@@ -146,7 +146,7 @@
     <string name="margins_immersive">Immersive Mode (hide bars)</string>
     <string name="margins_preset_dex">DeX 40/52</string>
     <string name="margins_preset_bottom">Bottom 0/56</string>
-    <string name="margins_preset_compact">Compact 28/44</string>
+    <string name="margins_preset_compact">Slim 28/44</string>
     <string name="margins_preset_none">None 0/0</string>
     <string name="margins_top_fmt">Top: %1$d dp</string>
     <string name="margins_bottom_fmt">Bottom: %1$d dp</string>

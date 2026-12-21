@@ -6,18 +6,18 @@ ReteSpice is a standalone, MIT-licensed SPICE v2.2 client for Android written in
 
 | Tier | API Range | Notes |
 | --- | --- | --- |
-| Best-effort floor | API 9–15 | Pure-Java TLS 1.3/1.2, software decoders + `BitmapFactory`, `AudioTrack` PCM, `RGB_565` tier option |
-| Transitional | API 16–20 | Adds `MediaCodec` H.264/VP8, hover/stylus events, `IMMERSIVE_STICKY`, and SAF document picker |
-| Primary minimum baseline | API 21–25 | Galaxy Tab A 9.7 (`SM-T550` / `SM-P550`): full baseline (`ARGB_8888`, Opus, `WindowInsets`) |
-| Modern & DeX | API 26–36 (`targetSdk 28`) | Pointer capture, display cutouts, Samsung DeX guard margins, and keep-alive hints |
+| Best-effort floor | API 9–15 (Android 2.3–4.0) | Pure-Java TLS 1.3/1.2, software decoders + `BitmapFactory`, `AudioTrack` PCM, `RGB_565` tier option |
+| Transitional | API 16–20 (Android 4.1–4.4) | Adds `MediaCodec` H.264/VP8, hover/stylus events, `IMMERSIVE_STICKY`, and SAF document picker |
+| Primary minimum baseline | API 21–25 (Android 5.0–7.1) | Full baseline (`ARGB_8888`, Opus, `WindowInsets`) |
+| Modern & DeX | API 26–36 (Android 8.0–16, `targetSdk 28` / Android 9) | Pointer capture, display cutouts, Samsung DeX guard margins, and keep-alive hints |
 
 ## Installing
 
-Download `retespice-0.1.0.apk` from the [GitHub Releases](https://github.com/rubidus-api/retespice_apk/releases) page, verify its checksum against `SHA256SUMS` if desired, and install it on your device. No separate libraries or services are required.
+Download `retespice-0.1.1.apk` from the [GitHub Releases](https://github.com/rubidus-api/retespice_apk/releases) page, verify its checksum against `SHA256SUMS` if desired, and install it on your device. No separate libraries or services are required.
 
 ## Connections Screen
 
-When ReteSpice launches, it opens the **Connections** screen styled with the flat `inanis` palette. By default the theme follows the system light/dark setting (`SYSTEM`), and you can lock it to `LIGHT` or `DARK` in **Settings**.
+When ReteSpice launches, it opens the **Connections** screen styled with the flat `document` palette. By default the theme follows the system light/dark setting (`SYSTEM`), and you can lock it to `LIGHT` or `DARK` in **Settings**.
 
 ![ReteSpice Connections screen in dark mode](../../../../docs/screenshots/connections-dark.png)
 
