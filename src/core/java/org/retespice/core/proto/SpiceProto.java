@@ -475,6 +475,24 @@ public final class SpiceProto {
         }
     }
 
+    public static String imageTypeName(int type) {
+        switch (type) {
+            case IMAGE_TYPE_BITMAP: return "BITMAP";
+            case IMAGE_TYPE_QUIC: return "QUIC";
+            case IMAGE_TYPE_LZ_PLT: return "LZ_PLT";
+            case IMAGE_TYPE_LZ_RGB: return "LZ_RGB";
+            case IMAGE_TYPE_GLZ_RGB: return "GLZ_RGB";
+            case IMAGE_TYPE_FROM_CACHE: return "FROM_CACHE";
+            case IMAGE_TYPE_SURFACE: return "SURFACE";
+            case IMAGE_TYPE_JPEG: return "JPEG";
+            case IMAGE_TYPE_FROM_CACHE_LOSSLESS: return "FROM_CACHE_LOSSLESS";
+            case IMAGE_TYPE_ZLIB_GLZ_RGB: return "ZLIB_GLZ_RGB";
+            case IMAGE_TYPE_JPEG_ALPHA: return "JPEG_ALPHA";
+            case IMAGE_TYPE_LZ4: return "LZ4";
+            default: return "IMG(" + type + ")";
+        }
+    }
+
     public static String channelTypeName(int type) {
         switch (type) {
             case CH_MAIN: return "main";

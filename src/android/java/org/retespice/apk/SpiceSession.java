@@ -149,6 +149,7 @@ final class SpiceSession implements Closeable {
     private int videoPreferredFirst;
     private volatile VideoNegotiator.Verdict videoVerdict = VideoNegotiator.Verdict.NONE;
     private volatile int lastJudgedStreamCodec;
+    private int displayDecodeErrCount;
 
     /* vdagent state */
     private final Object agentLock = new Object();
@@ -1045,10 +1046,18 @@ final class SpiceSession implements Closeable {
                                 checkVideoNegotiation();
                             }
                         } catch (CodecException ex) {
-                            logRing.append("Display decode error (" + CodecException.codeName(ex.code)
-                                    + ") msg=" + type + ": " + ex.getMessage());
-                            if (ex.code == CodecException.OVERFLOW || ex.code == CodecException.OUT_OF_BOUNDS) {
-                                throw new IOException("Display error: " + ex.getMessage(), ex);
+                            int imgType;
+                            synchronized (display.lock) {
+                                imgType = display.stats.lastErrorImgType;
+                            }
+                            displayDecodeErrCount++;
+                            if (displayDecodeErrCount <= 16 || (displayDecodeErrCount % 64) == 0) {
+                                logRing.append("Display decode error #" + displayDecodeErrCount
+                                        + " (" + CodecException.codeName(ex.code) + ") msg=" + type
+                                        + (imgType != 0xFF
+                                                ? (" img=" + SpiceProto.imageTypeName(imgType) + "(" + imgType + ")")
+                                                : "")
+                                        + ": " + ex.getMessage());
                             }
                         }
                     }

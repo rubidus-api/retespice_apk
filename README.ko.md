@@ -1,4 +1,4 @@
-**한국어** | [English](README.md) · [Pages](https://rubidus-api.github.io/retespice_apk/ko/) · [Releases](https://github.com/rubidus-api/retespice_apk/releases) · [APK v0.1.1](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.1/retespice-0.1.1.apk) · [매뉴얼](https://rubidus-api.github.io/retespice_apk/ko/manual/) · [PDF(ko)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.1/retespice-manual-0.1.1-ko.pdf) · [PDF(en)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.1/retespice-manual-0.1.1-en.pdf)
+**한국어** | [English](README.md) · [Pages](https://rubidus-api.github.io/retespice_apk/ko/) · [Releases](https://github.com/rubidus-api/retespice_apk/releases) · [APK v0.1.2](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.2/retespice-0.1.2.apk) · [매뉴얼](https://rubidus-api.github.io/retespice_apk/ko/manual/) · [PDF(ko)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.2/retespice-manual-0.1.2-ko.pdf) · [PDF(en)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.2/retespice-manual-0.1.2-en.pdf)
 
 # ReteSpice
 
@@ -12,7 +12,7 @@ RubraSpice를 참고하여 만든 MIT 라이선스의 경량 순수 Java Android
 
 ## 상태
 
-`v0.1.1` 배포 — 순수 Java SPICE v2.2 코어, 기본 TLS 1.3/1.2 검증, 뉴트럴 `document` 라이트/다크 기본 팔레트, chili pepper(`#9B1B30`) + Android 13 모노크롬 아이콘, 플로팅 박스 전체 화면 메뉴, 독립 삼성 DeX 여백 가드, `vdagent`, 오디오, WebDAV, 코어 테스트 458건 통과, 실서버 QEMU/Windows 11 상호운용 검증 및 API 10 (Android 2.3.3), API 19 (Android 4.4), API 29 (Android 10), API 33 (Android 13) 에뮬레이터 검증 완료.
+`v0.1.2` 배포 — SPICE GLZ `RGBA` 알파 스트림 디코딩 및 `pixelFlag=1` `longPix`/`imageDist` 바이트 순서 오류 수정(코어 테스트 492건 통과, 실서버 QEMU/Windows 11 `GLZ`·`LZ`·`QUIC`/`auto_glz` 오류 0건 검증), `GlzDict` 선축출·1.5배 여유, 무팔레트 1비트 `LZ_PLT` 폴백 정렬, `SpiceSession` 디코드 오류 이미지 타입 로깅 및 스로틀링 반영. 순수 Java SPICE v2.2 코어, 기본 TLS 1.3/1.2 검증, 뉴트럴 `document` 팔레트, chili pepper(`#9B1B30`) + Android 13 모노크롬 아이콘, 플로팅 박스 메뉴, 독립 삼성 DeX 여백 가드, `vdagent`, 오디오, WebDAV, API 10 (Android 2.3.3), API 19 (Android 4.4), API 29 (Android 10), API 33 (Android 13) 에뮬레이터 검증 완료.
 
 ## 주요 기능
 
@@ -43,7 +43,7 @@ JDK 및 Android SDK CLI 도구만으로 빌드합니다(Gradle, AndroidX, GMS, N
 sh scripts/test.sh                 # 순수 Java 단위·코덱·루프백·소크 테스트
 sh scripts/build.sh                # 2-pass javac, api-check (minSdk 9 / Android 2.3), 단일 dex 디버그 APK
 sh scripts/build.sh --unsigned     # 재현성 검증용 미서명 APK 빌드
-sh scripts/emulator.sh <avd-name> dist/retespice-0.1.1-debug.apk
+sh scripts/emulator.sh <avd-name> dist/retespice-0.1.2-debug.apk
 ```
 
 ## 게스트 설정 안내

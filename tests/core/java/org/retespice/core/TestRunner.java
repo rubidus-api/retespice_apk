@@ -92,7 +92,7 @@ public final class TestRunner {
     }
 
     private static void testVersion() {
-        checkEq("Version.displayTitle", "ReteSpice 0.1.1", Version.displayTitle());
+        checkEq("Version.displayTitle", "ReteSpice 0.1.2", Version.displayTitle());
     }
 
     private static void testThemeMode() {

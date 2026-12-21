@@ -25,7 +25,7 @@ import org.retespice.core.video.VideoNegotiator;
  * Standalone host-JDK live SPICE server interop smoke test (never included in APK).
  *
  * Usage:
- *   RS_LIVE_PW=... java -cp build/test/classes org.retespice.core.LiveSpiceSmoke <host> <port> <out.png> [tls=0|1]
+ *   RS_LIVE_PW=... java -cp build/test/classes org.retespice.core.LiveSpiceSmoke <host> <port> <out.png> [tls=0|1] [comp]
  */
 public final class LiveSpiceSmoke {
 
@@ -33,13 +33,16 @@ public final class LiveSpiceSmoke {
 
     public static void main(String[] args) throws Exception {
         if (args.length < 3) {
-            System.err.println("usage: LiveSpiceSmoke <host> <port> <out.png> [tls=0|1]");
+            System.err.println("usage: LiveSpiceSmoke <host> <port> <out.png> [tls=0|1] [comp]");
             System.exit(2);
         }
         String host = args[0];
         int port = Integer.parseInt(args[1]);
         File outFile = new File(args[2]);
         boolean useTls = args.length >= 4 && ("1".equals(args[3]) || "true".equalsIgnoreCase(args[3]));
+        int prefComp = args.length >= 5
+                ? SpiceProto.imageCompressionFromName(args[4])
+                : SpiceProto.IMAGE_COMPRESSION_AUTO_GLZ;
         String envPw = System.getenv("RS_LIVE_PW");
         char[] pwChars = (envPw == null ? "" : envPw).toCharArray();
 
@@ -122,7 +125,7 @@ public final class LiveSpiceSmoke {
             dopt.useTls = useTls;
             dispCh.handshake(dopt);
             if ((dispCh.channelCaps() & (1L << SpiceProto.DISPLAY_CAP_PREF_COMPRESSION)) != 0L) {
-                dispCh.sendPreferredCompression(SpiceProto.IMAGE_COMPRESSION_AUTO_GLZ);
+                dispCh.sendPreferredCompression(prefComp);
             }
             dispCh.sendDisplayInit(1, 16 * 1024 * 1024, 1, 4 * 1024 * 1024);
 
@@ -304,13 +307,14 @@ public final class LiveSpiceSmoke {
                 }
             }
 
-            int pw = 0, ph = 0, surfs, heads, curW = 0, curH = 0, curCache;
+            int pw = 0, ph = 0, surfs, heads, glzDictSz, curW = 0, curH = 0, curCache;
             boolean marked;
             DisplayState.DisplayStats st;
             synchronized (display.lock) {
                 st = display.stats;
                 surfs = display.surfaceCount();
                 heads = display.headCount();
+                glzDictSz = display.glzCount();
                 marked = display.isMarked();
                 DisplayState.Surface prim = display.primarySurface();
                 if (prim != null) {
@@ -340,7 +344,7 @@ public final class LiveSpiceSmoke {
                     + " heads=" + heads + " marked=" + marked);
             System.out.println("images: BITMAP=" + st.imgBitmap + " QUIC=" + st.imgQuic
                     + " LZ=" + st.imgLz + " GLZ=" + st.imgGlz + " LZ4=" + st.imgLz4
-                    + " JPEG=" + st.imgJpeg + " cacheHits=" + st.imgCacheHits);
+                    + " JPEG=" + st.imgJpeg + " cacheHits=" + st.imgCacheHits + " glzDict=" + glzDictSz);
             System.out.println("draws: copy=" + st.drawCopy + " fill=" + st.drawFill
                     + " copyBits=" + st.copyBits + " streamFrames=" + st.streamFrames);
             System.out.println("cursor: shape=" + curW + "x" + curH + " cache=" + curCache);

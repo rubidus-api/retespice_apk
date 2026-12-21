@@ -31,6 +31,7 @@ final class DisplayCodecTests {
         testDisplayBudget(c);
         testBitmapAllFormatsAndCache(c);
         testLzRgbExtGlzZlibAndAlpha(c);
+        testGlzRgbaLongOfsAndPltMask(c);
         testLz4MultiBlock(c);
         testQuicRoundTripAllFormats(c);
         testDisplaySurfaceLifecycleAndKeptPixels(c);
@@ -391,6 +392,233 @@ final class DisplayCodecTests {
         LzDecoder.decodeLzAlpha(okAlpha, 0, okAlpha.length, 2, 2, true, out);
         c.checkEq("LZ alpha byte 0", 0x10, (out[0] >>> 24) & 0xFF);
         c.checkEq("LZ alpha byte 3", 0x40, (out[3] >>> 24) & 0xFF);
+    }
+
+    private static byte[] buildGlzBlob(int lzType, boolean topDown, int w, int h, int stride,
+                                       long glzId, long winHeadDist, byte[] stream) {
+        int blobLen = 33 + stream.length;
+        byte[] msg = new byte[4 + blobLen];
+        SpiceProto.putU32LE(msg, 0, blobLen);
+        SpiceProto.putU32LE(msg, 4, 0x4C5A2020);
+        putU32BE(msg, 8, 0x00010001);
+        msg[12] = (byte) ((topDown ? (1 << 4) : 0) | (lzType & 0x0F));
+        putU32BE(msg, 13, w);
+        putU32BE(msg, 17, h);
+        putU32BE(msg, 21, stride);
+        putU32BE(msg, 25, (int) (glzId >>> 32));
+        putU32BE(msg, 29, (int) glzId);
+        putU32BE(msg, 33, (int) winHeadDist);
+        System.arraycopy(stream, 0, msg, 37, stream.length);
+        return msg;
+    }
+
+    private static void testGlzRgbaLongOfsAndPltMask(Checker c) throws Exception {
+        // 1. Real QEMU wire vector: 2x20 GLZ_RGB LZ_TYPE_RGBA (glzId=0 ref + exact captured 61B glzId=2)
+        GlzDict dict = new GlzDict(4 * 1024 * 1024);
+        int px40 = 2 * 20;
+        byte[] refStream = new byte[32 * 4 + 24 + 32 + 10];
+        int rp = 0;
+        refStream[rp++] = 31; // 32 literals
+        for (int i = 0; i < 32; i++) {
+            refStream[rp++] = (byte) (0x10 + i);
+            refStream[rp++] = (byte) (0x20 + i);
+            refStream[rp++] = (byte) (0x30 + i);
+        }
+        refStream[rp++] = 7; // 8 literals
+        for (int i = 32; i < 40; i++) {
+            refStream[rp++] = (byte) (0x10 + i);
+            refStream[rp++] = (byte) (0x20 + i);
+            refStream[rp++] = (byte) (0x30 + i);
+        }
+        // Alpha for glzId=0: 40 x 0xFF (32 + 8)
+        refStream[rp++] = 31;
+        for (int i = 0; i < 32; i++) refStream[rp++] = (byte) 0xFF;
+        refStream[rp++] = 7;
+        for (int i = 0; i < 8; i++) refStream[rp++] = (byte) 0xFF;
+        byte[] refBlob = buildGlzBlob(9, false, 2, 20, 8, 0L, 0L, Arrays.copyOf(refStream, rp));
+        int[] out40 = new int[px40];
+        LzDecoder.decodeLz(SpiceProto.IMAGE_TYPE_GLZ_RGB, 0L, refBlob, 0, 2, 20, dict, null, out40, null);
+
+        byte[] realQemuBlob2 = new byte[] {
+            61, 0, 0, 0,
+            0x20, 0x20, 0x5a, 0x4c, 0x00, 0x01, 0x00, 0x01, 0x09,
+            0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x14, 0x00, 0x00, 0x00, 0x08,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02,
+            0x00, 0x00, 0x00, 0x02,
+            0x01, 0x32, 0x38, 0x3f, 0x31, 0x37, 0x3f,
+            (byte) 0xe2, 0x1d, 0x00, 0x02,
+            0x01, 0x22, 0x2a, 0x33, 0x24, 0x2c, 0x36,
+            0x01, (byte) 0xff, (byte) 0xff, (byte) 0xe0, 0x1b, 0x00, 0x00, 0x01, (byte) 0xff, (byte) 0xff
+        };
+        int[] outQemu = new int[px40];
+        boolean[] hasA = new boolean[1];
+        LzDecoder.decodeLz(SpiceProto.IMAGE_TYPE_GLZ_RGB, 2L, realQemuBlob2, 0, 2, 20, dict, null, outQemu, hasA);
+        // topDown=false flips 2x20 rows, so wire row 0 -> out rows 38..39, wire row 19 -> out rows 0..1
+        c.check("QEMU GLZ RGBA hasAlpha", hasA[0]);
+        c.checkEq("QEMU GLZ RGBA wire-px0 flipped", 0xFF3F3832, outQemu[38]);
+        c.checkEq("QEMU GLZ RGBA wire-px1 flipped", 0xFF3F3731, outQemu[39]);
+        c.checkEq("QEMU GLZ RGBA wire-px2 ref match flipped", 0xFF322212, outQemu[36]);
+        c.checkEq("QEMU GLZ RGBA wire-px38 flipped", 0xFF332A22, outQemu[0]);
+        c.checkEq("QEMU GLZ RGBA wire-px39 flipped", 0xFF362C24, outQemu[1]);
+
+        // 2. GLZ RGBA cross-image alpha match + RGB32 cross-ref still forcing alpha=0xFF
+        GlzDict dict2 = new GlzDict(4 * 1024 * 1024);
+        byte[] a1 = buildGlzBlob(9, true, 4, 1, 16, 1L, 0L, new byte[] {
+            3, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+            3, 0x11, 0x22, 0x33, 0x44
+        });
+        int[] out4 = new int[4];
+        LzDecoder.decodeLz(SpiceProto.IMAGE_TYPE_GLZ_RGB, 1L, a1, 0, 4, 1, dict2, null, out4, null);
+        byte[] a2 = buildGlzBlob(9, true, 4, 1, 16, 2L, 1L, new byte[] {
+            3, 0x10, 0x20, 0x30, 0x11, 0x21, 0x31, 0x12, 0x22, 0x32, 0x13, 0x23, 0x33,
+            0x40, 0x00, 0x01 // GLZ alpha match: len=2+2=4, pf=0, pixelOfs=0, imageDist=1
+        });
+        LzDecoder.decodeLz(SpiceProto.IMAGE_TYPE_GLZ_RGB, 2L, a2, 0, 4, 1, dict2, null, out4, hasA);
+        c.checkEq("GLZ RGBA x-ref alpha px0", 0x11302010, out4[0]);
+        c.checkEq("GLZ RGBA x-ref alpha px3", 0x44332313, out4[3]);
+        byte[] rgbRef = buildGlzBlob(8, true, 4, 1, 16, 3L, 1L, new byte[] {
+            (byte) 0x80, 0x00, 0x01 // len=4, pf=0, pixelOfs=0, imageDist=1
+        });
+        LzDecoder.decodeLz(SpiceProto.IMAGE_TYPE_GLZ_RGB, 3L, rgbRef, 0, 4, 1, dict2, null, out4, hasA);
+        c.checkEq("GLZ RGB32 x-ref forces alpha FF px0", 0xFF302010, out4[0]);
+        c.checkEq("GLZ RGB32 x-ref forces alpha FF px3", 0xFF332313, out4[3]);
+
+        // 3. GLZ pixelFlag=1, longPix=1, imageFlag=1 (pixelOfs=157023, imageDist=1)
+        //    and pixelFlag=1, longPix=0, imageFlag=1 (pixelOfs=26607, imageDist=1)
+        //    and pixelFlag=1, longPix=1, imageFlag=2 (pixelOfs=157023, imageDist=260)
+        int bigW = 158000;
+        int[] bigArr = new int[bigW];
+        bigArr[26607] = 0xFF112233;
+        bigArr[26608] = 0xFF445566;
+        bigArr[26609] = 0xFF778899;
+        bigArr[157023] = 0xFFAA5533;
+        bigArr[157024] = 0xFFBB6644;
+        bigArr[157025] = 0xFFCC7755;
+        GlzDict bigDict = new GlzDict(4 * 1024 * 1024);
+        bigDict.put(1L, bigArr, bigW, 1);
+
+        int[] out3 = new int[3];
+        byte[] gLong1 = buildGlzBlob(8, true, 3, 1, 12, 2L, 1L, new byte[] {
+            0x7F, 0x55, 0x66, 0x01, 0x01
+        });
+        LzDecoder.decodeLz(SpiceProto.IMAGE_TYPE_GLZ_RGB, 2L, gLong1, 0, 3, 1, bigDict, null, out3, null);
+        c.checkEq("GLZ pf1 lp1 if1 px0", 0xFFAA5533, out3[0]);
+        c.checkEq("GLZ pf1 lp1 if1 px2", 0xFFCC7755, out3[2]);
+
+        byte[] gShort1 = buildGlzBlob(8, true, 3, 1, 12, 3L, 2L, new byte[] {
+            0x7F, 0x7E, 0x46, 0x02
+        });
+        LzDecoder.decodeLz(SpiceProto.IMAGE_TYPE_GLZ_RGB, 3L, gShort1, 0, 3, 1, bigDict, null, out3, null);
+        c.checkEq("GLZ pf1 lp0 if1 px0", 0xFF112233, out3[0]);
+        c.checkEq("GLZ pf1 lp0 if1 px2", 0xFF778899, out3[2]);
+
+        for (int id = 4; id <= 260; id++) {
+            bigDict.put(id, new int[] { 0xFF000000 | id }, 1, 1);
+        }
+        byte[] gLong2 = buildGlzBlob(8, true, 3, 1, 12, 261L, 260L, new byte[] {
+            0x7F, 0x55, (byte) 0xA6, 0x04, 0x01, 0x01
+        });
+        LzDecoder.decodeLz(SpiceProto.IMAGE_TYPE_GLZ_RGB, 261L, gLong2, 0, 3, 1, bigDict, null, out3, null);
+        c.checkEq("GLZ pf1 lp1 if2 px0", 0xFFAA5533, out3[0]);
+        c.checkEq("GLZ pf1 lp1 if2 px2", 0xFFCC7755, out3[2]);
+
+        // 4. GLZ pixelFlag=1, longPix=1, imageFlag=0 (intra-image pixelOfs=135000)
+        int intraW = 135005;
+        byte[] intraStream = new byte[10 + (135001 - 4) + 4];
+        int ip = 0;
+        intraStream[ip++] = 0; intraStream[ip++] = 0x33; intraStream[ip++] = 0x55; intraStream[ip++] = (byte) 0xAA;
+        intraStream[ip++] = (byte) 0xE0; // matchLen=7
+        int remLit = 135001 - 1 - 7;
+        while (remLit >= 255) {
+            intraStream[ip++] = (byte) 255;
+            remLit -= 255;
+        }
+        intraStream[ip++] = (byte) remLit;
+        intraStream[ip++] = 0x00; // code1: pixelOfs[4..11] = 0
+        intraStream[ip++] = 0x00; // code2: imageFlag=0, imageDist=0 (intra-image ofs=1)
+        // pixelOfs=135000 (0x20F58), matchLen=4 -> ctrl=0x98, code1=0xF5, code2=0x20, byte3=0x01
+        intraStream[ip++] = (byte) 0x98;
+        intraStream[ip++] = (byte) 0xF5;
+        intraStream[ip++] = 0x20;
+        intraStream[ip++] = 0x01;
+        byte[] intraBlob = buildGlzBlob(8, true, intraW, 1, intraW * 4, 1L, 0L, Arrays.copyOf(intraStream, ip));
+        int[] intraOut = new int[intraW];
+        LzDecoder.decodeLz(SpiceProto.IMAGE_TYPE_GLZ_RGB, 1L, intraBlob, 0, intraW, 1, null, null, intraOut, null);
+        c.checkEq("GLZ pf1 lp1 if0 intra px135001", 0xFFAA5533, intraOut[135001]);
+        c.checkEq("GLZ pf1 lp1 if0 intra px135004", 0xFFAA5533, intraOut[135004]);
+
+        // 5. Plain LZ_RGB LZ_TYPE_RGBA uses plain LZ ONE_BYTE alpha match
+        byte[] plainRgba = new byte[4 + 28 + 13 + 4];
+        SpiceProto.putU32LE(plainRgba, 0, 28 + 13 + 4);
+        SpiceProto.putU32LE(plainRgba, 4, 0x4C5A2020);
+        putU32BE(plainRgba, 8, 0x00010001);
+        putU32BE(plainRgba, 12, 9);
+        putU32BE(plainRgba, 16, 4);
+        putU32BE(plainRgba, 20, 1);
+        putU32BE(plainRgba, 24, 16);
+        putU32BE(plainRgba, 28, 1);
+        plainRgba[32] = 3;
+        for (int i = 0; i < 4; i++) {
+            plainRgba[33 + i * 3] = (byte) (0x10 + i);
+            plainRgba[34 + i * 3] = (byte) (0x20 + i);
+            plainRgba[35 + i * 3] = (byte) (0x30 + i);
+        }
+        plainRgba[45] = 0x00;
+        plainRgba[46] = 0x5A;
+        plainRgba[47] = 0x20;
+        plainRgba[48] = 0x00;
+        LzDecoder.decodeLz(SpiceProto.IMAGE_TYPE_LZ_RGB, 1L, plainRgba, 0, 4, 1, null, null, out4, hasA);
+        c.check("LZ RGBA plain alpha hasAlpha", hasA[0]);
+        c.checkEq("LZ RGBA plain alpha px0", 0x5A302010, out4[0]);
+        c.checkEq("LZ RGBA plain alpha px3", 0x5A332313, out4[3]);
+
+        // 6. LZ_PLT PLT1_BE and PLT1_LE with palOff == 0 fallback to black/white
+        int[] out2 = new int[2];
+        byte[] plt1 = new byte[9 + 28 + 2];
+        plt1[0] = 0;
+        SpiceProto.putU32LE(plt1, 1, 30);
+        SpiceProto.putU32LE(plt1, 5, 0);
+        SpiceProto.putU32LE(plt1, 9, 0x4C5A2020);
+        putU32BE(plt1, 13, 0x00010001);
+        putU32BE(plt1, 17, 2); // PLT1_BE
+        putU32BE(plt1, 21, 2);
+        putU32BE(plt1, 25, 1);
+        putU32BE(plt1, 29, 1);
+        putU32BE(plt1, 33, 1);
+        plt1[37] = 0;
+        plt1[38] = (byte) 0x80;
+        LzDecoder.decodeLz(SpiceProto.IMAGE_TYPE_LZ_PLT, 1L, plt1, 0, 2, 1, null, null, out2, null);
+        c.checkEq("LZ_PLT1_BE no-pal px0", 0xFFFFFFFF, out2[0]);
+        c.checkEq("LZ_PLT1_BE no-pal px1", 0xFF000000, out2[1]);
+        putU32BE(plt1, 17, 1); // PLT1_LE
+        plt1[38] = 0x02;
+        LzDecoder.decodeLz(SpiceProto.IMAGE_TYPE_LZ_PLT, 2L, plt1, 0, 2, 1, null, null, out2, null);
+        c.checkEq("LZ_PLT1_LE no-pal px0", 0xFF000000, out2[0]);
+        c.checkEq("LZ_PLT1_LE no-pal px1", 0xFFFFFFFF, out2[1]);
+
+        // 7. GlzDict evictOlderThan before put + DisplayBudget 1.5x headroom
+        GlzDict tiny = new GlzDict(8);
+        int[] one = new int[1];
+        byte[] g1 = buildGlzBlob(8, true, 1, 1, 4, 1L, 0L, new byte[] { 0, 1, 2, 3 });
+        byte[] g2 = buildGlzBlob(8, true, 1, 1, 4, 2L, 1L, new byte[] { 0, 4, 5, 6 });
+        byte[] g3 = buildGlzBlob(8, true, 1, 1, 4, 3L, 1L, new byte[] { 0, 7, 8, 9 });
+        LzDecoder.decodeLz(SpiceProto.IMAGE_TYPE_GLZ_RGB, 1L, g1, 0, 1, 1, tiny, null, one, null);
+        LzDecoder.decodeLz(SpiceProto.IMAGE_TYPE_GLZ_RGB, 2L, g2, 0, 1, 1, tiny, null, one, null);
+        LzDecoder.decodeLz(SpiceProto.IMAGE_TYPE_GLZ_RGB, 3L, g3, 0, 1, 1, tiny, null, one, null);
+        c.check("GlzDict evict-before-put keeps 2 & 3", tiny.find(1L) == null && tiny.find(2L) != null && tiny.find(3L) != null);
+
+        for (int heap : new int[] { 32, 96, 256 }) {
+            DisplayBudget b = DisplayBudget.forHeapMb(heap);
+            c.check("DisplayBudget 1.5x headroom heap=" + heap,
+                    b.glzDictBytes >= b.glzWindowPixels * 4L * 3L / 2L);
+        }
+
+        // 8. SpiceProto.imageTypeName
+        c.checkEq("imageTypeName GLZ_RGB", "GLZ_RGB", SpiceProto.imageTypeName(SpiceProto.IMAGE_TYPE_GLZ_RGB));
+        c.checkEq("imageTypeName LZ_RGB", "LZ_RGB", SpiceProto.imageTypeName(SpiceProto.IMAGE_TYPE_LZ_RGB));
+        c.checkEq("imageTypeName LZ_PLT", "LZ_PLT", SpiceProto.imageTypeName(SpiceProto.IMAGE_TYPE_LZ_PLT));
+        c.checkEq("imageTypeName ZLIB_GLZ_RGB", "ZLIB_GLZ_RGB", SpiceProto.imageTypeName(SpiceProto.IMAGE_TYPE_ZLIB_GLZ_RGB));
+        c.checkEq("imageTypeName unknown", "IMG(250)", SpiceProto.imageTypeName(250));
     }
 
     private static void testLz4MultiBlock(Checker c) throws Exception {

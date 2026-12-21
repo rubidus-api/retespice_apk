@@ -31,7 +31,7 @@ public final class DisplayBudget {
             return new DisplayBudget(
                     16 * 1024 * 1024,
                     4 * 1024 * 1024,
-                    4 * 1024 * 1024,
+                    6 * 1024 * 1024,
                     1 * 1024 * 1024,
                     true);
         }
@@ -39,14 +39,14 @@ public final class DisplayBudget {
             return new DisplayBudget(
                     32 * 1024 * 1024,
                     12 * 1024 * 1024,
-                    8 * 1024 * 1024,
+                    12 * 1024 * 1024,
                     2 * 1024 * 1024,
                     false);
         }
         return new DisplayBudget(
                 64 * 1024 * 1024,
                 32 * 1024 * 1024,
-                16 * 1024 * 1024,
+                24 * 1024 * 1024,
                 4 * 1024 * 1024,
                 false);
     }

@@ -6,6 +6,16 @@ This project follows Keep a Changelog.
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-22
+
+### Fixed
+
+- Fixed `GLZ_RGB` / `ZLIB_GLZ_RGB` decoding for `LZ_TYPE_RGBA (9)` images to use GLZ match decoding for the trailing alpha plane (instead of plain LZ `ONE_BYTE`), resolving `LZ byte match out of bounds`, `truncated LZ byte len ext`, and cascading `GLZ ref image not in dictionary` errors on live SPICE servers.
+- Fixed GLZ `pixelFlag == 1` (`longPix == 1`) wire byte order so `imageDist` is read before the high `pixelOfs` byte (`<< 17`), resolving `GLZ ref image unavailable` errors on cross-image long-offset matches.
+- Updated `GlzDict` to evict entries older than `win_head_dist` before insertion, increased `GlzDict.MAX_SLOTS` to `16384`, and gave `DisplayBudget` 1.5x GLZ dictionary headroom (`6/12/24 MB` for `1M/2M/4M` window pixels).
+- Aligned 1-bit palette-less `LZ_PLT` (`PLT1_BE`/`PLT1_LE`) mask fallback with `BitmapDecoder`.
+- Added image-type reporting and log throttling to `SpiceSession` display decode errors, keeping per-command `CodecException` errors non-fatal.
+
 ## [0.1.1] - 2026-12-21
 
 ### Changed

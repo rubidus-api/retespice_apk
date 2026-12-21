@@ -238,16 +238,16 @@ public final class LzDecoder {
         int totalPx = expectedW * expectedH;
 
         if (isGlz) {
-            int consumed = decodeGlzRgbStream(blob, pos, end - pos, rgbWireType, totalPx, glzDict, glzId, outArgb);
+            int consumed = decodeGlzStream(blob, pos, end - pos, rgbWireType, false, totalPx, glzDict, glzId, outArgb);
             if (isRgba) {
-                decodeAlphaIntoArgb(blob, pos + consumed, end - (pos + consumed), totalPx, outArgb);
+                decodeGlzStream(blob, pos + consumed, end - (pos + consumed), LZ_TYPE_RGBA, true, totalPx, glzDict, glzId, outArgb);
             }
             if (glzDict != null) {
+                long minKeep = GlzDict.unsignedLessThan(glzId, winHeadDist) ? 0L : (glzId - winHeadDist);
+                glzDict.evictOlderThan(minKeep);
                 int[] dictCopy = new int[totalPx];
                 System.arraycopy(outArgb, 0, dictCopy, 0, totalPx);
                 glzDict.put(glzId, dictCopy, expectedW, expectedH);
-                long minKeep = GlzDict.unsignedLessThan(glzId, winHeadDist) ? 0L : (glzId - winHeadDist);
-                glzDict.evictOlderThan(minKeep);
             }
             if (!topDown) {
                 flipTopDown(outArgb, expectedW, expectedH);
@@ -348,16 +348,17 @@ public final class LzDecoder {
         return pos;
     }
 
-    private static int decodeGlzRgbStream(
-            byte[] src, int start, int srcLen, int lzType, int totalPx,
+    private static int decodeGlzStream(
+            byte[] src, int start, int srcLen, int lzType, boolean isAlpha, int totalPx,
             GlzDict glzDict, long glzBaseId, int[] outArgb) throws CodecException {
         int pos = 0;
         int pxOut = 0;
-        int bppWire = (lzType == LZ_TYPE_RGB16) ? 2 : 3;
+        int bppWire = isAlpha ? 1 : ((lzType == LZ_TYPE_RGB16) ? 2 : 3);
 
         while (pxOut < totalPx) {
             if (pos >= srcLen) {
-                throw new CodecException(CodecException.INVALID_FORMAT, "truncated GLZ RGB stream");
+                throw new CodecException(CodecException.INVALID_FORMAT,
+                        isAlpha ? "truncated GLZ alpha stream" : "truncated GLZ RGB stream");
             }
             int ctrl = src[start + pos++] & 0xFF;
             if (ctrl < 32) {
@@ -371,7 +372,11 @@ public final class LzDecoder {
                 }
                 for (int i = 0; i < run; i++) {
                     int p = start + pos;
-                    if (lzType == LZ_TYPE_RGB16) {
+                    if (isAlpha) {
+                        int a = src[p] & 0xFF;
+                        outArgb[pxOut + i] = (outArgb[pxOut + i] & 0x00FFFFFF) | (a << 24);
+                        pos += 1;
+                    } else if (lzType == LZ_TYPE_RGB16) {
                         int v = SpiceProto.getU16BE(src, p);
                         pos += 2;
                         int b = expand5to8(v);
@@ -405,7 +410,9 @@ public final class LzDecoder {
                         }
                     } while (extra == 255);
                 }
-                if (lzType == LZ_TYPE_RGB16) {
+                if (isAlpha) {
+                    matchLen += 2L;
+                } else if (lzType == LZ_TYPE_RGB16) {
                     matchLen += 1L;
                 }
                 if (srcLen - pos < 2) {
@@ -430,19 +437,19 @@ public final class LzDecoder {
                 } else {
                     int longPix = (code >>> 5) & 1;
                     pixelOfs += ((long) (code & 0x1F)) << 12;
-                    if (longPix != 0) {
-                        if (pos >= srcLen) {
-                            throw new CodecException(CodecException.INVALID_FORMAT, "truncated GLZ long pixel ofs");
-                        }
-                        long b = src[start + pos++] & 0xFF;
-                        pixelOfs += b << 17;
-                    }
                     if (srcLen - pos < imageFlag) {
                         throw new CodecException(CodecException.INVALID_FORMAT, "truncated GLZ image dist");
                     }
                     for (int i = 0; i < imageFlag; i++) {
                         long b = src[start + pos++] & 0xFF;
                         imageDist += b << (8 * i);
+                    }
+                    if (longPix != 0) {
+                        if (pos >= srcLen) {
+                            throw new CodecException(CodecException.INVALID_FORMAT, "truncated GLZ long pixel ofs");
+                        }
+                        long b = src[start + pos++] & 0xFF;
+                        pixelOfs += b << 17;
                     }
                 }
 
@@ -457,25 +464,42 @@ public final class LzDecoder {
                         throw new CodecException(CodecException.INVALID_FORMAT, "GLZ intra-image offset invalid");
                     }
                     int ofsI = (int) ofs;
-                    for (int i = 0; i < lenI; i++) {
-                        outArgb[pxOut + i] = outArgb[pxOut + i - ofsI];
+                    if (isAlpha) {
+                        for (int i = 0; i < lenI; i++) {
+                            int a = outArgb[pxOut + i - ofsI] & 0xFF000000;
+                            outArgb[pxOut + i] = (outArgb[pxOut + i] & 0x00FFFFFF) | a;
+                        }
+                    } else {
+                        for (int i = 0; i < lenI; i++) {
+                            outArgb[pxOut + i] = outArgb[pxOut + i - ofsI];
+                        }
                     }
                 } else {
                     if (glzDict == null || GlzDict.unsignedLessThan(glzBaseId, imageDist)) {
-                        throw new CodecException(CodecException.NOT_FOUND, "GLZ ref image unavailable");
+                        throw new CodecException(CodecException.NOT_FOUND,
+                                "GLZ ref image unavailable (id=" + glzBaseId + ", dist=" + imageDist + ", alpha=" + isAlpha + ")");
                     }
                     GlzDict.Entry ent = glzDict.find(glzBaseId - imageDist);
                     if (ent == null || ent.argb == null) {
-                        throw new CodecException(CodecException.NOT_FOUND, "GLZ ref image not in dictionary");
+                        throw new CodecException(CodecException.NOT_FOUND,
+                                "GLZ ref image not in dictionary (id=" + glzBaseId + ", ref=" + (glzBaseId - imageDist)
+                                        + ", dict=" + glzDict.size() + ", alpha=" + isAlpha + ")");
                     }
                     int entPx = ent.argb.length;
                     if (pixelOfs >= entPx || lenI > entPx - (int) pixelOfs) {
                         throw new CodecException(CodecException.INVALID_FORMAT, "GLZ ref offset out of bounds");
                     }
                     int srcIdx = (int) pixelOfs;
-                    /* Force alpha=0xFF when copying into RGB target (matches rs_img_lz.c M-07) */
-                    for (int i = 0; i < lenI; i++) {
-                        outArgb[pxOut + i] = ent.argb[srcIdx + i] | 0xFF000000;
+                    if (isAlpha) {
+                        for (int i = 0; i < lenI; i++) {
+                            int a = ent.argb[srcIdx + i] & 0xFF000000;
+                            outArgb[pxOut + i] = (outArgb[pxOut + i] & 0x00FFFFFF) | a;
+                        }
+                    } else {
+                        /* Force alpha=0xFF when copying into RGB target (matches rs_img_lz.c M-07) */
+                        for (int i = 0; i < lenI; i++) {
+                            outArgb[pxOut + i] = ent.argb[srcIdx + i] | 0xFF000000;
+                        }
                     }
                 }
                 pxOut += lenI;
@@ -672,7 +696,11 @@ public final class LzDecoder {
                     int b = idxBuf[srow + (x >>> 3)] & 0xFF;
                     idx = (b >>> (x & 7)) & 1;
                 }
-                int c = (idx < numPal) ? palEnts[idx] : 0;
+                int c = (idx < numPal)
+                        ? palEnts[idx]
+                        : ((lzType == LZ_TYPE_PLT1_BE || lzType == LZ_TYPE_PLT1_LE)
+                                ? (idx != 0 ? 0xFFFFFFFF : 0xFF000000)
+                                : 0);
                 outArgb[drow + x] = c | 0xFF000000;
             }
         }

@@ -11,7 +11,7 @@ import java.util.Map;
  */
 public final class GlzDict {
 
-    public static final int MAX_SLOTS = 4096;
+    public static final int MAX_SLOTS = 16384;
 
     public static final class Entry {
         public final long id;
