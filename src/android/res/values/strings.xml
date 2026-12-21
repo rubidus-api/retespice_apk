@@ -1,0 +1,193 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ReteSpice</string>
+
+    <!-- Header & actions -->
+    <string name="btn_add_short">+</string>
+    <string name="btn_settings">Settings</string>
+    <string name="btn_log">Log</string>
+    <string name="btn_add_connection">+ Add Connection</string>
+    <string name="btn_import_ini">Import .ini</string>
+    <string name="btn_export_ini">Export .ini</string>
+    <string name="btn_connect">Connect</string>
+    <string name="btn_save">Save</string>
+    <string name="btn_cancel">Cancel</string>
+    <string name="btn_ok">OK</string>
+    <string name="btn_close">Close</string>
+    <string name="btn_edit">Edit</string>
+    <string name="btn_duplicate">Duplicate</string>
+    <string name="btn_delete">Delete</string>
+    <string name="btn_select">Select</string>
+    <string name="btn_file">File</string>
+    <string name="btn_clear">Clear</string>
+    <string name="btn_copy">Copy</string>
+    <string name="btn_trust_save">Trust &amp; Save</string>
+    <string name="btn_connect_direct">Connect Directly</string>
+    <string name="btn_disconnect">Disconnect</string>
+
+    <!-- Connections screen -->
+    <string name="profile_details">Profile Details</string>
+    <string name="label_name">Name</string>
+    <string name="label_host">Host</string>
+    <string name="label_port">Port</string>
+    <string name="label_ca_pem">CA PEM</string>
+    <string name="hint_name">Name (e.g. workstation)</string>
+    <string name="hint_name_short">Name</string>
+    <string name="hint_host">Host or IP</string>
+    <string name="hint_port">5900</string>
+    <string name="hint_ca_path">CA PEM path (optional)</string>
+    <string name="chk_verify_tls">Verify TLS (unchecked = plaintext)</string>
+    <string name="wg_inline_note">WG unsupported: warns and ignores on connect (config preserved)</string>
+    <string name="wg_editor_note">Note: WireGuard keys are preserved and ignored with a warning on connect.</string>
+    <string name="saved_connections_fmt">Saved Connections (%1$d)</string>
+    <string name="empty_profiles">No saved SPICE profiles.\nUse \'+ Add Connection\' or \'Import .ini\'.</string>
+    <string name="tag_tls">TLS</string>
+    <string name="tag_plain">Plain(!)</string>
+    <string name="tag_wg_unsupported">WG unsupported</string>
+    <string name="unreadable_section_fmt">[Unreadable section] %1$s</string>
+    <string name="footer_fmt">Theme: %1$s · TLS default (org.reteget.core.tls) · WireGuard unsupported (preserved)</string>
+
+    <!-- Dialogs -->
+    <string name="dlg_add_title">Add Connection</string>
+    <string name="dlg_edit_title">Edit Connection</string>
+    <string name="dlg_delete_title">Delete Connection</string>
+    <string name="dlg_delete_msg_fmt">Delete profile \'%1$s\'?</string>
+    <string name="dlg_import_title">Import .ini (RubraSpice compatible)</string>
+    <string name="btn_pick_ini">Choose .ini file...</string>
+    <string name="hint_paste_ini">Paste rubraspice.ini contents</string>
+    <string name="dlg_wg_title">WireGuard Not Supported</string>
+    <string name="dlg_wg_msg_fmt">ReteSpice on Android does not support WireGuard.\nIgnore the tunnel config and connect directly to %1$s:%2$d?\n(WireGuard entries in the INI file will be preserved untouched.)</string>
+    <string name="dlg_auth_title_fmt">SPICE Auth - %1$s</string>
+    <string name="auth_tls_badge">Security: Verified TLS</string>
+    <string name="auth_plain_badge">Warning: Plaintext TCP (unencrypted)</string>
+    <string name="hint_password">Password (blank if none)</string>
+    <string name="chk_sasl_plain">Use SASL PLAIN username (TLS only)</string>
+    <string name="hint_username">Username</string>
+    <string name="dlg_connecting_title">Connecting SPICE</string>
+    <string name="dlg_connecting_msg_fmt">Connecting to %1$s:%2$d...</string>
+    <string name="dlg_connect_failed">Connection Failed</string>
+    <string name="dlg_pin_changed_title">Warning: Server Certificate Changed!</string>
+    <string name="dlg_pin_unknown_title">Unknown Server Certificate</string>
+    <string name="dlg_pin_changed_msg_fmt">Server certificate differs from the saved fingerprint! Possible MITM attack.\n\nTarget: %1$s:%2$d\nSHA-256:\n%3$s</string>
+    <string name="dlg_pin_unknown_msg_fmt">Certificate could not be verified by trusted CAs (%1$s).\n\nTarget: %2$s:%3$d\nSHA-256:\n%4$s</string>
+    <string name="dlg_settings_title">Global Settings</string>
+    <string name="btn_theme_fmt">Theme: %1$s</string>
+    <string name="btn_pref_comp_fmt">Compression: %1$s</string>
+    <string name="chk_file_xfer_enabled">Enable vdagent file transfer</string>
+    <string name="btn_dl_policy_fmt">Incoming files: %1$s</string>
+    <string name="chk_default_tls">Default for new profiles: Verify TLS</string>
+    <string name="dex_margins_heading">Samsung DeX Independent Margins</string>
+    <string name="chk_dex_auto_insets">DeX Auto Insets (OS WindowInsets)</string>
+    <string name="chk_dex_immersive">DeX Immersive Mode (auto-hide system bars)</string>
+    <string name="label_guard_top">Extra top margin (dp)</string>
+    <string name="label_guard_bottom">Extra bottom margin (dp)</string>
+    <string name="dlg_log_title">Messages &amp; Log</string>
+
+    <!-- Toasts / validation -->
+    <string name="toast_ini_protected">Config could not be read; overwrite skipped to protect file.</string>
+    <string name="toast_save_failed_fmt">Failed to save config: %1$s</string>
+    <string name="toast_saved_fmt">Saved: %1$s</string>
+    <string name="toast_port_range">Port must be a number from 1 to 65535.</string>
+    <string name="toast_port_number">Port must be a number.</string>
+    <string name="toast_max_profiles_fmt">Maximum of %1$d profiles allowed.</string>
+    <string name="toast_dup_failed">Could not generate a duplicate profile name.</string>
+    <string name="toast_saf_legacy">On Android 4.3 and below, enter the CA PEM file path manually.</string>
+    <string name="toast_imported_fmt">Imported %1$d profile(s).</string>
+    <string name="toast_import_failed_fmt">Import failed: %1$s</string>
+    <string name="toast_exported">Copied retespice.ini contents to clipboard.</string>
+    <string name="toast_clipboard_unavailable">Clipboard is unavailable.</string>
+    <string name="toast_invalid_pem">No valid PEM certificates found.</string>
+    <string name="toast_ca_saved_fmt">Saved CA PEM (%1$d certificate(s)).</string>
+    <string name="toast_file_read_error_fmt">File read error: %1$s</string>
+    <string name="toast_log_copied">Copied log to clipboard.</string>
+    <string name="toast_no_display_channel">Server did not offer a Display channel.</string>
+    <string name="toast_no_active_session">No active SPICE session.</string>
+
+    <!-- Viewer -->
+    <string name="viewer_status_connecting">Waiting for guest display surface...</string>
+    <string name="viewer_status_off">Display is off (power saving or unused).</string>
+    <string name="viewer_status_changing">Display mode change in progress...</string>
+    <string name="viewer_status_blank">Guest display is blank (waiting for redraw)...</string>
+    <string name="viewer_status_disconnected_fmt">Disconnected: %1$s</string>
+    <string name="viewer_menu_title">Session Menu</string>
+    <string name="viewer_menu_info">Session Info / Stats</string>
+    <string name="viewer_menu_monitor_fmt">Switch Monitor (Head %1$d/%2$d)</string>
+    <string name="viewer_menu_log">Messages &amp; Log</string>
+    <string name="viewer_menu_disconnect">Disconnect</string>
+    <string name="viewer_disconnect_title">Disconnect Session</string>
+    <string name="viewer_disconnect_msg">Close this SPICE connection and return to Connections?</string>
+    <string name="viewer_info_title">Session Info</string>
+
+    <!-- P3 Viewer UX, Menu & Margins -->
+    <string name="menu_section_quick">Quick Actions</string>
+    <string name="menu_section_display">Display &amp; Scale</string>
+    <string name="menu_section_diag">Diagnostics &amp; Session</string>
+    <string name="menu_keyboard">Keyboard</string>
+    <string name="menu_input_touchpad">Input: Touchpad</string>
+    <string name="menu_input_direct">Input: Direct Touch</string>
+    <string name="menu_zoom_control">Zoom Control</string>
+    <string name="menu_pan_btn_fmt">Pan Button: %1$s</string>
+    <string name="menu_quick_keys_fmt">Quick Keys: %1$s</string>
+    <string name="menu_cad">Ctrl+Alt+Del</string>
+    <string name="menu_redraw">Redraw Guest Screen</string>
+    <string name="menu_display_margins">Display &amp; Margins...</string>
+    <string name="menu_reset_fab">Reset Floating Box</string>
+    <string name="menu_on">ON</string>
+    <string name="menu_off">OFF</string>
+    <string name="scale_fit">Fit</string>
+    <string name="scale_one_to_one">1:1</string>
+    <string name="scale_stretch">Stretch</string>
+    <string name="scale_integer">Integer</string>
+    <string name="scale_auto">Auto</string>
+    <string name="zoom_done">Done</string>
+    <string name="zoom_pct_fmt">%1$d%%</string>
+    <string name="dlg_margins_title_fmt">Margins (%1$s)</string>
+    <string name="margins_auto_insets">Auto Insets (OS bars/cutouts)</string>
+    <string name="margins_immersive">Immersive Mode (hide bars)</string>
+    <string name="margins_preset_dex">DeX 40/52</string>
+    <string name="margins_preset_bottom">Bottom 0/56</string>
+    <string name="margins_preset_compact">Compact 28/44</string>
+    <string name="margins_preset_none">None 0/0</string>
+    <string name="margins_top_fmt">Top: %1$d dp</string>
+    <string name="margins_bottom_fmt">Bottom: %1$d dp</string>
+    <string name="margins_left_fmt">Left: %1$d dp</string>
+    <string name="margins_right_fmt">Right: %1$d dp</string>
+    <string name="margins_apply">Apply</string>
+    <string name="toast_redraw_requested">Redraw requested via vdagent.</string>
+    <string name="toast_agent_required">Guest agent (vdagent) is not connected.</string>
+    <string name="toast_fab_reset">Floating box position reset.</string>
+    <string name="toast_pointer_capture_legacy">Relative pointer capture requires Android 8.0 (API 26+).</string>
+
+    <!-- P4 vdagent Clipboard & File Transfer -->
+    <string name="menu_clipboard_fmt">Clipboard: %1$s</string>
+    <string name="menu_paste_guest">Paste -&gt; Guest</string>
+    <string name="menu_upload_file">Upload File...</string>
+    <string name="toast_clip_sent">Sent host clipboard to guest.</string>
+    <string name="toast_clip_empty">Host clipboard is empty.</string>
+    <string name="toast_clip_blocked">Clipboard mode blocks sending to guest.</string>
+    <string name="toast_upload_legacy">File upload picker requires Android 4.4 (API 19+).</string>
+    <string name="toast_upload_started_fmt">Uploading %1$s...</string>
+    <string name="toast_upload_blocked">File transfer disabled or vdagent disconnected.</string>
+    <string name="dlg_incoming_file_title">Incoming File from Guest</string>
+    <string name="dlg_incoming_file_msg_fmt">Save \'%1$s\' (%2$d bytes) into app storage?</string>
+    <string name="btn_accept">Save</string>
+    <string name="btn_reject">Reject</string>
+
+    <!-- P5 Audio, WebDAV & Guest Setup Help -->
+    <string name="btn_help_short">\?</string>
+    <string name="audio_webdav_heading">Audio &amp; Shared Folder (WebDAV)</string>
+    <string name="chk_audio_playback">Audio playback (PCM / Opus)</string>
+    <string name="chk_audio_record">Microphone recording (optional)</string>
+    <string name="chk_webdav_enabled">Shared folder via WebDAV (spice-webdavd)</string>
+    <string name="chk_webdav_readonly">Shared folder read-only</string>
+    <string name="label_webdav_dir">Shared folder path (blank = app shared/)</string>
+    <string name="hint_webdav_dir">default app shared/ directory</string>
+    <string name="toast_mic_perm_denied">Microphone permission denied; recording disabled.</string>
+    <string name="menu_audio_on">Audio: ON</string>
+    <string name="menu_audio_muted">Audio: MUTED</string>
+    <string name="menu_audio_off">Audio: OFF</string>
+    <string name="menu_guest_help">Guest Help (\?)</string>
+    <string name="toast_info_copied">Copied session info to clipboard.</string>
+    <string name="dlg_guest_help_title">Guest Setup &amp; Shortcuts</string>
+    <string name="guest_help_body">1. Auto-resize, Clipboard &amp; File Transfer\nInstall and start spice-vdagent inside the guest:\n- Linux: spice-vdagent\n- Windows: SPICE Guest Tools (vdservice / vdagent)\n\n2. Shared Folder (WebDAV)\nEnable WebDAV in Global Settings, reconnect, and run spice-webdavd in the guest (port org.spice-space.webdav.0). Keep Read-Only enabled unless guest write access is needed.\n\n3. Video &amp; Audio\nAndroid 4.1+ probes MediaCodec H.264/VP9/VP8/HEVC automatically with MJPEG fallback (drops a failing codec after 3 errors with 0 frames). Android 5.0+ supports Opus audio when available; older versions use raw PCM.\n\n4. Mobile &amp; Samsung DeX Controls\n- Tap the Floating Box [\u2261] (or press Ctrl+Alt+M / Alt+F10) to open the full-screen menu.\n- Drag the Floating Box to snap it to any screen edge.\n- Direct Touch vs Touchpad mode can be switched inside the menu; floating HUD buttons always take direct finger touch.\n- Use Zoom Control in the menu to zoom/pan; use the Floating Pan button [\u2725] to scroll zoomed views.\n- Display &amp; Margins lets you tune Auto Insets, Immersive Mode, and extra top/bottom/left/right dp guards independently for Samsung DeX.</string>
+</resources>

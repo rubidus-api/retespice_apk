@@ -1,0 +1,131 @@
+/* SPDX-License-Identifier: MIT */
+package org.retespice.core.config;
+
+import org.retespice.core.ThemeMode;
+import org.retespice.core.ViewportMath;
+
+/**
+ * Global settings compatible with RubraSpice [settings] plus ReteSpice mobile/DeX options.
+ */
+public final class GlobalSettings {
+
+    public static final String FF_PHONE_PORTRAIT = "phone_portrait";
+    public static final String FF_PHONE_LANDSCAPE = "phone_landscape";
+    public static final String FF_TABLET = "tablet";
+    public static final String FF_DEX_EXTERNAL = "dex_external";
+
+    public static final String[] FORM_FACTORS = new String[] {
+        FF_PHONE_PORTRAIT, FF_PHONE_LANDSCAPE, FF_TABLET, FF_DEX_EXTERNAL
+    };
+
+    /** Independent composable bar-guard & floating-box placement per form factor (D8). */
+    public static final class FormFactorLayout {
+        public boolean autoInsets = true;
+        public boolean immersive = true;
+        public int guardTop;
+        public int guardBottom;
+        public int guardLeft;
+        public int guardRight;
+        public String floatingEdge = "top";
+        public int floatingPos = 900; /* 0..1000 per mille along edge */
+
+        public FormFactorLayout() {}
+
+        public FormFactorLayout(
+                boolean autoInsets, boolean immersive,
+                int guardTop, int guardBottom, int guardLeft, int guardRight,
+                String floatingEdge, int floatingPos) {
+            this.autoInsets = autoInsets;
+            this.immersive = immersive;
+            this.guardTop = guardTop;
+            this.guardBottom = guardBottom;
+            this.guardLeft = guardLeft;
+            this.guardRight = guardRight;
+            this.floatingEdge = floatingEdge;
+            this.floatingPos = floatingPos;
+        }
+
+        public FormFactorLayout copy() {
+            return new FormFactorLayout(
+                    autoInsets, immersive, guardTop, guardBottom, guardLeft, guardRight,
+                    floatingEdge, floatingPos);
+        }
+
+        public ViewportMath.BarGuardConfig toBarGuardConfig() {
+            return new ViewportMath.BarGuardConfig(
+                    autoInsets,
+                    immersive,
+                    new ViewportMath.Insets(guardLeft, guardTop, guardRight, guardBottom));
+        }
+    }
+
+    /* RubraSpice-compatible fields */
+    public boolean defaultTls = true;
+    public String preferredCompression = "auto_glz";
+    public String scaleMode = "fit";
+    public String clipboardMode = "bidirectional";
+    public boolean fileXferEnabled = true;
+    public String downloadPolicy = "ask";
+    public boolean audioPlaybackEnabled = true;
+    public boolean audioRecordEnabled = false;
+    public boolean webdavEnabled = false;
+    public boolean webdavReadonly = true;
+    public String webdavDir = "";
+    public boolean logVerbose = false;
+
+    /* ReteSpice mobile / DeX fields */
+    public ThemeMode themeMode = ThemeMode.SYSTEM;
+    public String inputMode = "touchpad";     /* "touchpad" | "direct" */
+    public String panButtonVisible = "auto";  /* "auto" | "always" | "never" */
+
+    public final FormFactorLayout phonePortrait = new FormFactorLayout(true, true, 0, 0, 0, 0, "top", 900);
+    public final FormFactorLayout phoneLandscape = new FormFactorLayout(true, true, 0, 0, 0, 0, "right", 200);
+    public final FormFactorLayout tablet = new FormFactorLayout(true, true, 0, 0, 0, 0, "top", 900);
+    public final FormFactorLayout dexExternal = new FormFactorLayout(true, true, 40, 52, 0, 0, "top", 900);
+
+    public FormFactorLayout layoutFor(String ff) {
+        if (FF_PHONE_LANDSCAPE.equals(ff)) return phoneLandscape;
+        if (FF_TABLET.equals(ff)) return tablet;
+        if (FF_DEX_EXTERNAL.equals(ff)) return dexExternal;
+        return phonePortrait;
+    }
+
+    public void normalize() {
+        preferredCompression = oneOf(preferredCompression, "auto_glz",
+                "off", "auto_glz", "auto_lz", "quic", "glz", "lz", "lz4");
+        scaleMode = oneOf(scaleMode, "fit",
+                "fit", "1:1", "one_to_one", "stretch", "integer", "auto_resize");
+        if ("one_to_one".equals(scaleMode)) scaleMode = "1:1";
+        clipboardMode = oneOf(clipboardMode, "bidirectional",
+                "bidirectional", "host_to_guest", "guest_to_host", "off");
+        downloadPolicy = oneOf(downloadPolicy, "ask", "off", "ask", "auto");
+        webdavDir = webdavDir == null ? "" : webdavDir.trim();
+        if (themeMode == null) themeMode = ThemeMode.SYSTEM;
+        inputMode = oneOf(inputMode, "touchpad", "touchpad", "direct");
+        panButtonVisible = oneOf(panButtonVisible, "auto", "auto", "always", "never");
+        for (int i = 0; i < FORM_FACTORS.length; i++) {
+            FormFactorLayout fl = layoutFor(FORM_FACTORS[i]);
+            fl.guardTop = clamp(fl.guardTop, 0, 500);
+            fl.guardBottom = clamp(fl.guardBottom, 0, 500);
+            fl.guardLeft = clamp(fl.guardLeft, 0, 500);
+            fl.guardRight = clamp(fl.guardRight, 0, 500);
+            fl.floatingEdge = oneOf(fl.floatingEdge, "top", "top", "right", "bottom", "left");
+            fl.floatingPos = clamp(fl.floatingPos, 0, 1000);
+        }
+    }
+
+    private static String oneOf(String val, String fallback, String... allowed) {
+        if (val == null) return fallback;
+        String t = val.trim().toLowerCase(java.util.Locale.US);
+        for (int i = 0; i < allowed.length; i++) {
+            if (allowed[i].equals(t)) return t;
+        }
+        return fallback;
+    }
+
+    private static int clamp(int v, int lo, int hi) {
+        if (v < lo) return lo;
+        if (v > hi) return hi;
+        return v;
+    }
+}

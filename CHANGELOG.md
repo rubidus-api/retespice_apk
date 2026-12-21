@@ -1,0 +1,27 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+This project follows Keep a Changelog.
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-21
+
+### Added
+
+- Pure-Java SPICE v2.2 protocol core (`src/core/`, zero `android.*`) with Main, Display, Inputs, Cursor, `vdagent`, Audio Playback, Audio Record, and WebDAV channels, plus unified `MSG_LIST` unwrapping and `SET_ACK`/`ACK`/`PING`/`PONG` handling.
+- Pure-Java image decoders: `BITMAP` (all 10 formats), `LZ_RGB`, `LZ_PLT`, `GLZ`, `ZLIB_GLZ_RGB`, `LZ4`, and `QUIC`, plus `BitmapFactory` JPEG/MJPEG and API 16+ `MediaCodec` H.264/VP9/VP8/HEVC video stream decoding with 3-failure auto-drop back to MJPEG.
+- Mobile-first and Samsung DeX UI built with `inanis` light/dark palette (system auto default with manual lock), Direct Touch and Touchpad modes, draggable edge-snapping Floating Box (`[≡]`), full-screen menu overlay (`Ctrl+Alt+M` / `Alt+F10`), RDP-style Floating Pan button (`[✥]`), Zoom Control Mode, Quick Keys bar, IME area exclusion, S Pen hover/side button, physical mouse (+ API 26+ `requestPointerCapture`), and XT Set 1 hardware keyboard (including Hangul/Hanja keys).
+- Independent, composable per-form-factor (`phone_portrait`, `phone_landscape`, `tablet`, `dex_external`) `autoInsets`, `immersive`, and `extraGuard` (`top/bottom/left/right` dp) margins with live preview shading and post-margin `MONITORS_CONFIG` auto-resize.
+- `vdagent` support: debounced `MONITORS_CONFIG` auto-resize, manual `Redraw Guest Screen` (`-8px` bounce), clipboard sync policies with manual Paste -> Guest button, SAF file upload, and guest-to-host file receive (`off`/`ask`/`auto`, default `ask`).
+- Audio playback (`AudioTrack` S16 PCM API 9+, `MediaCodec` Opus API 21+), optional `AudioRecord` microphone capture (API 23+ runtime permission), and in-process HTTP/1.1 WebDAV server (`org.spice-space.webdav.0`) with read-only toggle.
+- Line-preserving in-place `retespice.ini` persistence, RubraSpice `.ini` import/export, bilingual English/Korean strings (`values` and `values-ko`), and in-app Guest Setup Help (`?`).
+- SDK CLI-only reproducible single-dex build (`aapt2`, two-pass `javac`, `api-check.py` for `minSdk 9`, `d8`, `zipalign`, `apksigner`), plus pure-Java unit, loopback, HTTP/DAV, and soak test suites (`TestRunner`).
+
+### Security
+
+- Verified TLS 1.3/1.2 by default via read-only vendored `org.reteget.core.tls` (`vendor/reteget_tls/`), custom CA PEM support, SHA-256 certificate pinning with unknown/changed prompts, and explicit plaintext opt-in (no silent TLS downgrade).
+- Pure-Java 1024-bit RSA-OAEP-SHA1 SPICE ticket encryption, TLS-only SASL `PLAIN`, immediate password wiping, and zero password/ticket persistence or logging.
+- Strict `vdagent` filename sanitization (strips paths, control/Bidi chars, prefixes Windows reserved names) and canonical-root sandboxing in `WebDavServer.LocalFileBackend`.
+- WireGuard exclusion policy: warns and ignores `wg_conf_sealed` on connect while preserving WireGuard INI entries untouched.

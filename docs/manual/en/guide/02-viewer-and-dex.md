@@ -1,0 +1,52 @@
+# Viewer and DeX Controls
+
+Desktop-style persistent toolbars consume too much space on smartphones and interfere with touch input. ReteSpice replaces them with a full-viewport canvas, lightweight flat HUD controls, and a full-screen menu overlay.
+
+![ReteSpice live SPICE viewer](../../../../docs/screenshots/viewer-live.png)
+
+## Direct Touch vs Touchpad Mode
+
+You can switch between two full-viewport input modes from the menu at any time:
+
+- **Direct Touch**: Taps and drags act directly on the remote coordinates under your finger.
+- **Touchpad (Relative Cursor)**: Sliding anywhere on the screen moves the remote cursor smoothly without jumping; tap to click, two-finger tap for right-click, and two-finger scroll for the wheel.
+
+In **both** modes:
+
+- The **Floating Box (`[≡]`)** and **Floating Pan button (`[✥]`)** always receive direct finger touch, never routed through the relative cursor.
+- The area occupied by the soft keyboard (IME) is excluded from viewer touch/touchpad input so typing never moves the remote pointer accidentally.
+
+## Floating Box and Full-Screen Menu Overlay
+
+Drag the Floating Box (`[≡]`) anywhere along the screen edges; it snaps neatly to the nearest edge when released and stays translucent while idle. Tap `[≡]` — or press **`Ctrl+Alt+M`** / **`Alt+F10`** on a hardware keyboard — to open the full-screen menu overlay:
+
+![ReteSpice full-screen menu overlay](../../../../docs/screenshots/viewer-menu.png)
+
+- **Portrait phones**: Single-column scrollable action list with large hit targets (`>= 44dp`).
+- **Tablets and Samsung DeX**: Multi-column dashboard layout for fast access to keyboard, input mode, zoom, pan button, Quick Keys, `vdagent` redraw/paste/file upload, display margins, session info, guest help, and disconnect.
+
+## Floating Pan Button and Zoom Control Mode
+
+- **Floating Pan (`[✥]`)**: Hold and drag to pan the zoomed desktop without moving the guest cursor or triggering clicks (ideal for portrait phones). Toggle visibility or cycle position from the menu.
+- **Zoom Control Mode**: Start it from the menu (**Zoom Control**). A compact bar lets you step zoom in/out, fit to screen, or reset to `100%`, then tap **Done** to return cleanly to normal interaction.
+
+![ReteSpice Zoom Control Mode](../../../../docs/screenshots/viewer-zoom.png)
+
+## Quick Keys, S Pen, Mouse, and Hardware Keyboard
+
+- **Quick Keys bar**: Toggleable row for `Esc`, `Tab`, `Ctrl`, `Alt`, `Super`, `Ctrl+Alt+Del`, and function keys.
+- **S Pen / Stylus**: Supports hover cursor preview and side-button right-click on API 14+.
+- **Physical Mouse**: Supports wheel, middle/right buttons, and pointer capture (`requestPointerCapture`) on API 26+.
+- **Hardware Keyboard**: Translates keys to XT Set 1 scancodes, including Korean **Hangul (`한/영`)** and **Hanja (`한자`)** keys.
+
+## Independent Margins for Phones, Tablets, and Samsung DeX
+
+Samsung DeX and external monitors can pop up top caption bars and bottom taskbars that overlap remote guest panels. ReteSpice lets you configure **three independent, composable options** separately for each form factor (`phone_portrait`, `phone_landscape`, `tablet`, and `dex_external`):
+
+- **Auto Insets (`ON/OFF`)**: Uses Android system bar and cutout insets automatically.
+- **Immersive (`ON/OFF`)**: Requests sticky fullscreen system-bar hiding.
+- **Extra Guard Margins (`top`, `bottom`, `left`, `right` in dp)**: Adds manual guard bands independent of OS insets (`effectiveSide = (autoInsets ? osInsetSide : 0) + extraSide`).
+
+Open **Display & Margins...** from the menu to adjust values, apply quick presets such as **DeX 40/52**, and inspect the live translucent guard preview before saving. Effective margins are subtracted from the viewport before sending `MONITORS_CONFIG` auto-resize requests to `spice-vdagent`.
+
+![ReteSpice Display and Margins tuner with DeX preview](../../../../docs/screenshots/margins-dex-preview.png)

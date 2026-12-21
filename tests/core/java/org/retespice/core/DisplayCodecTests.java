@@ -1,0 +1,885 @@
+/* SPDX-License-Identifier: MIT */
+package org.retespice.core;
+
+import java.io.IOException;
+import java.util.Arrays;
+import java.util.zip.Deflater;
+
+import org.retespice.core.codec.BitmapDecoder;
+import org.retespice.core.codec.CodecException;
+import org.retespice.core.codec.GlzDict;
+import org.retespice.core.codec.LzDecoder;
+import org.retespice.core.codec.PaletteCache;
+import org.retespice.core.codec.QuicDecoder;
+import org.retespice.core.display.DisplayBudget;
+import org.retespice.core.display.DisplayState;
+import org.retespice.core.proto.SpiceChannel;
+import org.retespice.core.proto.SpiceProto;
+
+/**
+ * Comprehensive P2 unit & loopback integration tests for lossless codecs, DisplayState,
+ * memory budgets, black-screen keptPixels recovery, and live Display channel delivery.
+ */
+final class DisplayCodecTests {
+
+    interface Checker {
+        void check(String name, boolean cond);
+        void checkEq(String name, Object expected, Object actual);
+    }
+
+    static void runAll(Checker c) throws Exception {
+        testDisplayBudget(c);
+        testBitmapAllFormatsAndCache(c);
+        testLzRgbExtGlzZlibAndAlpha(c);
+        testLz4MultiBlock(c);
+        testQuicRoundTripAllFormats(c);
+        testDisplaySurfaceLifecycleAndKeptPixels(c);
+        testDisplayDrawOpsClipMaskAndCache(c);
+        testDisplayMonitorsAndStreams(c);
+        testLiveMockDisplaySession(c);
+    }
+
+    private static void putU32BE(byte[] b, int off, int v) {
+        b[off] = (byte) ((v >>> 24) & 0xFF);
+        b[off + 1] = (byte) ((v >>> 16) & 0xFF);
+        b[off + 2] = (byte) ((v >>> 8) & 0xFF);
+        b[off + 3] = (byte) (v & 0xFF);
+    }
+
+    private static void putRect(byte[] b, int off, int top, int left, int bottom, int right) {
+        SpiceProto.putI32LE(b, off, top);
+        SpiceProto.putI32LE(b, off + 4, left);
+        SpiceProto.putI32LE(b, off + 8, bottom);
+        SpiceProto.putI32LE(b, off + 12, right);
+    }
+
+    private static void testDisplayBudget(Checker c) {
+        DisplayBudget low = DisplayBudget.forHeapMb(32);
+        c.check("budget 32MB prefers RGB_565", low.preferRgb565 && low.pixmapCacheBytes == 4 * 1024 * 1024);
+        DisplayBudget mid = DisplayBudget.forHeapMb(96);
+        c.check("budget 96MB ARGB_8888", !mid.preferRgb565 && mid.maxSurfaceBytes == 32 * 1024 * 1024);
+        DisplayBudget high = DisplayBudget.forHeapMb(256);
+        c.check("budget 256MB high cap", !high.preferRgb565 && high.maxSurfaceBytes == 64 * 1024 * 1024);
+    }
+
+    private static void testBitmapAllFormatsAndCache(Checker c) throws Exception {
+        PaletteCache pal = new PaletteCache();
+        int[] out = new int[4];
+        boolean[] alpha = new boolean[1];
+
+        // 2x2 24-bit bottom-up with padded stride=8
+        byte[] b24 = new byte[18 + 16];
+        b24[0] = SpiceProto.BITMAP_FMT_24BIT;
+        b24[1] = 0; // bottom-up
+        SpiceProto.putU32LE(b24, 2, 2);
+        SpiceProto.putU32LE(b24, 6, 2);
+        SpiceProto.putU32LE(b24, 10, 8);
+        SpiceProto.putU32LE(b24, 14, 0);
+        // bottom row (y=1)
+        b24[18] = (byte) 0xFF; b24[19] = 0; b24[20] = 0;
+        b24[21] = 0x11; b24[22] = 0x22; b24[23] = 0x33;
+        // top row (y=0)
+        b24[26] = (byte) 0xAA; b24[27] = (byte) 0xBB; b24[28] = (byte) 0xCC;
+        b24[29] = (byte) 0xDD; b24[30] = (byte) 0xEE; b24[31] = (byte) 0xFF;
+        BitmapDecoder.decode(b24, 0, 2, 2, pal, out, alpha);
+        c.checkEq("BMP 24 top-left", 0xFFCCBBAA, out[0]);
+        c.checkEq("BMP 24 bot-right", 0xFF332211, out[3]);
+        c.check("BMP 24 no alpha", !alpha[0]);
+
+        // 2x1 8BIT with inline palette + PAL_CACHE_ME, then PAL_FROM_CACHE
+        byte[] b8 = new byte[18 + 2 + 10 + 12];
+        b8[0] = SpiceProto.BITMAP_FMT_8BIT;
+        b8[1] = SpiceProto.BITMAP_FLAG_TOP_DOWN | SpiceProto.BITMAP_FLAG_PAL_CACHE_ME;
+        SpiceProto.putU32LE(b8, 2, 2);
+        SpiceProto.putU32LE(b8, 6, 1);
+        SpiceProto.putU32LE(b8, 10, 2);
+        SpiceProto.putU32LE(b8, 14, 20); // pal_off
+        b8[18] = 1; b8[19] = 2;
+        SpiceProto.putU64LE(b8, 20, 0x1234L);
+        SpiceProto.putU16LE(b8, 28, 3);
+        SpiceProto.putU32LE(b8, 30, 0);
+        SpiceProto.putU32LE(b8, 34, 0x00AABBCC);
+        SpiceProto.putU32LE(b8, 38, 0x00112233);
+        BitmapDecoder.decode(b8, 0, 2, 1, pal, out, alpha);
+        c.checkEq("BMP 8 inline pal 0", 0xFFAABBCC, out[0]);
+        c.checkEq("BMP 8 inline pal 1", 0xFF112233, out[1]);
+
+        byte[] b8c = new byte[22 + 2];
+        b8c[0] = SpiceProto.BITMAP_FMT_8BIT;
+        b8c[1] = SpiceProto.BITMAP_FLAG_TOP_DOWN | SpiceProto.BITMAP_FLAG_PAL_FROM_CACHE;
+        SpiceProto.putU32LE(b8c, 2, 2);
+        SpiceProto.putU32LE(b8c, 6, 1);
+        SpiceProto.putU32LE(b8c, 10, 2);
+        SpiceProto.putU64LE(b8c, 14, 0x1234L);
+        b8c[22] = 2; b8c[23] = 1;
+        BitmapDecoder.decode(b8c, 0, 2, 1, pal, out, alpha);
+        c.checkEq("BMP 8 cached pal 0", 0xFF112233, out[0]);
+        c.checkEq("BMP 8 cached pal 1", 0xFFAABBCC, out[1]);
+
+        // 16BIT LE x1r5g5b5 (pure red 0x7c00, pure blue 0x001f)
+        byte[] b16 = new byte[18 + 4];
+        b16[0] = SpiceProto.BITMAP_FMT_16BIT;
+        b16[1] = SpiceProto.BITMAP_FLAG_TOP_DOWN;
+        SpiceProto.putU32LE(b16, 2, 2);
+        SpiceProto.putU32LE(b16, 6, 1);
+        SpiceProto.putU32LE(b16, 10, 4);
+        SpiceProto.putU16LE(b16, 18, 0x7C00);
+        SpiceProto.putU16LE(b16, 20, 0x001F);
+        BitmapDecoder.decode(b16, 0, 2, 1, pal, out, alpha);
+        c.checkEq("BMP 16 red", 0xFFFF0000, out[0]);
+        c.checkEq("BMP 16 blue", 0xFF0000FF, out[1]);
+
+        // RGBA & 8BIT_A
+        byte[] brgba = new byte[18 + 4];
+        brgba[0] = SpiceProto.BITMAP_FMT_RGBA;
+        brgba[1] = SpiceProto.BITMAP_FLAG_TOP_DOWN;
+        SpiceProto.putU32LE(brgba, 2, 1);
+        SpiceProto.putU32LE(brgba, 6, 1);
+        SpiceProto.putU32LE(brgba, 10, 4);
+        SpiceProto.putI32LE(brgba, 18, 0x80112233);
+        BitmapDecoder.decode(brgba, 0, 1, 1, pal, out, alpha);
+        c.checkEq("BMP RGBA", 0x80112233, out[0]);
+        c.check("BMP RGBA hasAlpha", alpha[0]);
+
+        byte[] ba8 = new byte[18 + 2];
+        ba8[0] = SpiceProto.BITMAP_FMT_8BIT_A;
+        ba8[1] = SpiceProto.BITMAP_FLAG_TOP_DOWN;
+        SpiceProto.putU32LE(ba8, 2, 2);
+        SpiceProto.putU32LE(ba8, 6, 1);
+        SpiceProto.putU32LE(ba8, 10, 2);
+        ba8[18] = 0x40; ba8[19] = (byte) 0xFF;
+        BitmapDecoder.decode(ba8, 0, 2, 1, pal, out, alpha);
+        c.checkEq("BMP 8BIT_A", 0x40404040, out[0]);
+        c.check("BMP 8BIT_A hasAlpha", alpha[0]);
+
+        // 4BIT_LE / 4BIT_BE / 1BIT_LE / 1BIT_BE
+        byte[] b4 = new byte[18 + 1 + 10 + 8];
+        b4[0] = SpiceProto.BITMAP_FMT_4BIT_BE;
+        b4[1] = SpiceProto.BITMAP_FLAG_TOP_DOWN;
+        SpiceProto.putU32LE(b4, 2, 2); SpiceProto.putU32LE(b4, 6, 1);
+        SpiceProto.putU32LE(b4, 10, 1); SpiceProto.putU32LE(b4, 14, 19);
+        b4[18] = 0x10; // hi=1, lo=0
+        SpiceProto.putU16LE(b4, 27, 2);
+        SpiceProto.putU32LE(b4, 29, 0x00111111);
+        SpiceProto.putU32LE(b4, 33, 0x00222222);
+        BitmapDecoder.decode(b4, 0, 2, 1, pal, out, alpha);
+        c.checkEq("BMP 4BIT_BE px0", 0xFF222222, out[0]);
+        c.checkEq("BMP 4BIT_BE px1", 0xFF111111, out[1]);
+        b4[0] = SpiceProto.BITMAP_FMT_4BIT_LE;
+        BitmapDecoder.decode(b4, 0, 2, 1, pal, out, alpha);
+        c.checkEq("BMP 4BIT_LE px0", 0xFF111111, out[0]);
+        c.checkEq("BMP 4BIT_LE px1", 0xFF222222, out[1]);
+
+        byte[] b1 = new byte[18 + 1];
+        b1[0] = SpiceProto.BITMAP_FMT_1BIT_BE;
+        b1[1] = SpiceProto.BITMAP_FLAG_TOP_DOWN;
+        SpiceProto.putU32LE(b1, 2, 2); SpiceProto.putU32LE(b1, 6, 1);
+        SpiceProto.putU32LE(b1, 10, 1); SpiceProto.putU32LE(b1, 14, 0);
+        b1[18] = (byte) 0x80; // bit0=1, bit1=0
+        BitmapDecoder.decode(b1, 0, 2, 1, pal, out, alpha);
+        c.checkEq("BMP 1BIT_BE px0", 0xFFFFFFFF, out[0]);
+        c.checkEq("BMP 1BIT_BE px1", 0xFF000000, out[1]);
+        b1[0] = SpiceProto.BITMAP_FMT_1BIT_LE;
+        b1[18] = 0x02; // bit0=0, bit1=1
+        BitmapDecoder.decode(b1, 0, 2, 1, pal, out, alpha);
+        c.checkEq("BMP 1BIT_LE px0", 0xFF000000, out[0]);
+        c.checkEq("BMP 1BIT_LE px1", 0xFFFFFFFF, out[1]);
+
+        // Truncated rejected
+        boolean threw = false;
+        try {
+            BitmapDecoder.decode(Arrays.copyOf(b24, b24.length - 1), 0, 2, 2, pal, out, alpha);
+        } catch (CodecException e) {
+            threw = (e.code == CodecException.INVALID_FORMAT);
+        }
+        c.check("BMP truncated rejected", threw);
+    }
+
+    private static void testLzRgbExtGlzZlibAndAlpha(Checker c) throws Exception {
+        // 4x1 LZ_RGB top-down: 2 literals + 2-px match (ofs=2)
+        int blobLen = 28 + 1 + 6 + 2;
+        byte[] lz = new byte[4 + blobLen];
+        SpiceProto.putU32LE(lz, 0, blobLen);
+        SpiceProto.putU32LE(lz, 4, 0x4C5A2020);
+        putU32BE(lz, 8, 0x00010001);
+        putU32BE(lz, 12, 8); // RGB32
+        putU32BE(lz, 16, 4);
+        putU32BE(lz, 20, 1);
+        putU32BE(lz, 24, 16);
+        putU32BE(lz, 28, 1);
+        lz[32] = 1;
+        lz[33] = 0x10; lz[34] = 0x20; lz[35] = 0x30;
+        lz[36] = 0x40; lz[37] = 0x50; lz[38] = 0x60;
+        lz[39] = (byte) (2 << 5);
+        lz[40] = 1;
+        int[] out = new int[4];
+        LzDecoder.decodeLz(SpiceProto.IMAGE_TYPE_LZ_RGB, 1L, lz, 0, 4, 1, null, null, out, null);
+        c.checkEq("LZ RGB32 px0", 0xFF302010, out[0]);
+        c.checkEq("LZ RGB32 px3", 0xFF605040, out[3]);
+
+        // 8201x1 LZ_RGB testing len==7 extra byte and ofs==0x1fff 16-bit BE ext
+        int wExt = 8201;
+        byte[] big = new byte[4 + 28 + 8193 * 3 + 300 + 16];
+        int p = 28;
+        int remain = 8193;
+        for (int done = 0; remain > 0; ) {
+            int run = Math.min(remain, 32);
+            big[4 + p++] = (byte) (run - 1);
+            for (int i = 0; i < run; i++) {
+                big[4 + p++] = (done == 0 && i == 0) ? (byte) 0xAA : 0x11;
+                big[4 + p++] = (done == 0 && i == 0) ? (byte) 0xBB : 0x22;
+                big[4 + p++] = (done == 0 && i == 0) ? (byte) 0xCC : 0x33;
+            }
+            done += run;
+            remain -= run;
+        }
+        big[4 + p++] = (byte) ((7 << 5) | 31);
+        big[4 + p++] = 1;
+        big[4 + p++] = (byte) 255;
+        big[4 + p++] = 0;
+        big[4 + p++] = 1;
+        SpiceProto.putU32LE(big, 0, p);
+        SpiceProto.putU32LE(big, 4, 0x4C5A2020);
+        putU32BE(big, 8, 0x00010001);
+        putU32BE(big, 12, 8);
+        putU32BE(big, 16, wExt);
+        putU32BE(big, 20, 1);
+        putU32BE(big, 24, wExt * 4);
+        putU32BE(big, 28, 1);
+        int[] outExt = new int[wExt];
+        LzDecoder.decodeLz(SpiceProto.IMAGE_TYPE_LZ_RGB, 2L, big, 0, wExt, 1, null, null, outExt, null);
+        c.checkEq("LZ RGB ext offset 8193", 0xFFCCBBAA, outExt[8193]);
+
+        // LZ_RGB16 big-endian
+        byte[] lz16 = new byte[4 + 28 + 5];
+        SpiceProto.putU32LE(lz16, 0, 33);
+        SpiceProto.putU32LE(lz16, 4, 0x4C5A2020);
+        putU32BE(lz16, 8, 0x00010001);
+        putU32BE(lz16, 12, 6); // RGB16
+        putU32BE(lz16, 16, 2);
+        putU32BE(lz16, 20, 1);
+        putU32BE(lz16, 24, 4);
+        putU32BE(lz16, 28, 1);
+        lz16[32] = 1;
+        lz16[33] = 0x7C; lz16[34] = 0x00;
+        lz16[35] = 0x00; lz16[36] = 0x1F;
+        int[] out2 = new int[2];
+        LzDecoder.decodeLz(SpiceProto.IMAGE_TYPE_LZ_RGB, 3L, lz16, 0, 2, 1, null, null, out2, null);
+        c.checkEq("LZ RGB16 BE red", 0xFFFF0000, out2[0]);
+        c.checkEq("LZ RGB16 BE blue", 0xFF0000FF, out2[1]);
+
+        // LZ_RGBA with alpha stream
+        byte[] rgba = new byte[4 + 28 + 7 + 3];
+        SpiceProto.putU32LE(rgba, 0, 38);
+        SpiceProto.putU32LE(rgba, 4, 0x4C5A2020);
+        putU32BE(rgba, 8, 0x00010001);
+        putU32BE(rgba, 12, 9);
+        putU32BE(rgba, 16, 2);
+        putU32BE(rgba, 20, 1);
+        putU32BE(rgba, 24, 8);
+        putU32BE(rgba, 28, 1);
+        rgba[32] = 1;
+        rgba[33] = 0x10; rgba[34] = 0x20; rgba[35] = 0x30;
+        rgba[36] = 0x40; rgba[37] = 0x50; rgba[38] = 0x60;
+        rgba[39] = 1;
+        rgba[40] = 0x40; rgba[41] = (byte) 0x80;
+        boolean[] hasA = new boolean[1];
+        LzDecoder.decodeLz(SpiceProto.IMAGE_TYPE_LZ_RGB, 4L, rgba, 0, 2, 1, null, null, out2, hasA);
+        c.checkEq("LZ RGBA px0", 0x40302010, out2[0]);
+        c.checkEq("LZ RGBA px1", 0x80605040, out2[1]);
+        c.check("LZ RGBA hasAlpha", hasA[0]);
+
+        // GLZ cross-image ref + RGBA->RGB32 alpha=0xFF + >256 dict entries + win_head_dist eviction
+        GlzDict dict = new GlzDict(1024 * 1024);
+        byte[] glz1 = new byte[4 + 33 + 6];
+        SpiceProto.putU32LE(glz1, 0, 39);
+        SpiceProto.putU32LE(glz1, 4, 0x4C5A2020);
+        putU32BE(glz1, 8, 0x00010001);
+        glz1[12] = (byte) ((1 << 4) | 9);
+        putU32BE(glz1, 13, 1); putU32BE(glz1, 17, 1); putU32BE(glz1, 21, 4);
+        glz1[32] = 1; // id=1
+        glz1[37] = 0; glz1[38] = 0x11; glz1[39] = 0x22; glz1[40] = 0x33;
+        glz1[41] = 0; glz1[42] = 0x40;
+        int[] out1 = new int[1];
+        LzDecoder.decodeLz(SpiceProto.IMAGE_TYPE_GLZ_RGB, 1L, glz1, 0, 1, 1, dict, null, out1, null);
+        c.checkEq("GLZ RGBA id=1", 0x40332211, out1[0]);
+
+        byte[] glz2 = new byte[4 + 33 + 3];
+        SpiceProto.putU32LE(glz2, 0, 36);
+        SpiceProto.putU32LE(glz2, 4, 0x4C5A2020);
+        putU32BE(glz2, 8, 0x00010001);
+        glz2[12] = (byte) ((1 << 4) | 8);
+        putU32BE(glz2, 13, 1); putU32BE(glz2, 17, 1); putU32BE(glz2, 21, 4);
+        glz2[32] = 2; // id=2
+        glz2[36] = 1; // win_head_dist = 1
+        glz2[37] = (byte) (1 << 5);
+        glz2[38] = 0;
+        glz2[39] = 1; // image_dist=1 -> id=1
+        LzDecoder.decodeLz(SpiceProto.IMAGE_TYPE_GLZ_RGB, 2L, glz2, 0, 1, 1, dict, null, out1, null);
+        c.checkEq("GLZ cross-ref forces alpha=0xFF", 0xFF332211, out1[0]);
+
+        // ZLIB_GLZ_RGB real Deflater round-trip
+        byte[] rawGlz1 = Arrays.copyOfRange(glz1, 4, glz1.length);
+        Deflater def = new Deflater();
+        def.setInput(rawGlz1);
+        def.finish();
+        byte[] comp = new byte[256];
+        int compLen = def.deflate(comp);
+        def.end();
+        byte[] zglz = new byte[8 + compLen];
+        SpiceProto.putU32LE(zglz, 0, rawGlz1.length);
+        SpiceProto.putU32LE(zglz, 4, compLen);
+        System.arraycopy(comp, 0, zglz, 8, compLen);
+        LzDecoder.decodeLz(SpiceProto.IMAGE_TYPE_ZLIB_GLZ_RGB, 1L, zglz, 0, 1, 1, dict, null, out1, null);
+        c.checkEq("ZLIB_GLZ_RGB round-trip", 0x40332211, out1[0]);
+
+        // ZLIB_GLZ_RGB rejects oversized declared glz_size
+        byte[] zov = new byte[16];
+        SpiceProto.putU32LE(zov, 0, 8192);
+        SpiceProto.putU32LE(zov, 4, 2);
+        boolean threwZ = false;
+        try {
+            LzDecoder.decodeLz(SpiceProto.IMAGE_TYPE_ZLIB_GLZ_RGB, 9L, zov, 0, 1, 1, dict, null, out1, null);
+        } catch (CodecException e) {
+            threwZ = (e.code == CodecException.INVALID_FORMAT);
+        }
+        c.check("ZLIB_GLZ_RGB zip-bomb rejected", threwZ);
+
+        // GLZ dict > 256 entries
+        byte[] g1 = new byte[4 + 33 + 4];
+        SpiceProto.putU32LE(g1, 0, 37);
+        SpiceProto.putU32LE(g1, 4, 0x4C5A2020);
+        putU32BE(g1, 8, 0x00010001);
+        g1[12] = (byte) ((1 << 4) | 8);
+        putU32BE(g1, 13, 1); putU32BE(g1, 17, 1); putU32BE(g1, 21, 4);
+        g1[37] = 0; g1[38] = 1; g1[39] = 2; g1[40] = 3;
+        for (int gid = 1; gid <= 260; gid++) {
+            g1[31] = (byte) ((gid >>> 8) & 0xFF);
+            g1[32] = (byte) (gid & 0xFF);
+            putU32BE(g1, 33, gid - 1);
+            LzDecoder.decodeLz(SpiceProto.IMAGE_TYPE_GLZ_RGB, gid, g1, 0, 1, 1, dict, null, out1, null);
+        }
+        c.check("GLZ dict holds >256 entries", dict.find(1L) != null && dict.find(260L) != null);
+
+        // win_head_dist eviction (glz_id is 64-bit BE at bytes 25..32 -> low 32 bits at 29)
+        byte[] gEv = Arrays.copyOf(g1, g1.length);
+        putU32BE(gEv, 25, 0);
+        putU32BE(gEv, 29, 300); // glz_id=300
+        putU32BE(gEv, 33, 5);   // keep >= 295
+        LzDecoder.decodeLz(SpiceProto.IMAGE_TYPE_GLZ_RGB, 300L, gEv, 0, 1, 1, dict, null, out1, null);
+        c.check("GLZ win_head_dist evicts old", dict.find(1L) == null && dict.find(300L) != null);
+
+        // LZ alpha requires 28-byte header and matching top_down
+        byte[] badAlpha = { 3, 0x10, 0x20, 0x30, 0x40 };
+        boolean threwA = false;
+        try {
+            LzDecoder.decodeLzAlpha(badAlpha, 0, badAlpha.length, 2, 2, true, out);
+        } catch (CodecException e) {
+            threwA = true;
+        }
+        c.check("LZ alpha rejects missing header", threwA);
+
+        byte[] okAlpha = new byte[28 + 5];
+        SpiceProto.putU32LE(okAlpha, 0, 0x4C5A2020);
+        putU32BE(okAlpha, 4, 0x00010001);
+        putU32BE(okAlpha, 8, 10);
+        putU32BE(okAlpha, 12, 2);
+        putU32BE(okAlpha, 16, 2);
+        putU32BE(okAlpha, 20, 8);
+        putU32BE(okAlpha, 24, 1);
+        System.arraycopy(badAlpha, 0, okAlpha, 28, 5);
+        LzDecoder.decodeLzAlpha(okAlpha, 0, okAlpha.length, 2, 2, true, out);
+        c.checkEq("LZ alpha byte 0", 0x10, (out[0] >>> 24) & 0xFF);
+        c.checkEq("LZ alpha byte 3", 0x40, (out[3] >>> 24) & 0xFF);
+    }
+
+    private static void testLz4MultiBlock(Checker c) throws Exception {
+        byte[] lz4Multi16 = {
+            0, SpiceProto.BITMAP_FMT_16BIT,
+            0, 0, 0, 9,
+            (byte) 0x80,
+            0x00, 0x7C, (byte) 0xE0, 0x03, 0x1F, 0x00, (byte) 0xFF, 0x7F,
+            0, 0, 0, 4,
+            0x04, 0x08, 0x00, 0x00,
+        };
+        int[] out8 = new int[8];
+        LzDecoder.decodeLz4(lz4Multi16, 0, lz4Multi16.length, 4, 2, out8, null);
+        c.checkEq("LZ4 multi16 red", 0xFFFF0000, out8[0]);
+        c.checkEq("LZ4 multi16 green", 0xFF00FF00, out8[1]);
+        c.checkEq("LZ4 multi16 blue", 0xFF0000FF, out8[2]);
+        c.checkEq("LZ4 multi16 white", 0xFFFFFFFF, out8[3]);
+        c.checkEq("LZ4 multi16 cross-blk", 0xFFFF0000, out8[4]);
+
+        byte[] lz4_24 = { 1, SpiceProto.BITMAP_FMT_24BIT, 0, 0, 0, 7, 0x60, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66 };
+        int[] out2 = new int[2];
+        LzDecoder.decodeLz4(lz4_24, 0, lz4_24.length, 2, 1, out2, null);
+        c.checkEq("LZ4 24BIT px0", 0xFF332211, out2[0]);
+        c.checkEq("LZ4 24BIT px1", 0xFF665544, out2[1]);
+
+        byte[] lz4Rgba = {
+            1, SpiceProto.BITMAP_FMT_RGBA,
+            0, 0, 0, 9,
+            (byte) 0x80, 0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, (byte) 0x80,
+        };
+        boolean[] hasA = new boolean[1];
+        LzDecoder.decodeLz4(lz4Rgba, 0, lz4Rgba.length, 2, 1, out2, hasA);
+        c.checkEq("LZ4 RGBA px0", 0x40302010, out2[0]);
+        c.check("LZ4 RGBA hasAlpha", hasA[0]);
+
+        boolean threwFmt = false;
+        try {
+            LzDecoder.decodeLz4(new byte[] { 1, SpiceProto.BITMAP_FMT_8BIT, 0, 0, 0, 1, 0 }, 0, 7, 1, 1, out2, null);
+        } catch (CodecException e) {
+            threwFmt = (e.code == CodecException.UNSUPPORTED);
+        }
+        c.check("LZ4 unsupported fmt rejected", threwFmt);
+    }
+
+    private static void testQuicRoundTripAllFormats(Checker c) throws Exception {
+        // 1. GRAY 6x4 with RLE
+        int[] gray = new int[6 * 4];
+        for (int y = 0; y < 4; y++) {
+            for (int x = 0; x < 6; x++) {
+                int g = (x >= 1 && x <= 4 && y >= 1 && y <= 2) ? 0x42 : ((y * 17 + x * 9) & 0xFF);
+                gray[y * 6 + x] = 0xFF000000 | (g << 16) | (g << 8) | g;
+            }
+        }
+        byte[] blob = QuicTestEncoder.encode(1, 6, 4, gray);
+        int[] dst = new int[gray.length];
+        QuicDecoder.decode(blob, 0, blob.length, 6, 4, dst, null);
+        c.check("QUIC GRAY round-trip", Arrays.equals(gray, dst));
+
+        // 2. RGB16 5x3
+        int[] rgb16 = new int[5 * 3];
+        for (int y = 0; y < 3; y++) {
+            for (int x = 0; x < 5; x++) {
+                int r5 = (x * 7 + y * 3) & 0x1F;
+                int g5 = (x * 5 + y * 11) & 0x1F;
+                int b5 = (x * 3 + y * 13) & 0x1F;
+                int r = (r5 << 3) | (r5 >>> 2);
+                int g = (g5 << 3) | (g5 >>> 2);
+                int b = (b5 << 3) | (b5 >>> 2);
+                rgb16[y * 5 + x] = 0xFF000000 | (r << 16) | (g << 8) | b;
+            }
+        }
+        blob = QuicTestEncoder.encode(2, 5, 3, rgb16);
+        dst = new int[rgb16.length];
+        QuicDecoder.decode(blob, 0, blob.length, 5, 3, dst, null);
+        c.check("QUIC RGB16 round-trip", Arrays.equals(rgb16, dst));
+
+        // 3. RGB24 & RGB32 4x3
+        int[] rgb = new int[4 * 3];
+        for (int y = 0; y < 3; y++) {
+            for (int x = 0; x < 4; x++) {
+                int b = (0x10 + x * 31) & 0xFF;
+                int g = (0x80 - y * 29) & 0xFF;
+                int r = (0x05 + x * 13 + y * 7) & 0xFF;
+                rgb[y * 4 + x] = 0xFF000000 | (r << 16) | (g << 8) | b;
+            }
+        }
+        blob = QuicTestEncoder.encode(3, 4, 3, rgb);
+        dst = new int[rgb.length];
+        QuicDecoder.decode(blob, 0, blob.length, 4, 3, dst, null);
+        c.check("QUIC RGB24 round-trip", Arrays.equals(rgb, dst));
+        blob = QuicTestEncoder.encode(4, 4, 3, rgb);
+        QuicDecoder.decode(blob, 0, blob.length, 4, 3, dst, null);
+        c.check("QUIC RGB32 round-trip", Arrays.equals(rgb, dst));
+
+        // 4. RGBA 6x4 with RLE in both planes
+        int[] rgba = new int[6 * 4];
+        for (int y = 0; y < 4; y++) {
+            for (int x = 0; x < 6; x++) {
+                boolean flat = (x >= 1 && x <= 4 && y >= 1 && y <= 2);
+                int b = flat ? 0x33 : ((0x20 + x * 19 + y * 5) & 0xFF);
+                int g = flat ? 0x77 : ((0x50 + x * 7 + y * 23) & 0xFF);
+                int r = flat ? 0xBB : ((0xE0 - x * 11) & 0xFF);
+                int a = flat ? 0x99 : ((0x40 + x * 21 + y * 13) & 0xFF);
+                rgba[y * 6 + x] = (a << 24) | (r << 16) | (g << 8) | b;
+            }
+        }
+        boolean[] hasA = new boolean[1];
+        blob = QuicTestEncoder.encode(5, 6, 4, rgba);
+        dst = new int[rgba.length];
+        QuicDecoder.decode(blob, 0, blob.length, 6, 4, dst, hasA);
+        c.check("QUIC RGBA round-trip", Arrays.equals(rgba, dst) && hasA[0]);
+
+        // 5. Wide GRAY 2100x2 crossing wmileft=2048 segment boundary
+        int[] wide = new int[2100 * 2];
+        for (int y = 0; y < 2; y++) {
+            for (int x = 0; x < 2100; x++) {
+                int g = (x >= 2050 && x < 2090) ? 0x7A : ((x * 37 + y * 53) & 0xFF);
+                wide[y * 2100 + x] = 0xFF000000 | (g << 16) | (g << 8) | g;
+            }
+        }
+        blob = QuicTestEncoder.encode(1, 2100, 2, wide);
+        dst = new int[wide.length];
+        QuicDecoder.decode(blob, 0, blob.length, 2100, 2, dst, null);
+        c.check("QUIC wide 2100x2 round-trip", Arrays.equals(wide, dst));
+
+        // Bad magic rejected
+        boolean bad = false;
+        try {
+            QuicDecoder.decode(new byte[24], 0, 24, 2, 1, new int[2], null);
+        } catch (CodecException e) {
+            bad = (e.code == CodecException.INVALID_FORMAT);
+        }
+        c.check("QUIC bad magic rejected", bad);
+    }
+
+    private static void testDisplaySurfaceLifecycleAndKeptPixels(Checker c) throws Exception {
+        DisplayState st = new DisplayState(new DisplayBudget(1024 * 1024, 1024 * 1024, 1024 * 1024, 256 * 1024, false));
+
+        // Oversized rejected
+        byte[] scBad = new byte[20];
+        SpiceProto.putU32LE(scBad, 4, 2048);
+        SpiceProto.putU32LE(scBad, 8, 2048);
+        SpiceProto.putU32LE(scBad, 12, SpiceProto.SURFACE_FMT_32_xRGB);
+        SpiceProto.putU32LE(scBad, 16, SpiceProto.SURFACE_FLAG_PRIMARY);
+        boolean ov = false;
+        try {
+            st.handleMsg(SpiceProto.MSG_DISPLAY_SURFACE_CREATE, scBad);
+        } catch (CodecException e) {
+            ov = (e.code == CodecException.OVERFLOW);
+        }
+        c.check("Display oversized surface rejected", ov && st.primarySurface() == null);
+
+        // Create 8x6 primary surface
+        byte[] scOk = new byte[20];
+        SpiceProto.putU32LE(scOk, 4, 8);
+        SpiceProto.putU32LE(scOk, 8, 6);
+        SpiceProto.putU32LE(scOk, 12, SpiceProto.SURFACE_FMT_32_xRGB);
+        SpiceProto.putU32LE(scOk, 16, SpiceProto.SURFACE_FLAG_PRIMARY);
+        st.handleMsg(SpiceProto.MSG_DISPLAY_SURFACE_CREATE, scOk);
+        c.checkEq("primary generation 1", 1, st.primaryGeneration());
+
+        // Solid DRAW_FILL
+        byte[] fill = new byte[41];
+        putRect(fill, 4, 1, 2, 4, 6);
+        fill[20] = SpiceProto.CLIP_NONE;
+        fill[21] = SpiceProto.BRUSH_SOLID;
+        SpiceProto.putU32LE(fill, 22, 0x00112233);
+        SpiceProto.putU16LE(fill, 26, SpiceProto.ROPD_OP_PUT);
+        st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_FILL, fill);
+        c.checkEq("DRAW_FILL pixel", 0xFF112233, st.primarySurface().pixels[2 * 8 + 3]);
+
+        // Destroy primary -> keeps pixels; recreate same size -> restores kept pixels!
+        st.handleMsg(SpiceProto.MSG_DISPLAY_SURFACE_DESTROY, new byte[4]);
+        c.check("primary null after destroy", st.primarySurface() == null);
+        st.handleMsg(SpiceProto.MSG_DISPLAY_SURFACE_CREATE, scOk);
+        c.check("keptPixels restored on same-size recreate", st.isPrimaryKept() && st.primaryKeeps() == 1);
+        c.checkEq("keptPixels pixel intact", 0xFF112233, st.primarySurface().pixels[2 * 8 + 3]);
+        c.check("not primaryBlank when kept", !st.isPrimaryBlank());
+
+        // Recreate DIFFERENT size -> new black surface -> primaryBlank is true until draw or MARK
+        byte[] scDiff = Arrays.copyOf(scOk, scOk.length);
+        SpiceProto.putU32LE(scDiff, 4, 10);
+        st.handleMsg(SpiceProto.MSG_DISPLAY_SURFACE_CREATE, scDiff);
+        c.check("primaryBlank true after size change", st.isPrimaryBlank());
+        st.handleMsg(SpiceProto.MSG_DISPLAY_MARK, new byte[0]);
+        c.check("primaryBlank false after MARK", !st.isPrimaryBlank());
+
+        st.destroy();
+    }
+
+    private static void testDisplayDrawOpsClipMaskAndCache(Checker c) throws Exception {
+        DisplayState st = new DisplayState(new DisplayBudget(4 * 1024 * 1024, 4 * 1024 * 1024, 4 * 1024 * 1024, 1024 * 1024, false));
+
+        // 24 surfaces (> 16)
+        for (int sid = 0; sid < 24; sid++) {
+            byte[] sc = new byte[20];
+            SpiceProto.putU32LE(sc, 0, sid);
+            SpiceProto.putU32LE(sc, 4, 8);
+            SpiceProto.putU32LE(sc, 8, 8);
+            SpiceProto.putU32LE(sc, 12, sid == 1 ? SpiceProto.SURFACE_FMT_32_ARGB : SpiceProto.SURFACE_FMT_32_xRGB);
+            SpiceProto.putU32LE(sc, 16, sid == 0 ? SpiceProto.SURFACE_FLAG_PRIMARY : 0);
+            st.handleMsg(SpiceProto.MSG_DISPLAY_SURFACE_CREATE, sc);
+        }
+        c.check("24 surfaces created", st.findSurface(23) != null);
+        DisplayState.Surface prim = st.primarySurface();
+
+        // MSG_LIST: DRAW_FILL + MARK
+        byte[] fill = new byte[41];
+        putRect(fill, 4, 0, 0, 2, 4);
+        fill[20] = SpiceProto.CLIP_NONE;
+        fill[21] = SpiceProto.BRUSH_SOLID;
+        SpiceProto.putU32LE(fill, 22, 0x00102030);
+        SpiceProto.putU16LE(fill, 26, SpiceProto.ROPD_OP_PUT);
+        byte[] list = new byte[2 + 8 + (6 + fill.length) + 6];
+        SpiceProto.putU16LE(list, 0, 2);
+        SpiceProto.putU32LE(list, 2, 10);
+        SpiceProto.putU32LE(list, 6, 10 + 6 + fill.length);
+        SpiceProto.putU16LE(list, 10, SpiceProto.MSG_DISPLAY_DRAW_FILL);
+        SpiceProto.putU32LE(list, 12, fill.length);
+        System.arraycopy(fill, 0, list, 16, fill.length);
+        SpiceProto.putU16LE(list, 16 + fill.length, SpiceProto.MSG_DISPLAY_MARK);
+        st.handleMsg(SpiceProto.MSG_LIST, list);
+        c.check("MSG_LIST marked", st.isMarked() && prim.pixels[0] == 0xFF102030);
+
+        // DRAW_OPAQUE with INVERS_BRUSH + XOR
+        byte[] opq = new byte[62 + 18 + 18 + 8];
+        putRect(opq, 4, 0, 0, 1, 2);
+        opq[20] = SpiceProto.CLIP_NONE;
+        SpiceProto.putU32LE(opq, 21, 62);
+        putRect(opq, 25, 0, 0, 1, 2);
+        opq[41] = SpiceProto.BRUSH_SOLID;
+        SpiceProto.putU32LE(opq, 42, 0x0000FFFF);
+        SpiceProto.putU16LE(opq, 46, SpiceProto.ROPD_OP_XOR | SpiceProto.ROPD_INVERS_BRUSH);
+        SpiceProto.putU64LE(opq, 62, 100L);
+        opq[70] = SpiceProto.IMAGE_TYPE_BITMAP;
+        SpiceProto.putU32LE(opq, 72, 2);
+        SpiceProto.putU32LE(opq, 76, 1);
+        opq[80] = SpiceProto.BITMAP_FMT_32BIT;
+        opq[81] = SpiceProto.BITMAP_FLAG_TOP_DOWN;
+        SpiceProto.putU32LE(opq, 82, 2); SpiceProto.putU32LE(opq, 86, 1); SpiceProto.putU32LE(opq, 90, 8);
+        SpiceProto.putU32LE(opq, 98, 0x000F0F0F);
+        SpiceProto.putU32LE(opq, 102, 0x00FFFFFF);
+        st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_OPAQUE, opq);
+        c.checkEq("DRAW_OPAQUE px0", 0xFFF00F0F, prim.pixels[0]);
+        c.checkEq("DRAW_OPAQUE px1", 0xFF00FFFF, prim.pixels[1]);
+
+        // DRAW_TRANSPARENT colorkey
+        byte[] tr = new byte[21 + 28 + 18 + 18 + 8];
+        putRect(tr, 4, 0, 0, 1, 2);
+        tr[20] = SpiceProto.CLIP_NONE;
+        SpiceProto.putU32LE(tr, 21, 49);
+        putRect(tr, 25, 0, 0, 1, 2);
+        SpiceProto.putU32LE(tr, 45, 0x00FF00FF);
+        tr[49 + 8] = SpiceProto.IMAGE_TYPE_BITMAP;
+        SpiceProto.putU32LE(tr, 59, 2); SpiceProto.putU32LE(tr, 63, 1);
+        tr[67] = SpiceProto.BITMAP_FMT_32BIT; tr[68] = SpiceProto.BITMAP_FLAG_TOP_DOWN;
+        SpiceProto.putU32LE(tr, 69, 2); SpiceProto.putU32LE(tr, 73, 1); SpiceProto.putU32LE(tr, 77, 8);
+        SpiceProto.putU32LE(tr, 85, 0x00FF00FF);
+        SpiceProto.putU32LE(tr, 89, 0x00ABCDEF);
+        st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_TRANSPARENT, tr);
+        c.checkEq("DRAW_TRANSPARENT keeps colorkey dst", 0xFFF00F0F, prim.pixels[0]);
+        c.checkEq("DRAW_TRANSPARENT copies opaque", 0xFFABCDEF, prim.pixels[1]);
+
+        // DRAW_ALPHA_BLEND with SRC_SURFACE_HAS_ALPHA=0 ignores A=0
+        st.findSurface(1).pixels[0] = 0x00604020;
+        byte[] ab = new byte[43 + 22];
+        putRect(ab, 4, 4, 0, 5, 1);
+        ab[20] = SpiceProto.CLIP_NONE;
+        ab[21] = 0; // SRC_SURFACE_HAS_ALPHA=0
+        ab[22] = (byte) 255;
+        SpiceProto.putU32LE(ab, 23, 43);
+        putRect(ab, 27, 0, 0, 1, 1);
+        ab[43 + 8] = SpiceProto.IMAGE_TYPE_SURFACE;
+        SpiceProto.putU32LE(ab, 43 + 18, 1);
+        st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_ALPHA_BLEND, ab);
+        c.checkEq("DRAW_ALPHA_BLEND ignores alpha when flag=0", 0xFF604020, prim.pixels[4 * 8]);
+
+        // DRAW_WHITENESS with INVERS QMask
+        byte[] wm = new byte[34 + 18 + 18 + 1];
+        putRect(wm, 4, 6, 0, 7, 2);
+        wm[20] = SpiceProto.CLIP_NONE;
+        wm[21] = SpiceProto.MASK_FLAG_INVERS;
+        SpiceProto.putU32LE(wm, 30, 34);
+        wm[34 + 8] = SpiceProto.IMAGE_TYPE_BITMAP;
+        SpiceProto.putU32LE(wm, 44, 2); SpiceProto.putU32LE(wm, 48, 1);
+        wm[52] = SpiceProto.BITMAP_FMT_1BIT_BE; wm[53] = SpiceProto.BITMAP_FLAG_TOP_DOWN;
+        SpiceProto.putU32LE(wm, 54, 2); SpiceProto.putU32LE(wm, 58, 1); SpiceProto.putU32LE(wm, 62, 1);
+        wm[70] = 0x40;
+        st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_WHITENESS, wm);
+        c.checkEq("QMask INVERS allows bit0=0", 0xFFFFFFFF, prim.pixels[6 * 8]);
+        c.checkEq("QMask INVERS blocks bit1=1", 0, prim.pixels[6 * 8 + 1]);
+
+        // COPY_BITS with 2 overlapping clip rects (snapshot required)
+        putRect(fill, 4, 0, 0, 1, 2); SpiceProto.putU32LE(fill, 22, 0x00AABBCC);
+        st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_FILL, fill);
+        putRect(fill, 4, 1, 0, 2, 2); SpiceProto.putU32LE(fill, 22, 0x00112233);
+        st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_FILL, fill);
+        byte[] cb2 = new byte[20 + 5 + 32 + 8];
+        putRect(cb2, 4, 1, 0, 3, 2);
+        cb2[20] = SpiceProto.CLIP_RECTS;
+        SpiceProto.putU32LE(cb2, 21, 2);
+        putRect(cb2, 25, 1, 0, 2, 2);
+        putRect(cb2, 41, 2, 0, 3, 2);
+        SpiceProto.putI32LE(cb2, 57, 0);
+        SpiceProto.putI32LE(cb2, 61, 0);
+        st.handleMsg(SpiceProto.MSG_DISPLAY_COPY_BITS, cb2);
+        c.checkEq("COPY_BITS multi-clip row1", 0xFFAABBCC, prim.pixels[1 * 8]);
+        c.checkEq("COPY_BITS multi-clip row2", 0xFF112233, prim.pixels[2 * 8]);
+
+        // Dynamic clip list > 256 (300 rects)
+        byte[] bigClip = new byte[20 + 5 + 300 * 16 + 8];
+        putRect(bigClip, 4, 0, 0, 1, 1);
+        bigClip[20] = SpiceProto.CLIP_RECTS;
+        SpiceProto.putU32LE(bigClip, 21, 300);
+        putRect(bigClip, 25, 0, 0, 1, 1);
+        st.handleMsg(SpiceProto.MSG_DISPLAY_COPY_BITS, bigClip);
+        c.check("300 clip rects accepted", true);
+
+        // Cache put + FROM_CACHE + INVAL_LIST
+        byte[] dcCache = new byte[57 + 18 + 18 + 4];
+        putRect(dcCache, 4, 5, 5, 6, 6);
+        dcCache[20] = SpiceProto.CLIP_NONE;
+        SpiceProto.putU32LE(dcCache, 21, 57);
+        putRect(dcCache, 25, 0, 0, 1, 1);
+        SpiceProto.putU16LE(dcCache, 41, SpiceProto.ROPD_OP_PUT);
+        SpiceProto.putU64LE(dcCache, 57, 42L);
+        dcCache[65] = SpiceProto.IMAGE_TYPE_BITMAP;
+        dcCache[66] = SpiceProto.IMAGE_FLAG_CACHE_ME;
+        SpiceProto.putU32LE(dcCache, 67, 1); SpiceProto.putU32LE(dcCache, 71, 1);
+        dcCache[75] = SpiceProto.BITMAP_FMT_32BIT; dcCache[76] = SpiceProto.BITMAP_FLAG_TOP_DOWN;
+        SpiceProto.putU32LE(dcCache, 77, 1); SpiceProto.putU32LE(dcCache, 81, 1); SpiceProto.putU32LE(dcCache, 85, 4);
+        SpiceProto.putU32LE(dcCache, 93, 0x00778899);
+        st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_COPY, dcCache);
+        c.checkEq("cache stored 1 item", 1, st.cacheCount());
+
+        byte[] dcHit = new byte[57 + 18];
+        putRect(dcHit, 4, 5, 6, 6, 7);
+        dcHit[20] = SpiceProto.CLIP_NONE;
+        SpiceProto.putU32LE(dcHit, 21, 57);
+        putRect(dcHit, 25, 0, 0, 1, 1);
+        SpiceProto.putU16LE(dcHit, 41, SpiceProto.ROPD_OP_PUT);
+        SpiceProto.putU64LE(dcHit, 57, 42L);
+        dcHit[65] = SpiceProto.IMAGE_TYPE_FROM_CACHE;
+        st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_COPY, dcHit);
+        c.checkEq("FROM_CACHE hit", 0xFF778899, prim.pixels[5 * 8 + 6]);
+        c.checkEq("cache hits stat", 1L, st.stats.imgCacheHits);
+
+        byte[] inval = new byte[2 + 9];
+        SpiceProto.putU16LE(inval, 0, 1);
+        inval[2] = 1; // pixmap
+        SpiceProto.putU64LE(inval, 3, 42L);
+        st.handleMsg(SpiceProto.MSG_DISPLAY_INVAL_LIST, inval);
+        c.checkEq("INVAL_LIST removed item", 0, st.cacheCount());
+
+        st.destroy();
+    }
+
+    private static void testDisplayMonitorsAndStreams(Checker c) throws Exception {
+        DisplayState st = new DisplayState(new DisplayBudget(1024 * 1024, 1024 * 1024, 1024 * 1024, 256 * 1024, false));
+        st.videoDecoder = new DisplayState.VideoDecoder() {
+            @Override public int decode(int id, int codec, byte[] data, int off, int len, int w, int h, int[] out) {
+                if (codec != SpiceProto.VIDEO_CODEC_H264 || len < 1) return DisplayState.VIDEO_ERR;
+                for (int y = 0; y < h; y++) {
+                    for (int x = 0; x < w; x++) {
+                        out[y * w + x] = 0xFF550000 | ((y + 1) << 8) | (x + 1);
+                    }
+                }
+                return DisplayState.VIDEO_OK;
+            }
+            @Override public void destroyStream(int id) {}
+            @Override public void destroyAllStreams() {}
+        };
+
+        byte[] sc = new byte[20];
+        SpiceProto.putU32LE(sc, 4, 4); SpiceProto.putU32LE(sc, 8, 4);
+        SpiceProto.putU32LE(sc, 12, SpiceProto.SURFACE_FMT_32_xRGB);
+        SpiceProto.putU32LE(sc, 16, SpiceProto.SURFACE_FLAG_PRIMARY);
+        st.handleMsg(SpiceProto.MSG_DISPLAY_SURFACE_CREATE, sc);
+
+        // MONITORS_CONFIG with 2 heads (head 0 shown, head 1 off)
+        byte[] mc = new byte[4 + 56];
+        SpiceProto.putU16LE(mc, 0, 2);
+        SpiceProto.putU16LE(mc, 2, 2);
+        SpiceProto.putU32LE(mc, 4 + 8, 4);
+        SpiceProto.putU32LE(mc, 4 + 12, 4);
+        st.handleMsg(SpiceProto.MSG_DISPLAY_MONITORS_CONFIG, mc);
+        c.checkEq("head 0 SHOWN", DisplayState.HeadState.SHOWN, st.headState(0));
+        c.checkEq("head 1 OFF", DisplayState.HeadState.OFF, st.headState(1));
+
+        // Bottom-up H.264 stream with inline clip [0,0,3,4)
+        byte[] stc = new byte[71];
+        SpiceProto.putU32LE(stc, 4, 9);
+        stc[8] = 0; // bottom-up
+        stc[9] = SpiceProto.VIDEO_CODEC_H264;
+        SpiceProto.putU32LE(stc, 18, 4); SpiceProto.putU32LE(stc, 22, 4);
+        SpiceProto.putU32LE(stc, 26, 4); SpiceProto.putU32LE(stc, 30, 4);
+        putRect(stc, 34, 0, 0, 4, 4);
+        stc[50] = SpiceProto.CLIP_RECTS;
+        SpiceProto.putU32LE(stc, 51, 1);
+        putRect(stc, 55, 0, 0, 3, 4);
+        st.handleMsg(SpiceProto.MSG_DISPLAY_STREAM_CREATE, stc);
+
+        byte[] sdata = new byte[13];
+        SpiceProto.putU32LE(sdata, 0, 9);
+        SpiceProto.putU32LE(sdata, 8, 1);
+        sdata[12] = 0x01;
+        st.handleMsg(SpiceProto.MSG_DISPLAY_STREAM_DATA, sdata);
+        c.checkEq("stream frames 1", 1L, st.stats.streamFrames);
+        DisplayState.Surface prim = st.primarySurface();
+        c.checkEq("bottom-up row 0 gets G=4", 4, (prim.pixels[0] >>> 8) & 0xFF);
+        c.checkEq("bottom-up row 2 gets G=2", 2, (prim.pixels[2 * 4] >>> 8) & 0xFF);
+        c.checkEq("row 3 outside clip", 0, prim.pixels[3 * 4]);
+
+        // Empty payload counts as error
+        byte[] sbad = new byte[12];
+        SpiceProto.putU32LE(sbad, 0, 9);
+        st.handleMsg(SpiceProto.MSG_DISPLAY_STREAM_DATA, sbad);
+        c.checkEq("stream error counted", 1L, st.stats.streamErrorsByCodec[SpiceProto.VIDEO_CODEC_H264]);
+
+        st.destroy();
+    }
+
+    private static void testLiveMockDisplaySession(Checker c) throws Exception {
+        MockSpiceServer srv = new MockSpiceServer();
+        srv.expectedPassword = "pw-p2";
+        srv.enableDisplayChannel = true;
+        srv.startSession();
+
+        SpiceChannel mainCh = new SpiceChannel(SpiceChannel.openTcp("127.0.0.1", srv.port(), 5000), 0);
+        SpiceChannel dispCh = null;
+        try {
+            SpiceChannel.HandshakeOptions mo = new SpiceChannel.HandshakeOptions();
+            mo.passwordChars = "pw-p2".toCharArray();
+            mo.channelType = SpiceProto.CH_MAIN;
+            mainCh.handshake(mo);
+
+            final SpiceChannel.MainInit[] init = new SpiceChannel.MainInit[1];
+            SpiceChannel.MsgHeader hdr = new SpiceChannel.MsgHeader();
+            byte[] body = mainCh.readMsg(hdr);
+            mainCh.dispatchMsg(hdr, body, new SpiceChannel.SubMsgHandler() {
+                @Override public void onSubMsg(int type, byte[] subBody) throws IOException {
+                    if (type == SpiceProto.MSG_MAIN_INIT) init[0] = SpiceChannel.parseMainInit(subBody);
+                }
+            });
+            mainCh.sendAttachChannels();
+            body = mainCh.readMsg(hdr);
+            final SpiceChannel.ChannelId[][] list = new SpiceChannel.ChannelId[1][];
+            mainCh.dispatchMsg(hdr, body, new SpiceChannel.SubMsgHandler() {
+                @Override public void onSubMsg(int type, byte[] subBody) throws IOException {
+                    if (type == SpiceProto.MSG_MAIN_CHANNELS_LIST) list[0] = SpiceChannel.parseChannelsList(subBody);
+                }
+            });
+            c.check("live mock offers CH_DISPLAY", SpiceChannel.channelOffered(list[0], SpiceProto.CH_DISPLAY));
+
+            dispCh = new SpiceChannel(SpiceChannel.openTcp("127.0.0.1", srv.port(), 5000),
+                    SpiceProto.defaultMaxMsgBytes(SpiceProto.CH_DISPLAY));
+            SpiceChannel.HandshakeOptions dopt = new SpiceChannel.HandshakeOptions();
+            dopt.connectionId = (int) init[0].sessionId;
+            dopt.channelType = SpiceProto.CH_DISPLAY;
+            dopt.passwordChars = "pw-p2".toCharArray();
+            dopt.channelCaps = (1 << SpiceProto.DISPLAY_CAP_PREF_COMPRESSION);
+            dispCh.handshake(dopt);
+            dispCh.sendDisplayInit(1, 4 * 1024 * 1024, 1, 1024 * 1024);
+
+            final DisplayState ds = new DisplayState(DisplayBudget.forHeapMb(64));
+            for (int i = 0; i < 8 && !ds.isMarked(); i++) {
+                byte[] db = dispCh.readMsg(hdr);
+                dispCh.dispatchMsg(hdr, db, new SpiceChannel.SubMsgHandler() {
+                    @Override public void onSubMsg(int type, byte[] subBody) throws IOException {
+                        try {
+                            ds.handleMsg(type, subBody);
+                        } catch (CodecException e) {
+                            throw new IOException(e);
+                        }
+                    }
+                });
+            }
+            srv.join(3000);
+            c.check("live mock server ok", srv.serverFailure == null);
+            c.check("live mock gotDisplayInit", srv.gotDisplayInit);
+            c.check("live mock frame marked", ds.isMarked());
+            c.checkEq("live mock primary 16x12", 16, ds.primarySurface().width);
+            c.checkEq("live mock fill pixel", 0xFF123456, ds.primarySurface().pixels[0]);
+            c.checkEq("live mock LZ pixel", 0xFFCCBBAA, ds.primarySurface().pixels[2 * 16 + 2]);
+            ds.destroy();
+        } finally {
+            if (dispCh != null) dispCh.close();
+            mainCh.close();
+            srv.close();
+        }
+    }
+}
