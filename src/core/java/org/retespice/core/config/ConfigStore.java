@@ -390,6 +390,9 @@ public final class ConfigStore {
         m.put("default_tls", s.defaultTls ? "1" : "0");
         m.put("preferred_compression", s.preferredCompression);
         m.put("scale_mode", s.scaleMode);
+        m.put("force_resolution", s.forceResolution ? "1" : "0");
+        m.put("forced_width", String.valueOf(s.forcedWidth));
+        m.put("forced_height", String.valueOf(s.forcedHeight));
         m.put("clipboard_mode", s.clipboardMode);
         m.put("file_xfer_enabled", s.fileXferEnabled ? "1" : "0");
         m.put("download_policy", s.downloadPolicy);
@@ -449,6 +452,9 @@ public final class ConfigStore {
         if ("default_tls".equals(key)) s.defaultTls = parseBool(val, true);
         else if ("preferred_compression".equals(key)) s.preferredCompression = val;
         else if ("scale_mode".equals(key)) s.scaleMode = val;
+        else if ("force_resolution".equals(key)) s.forceResolution = parseBool(val, false);
+        else if ("forced_width".equals(key)) s.forcedWidth = parseInt(val, s.forcedWidth);
+        else if ("forced_height".equals(key)) s.forcedHeight = parseInt(val, s.forcedHeight);
         else if ("clipboard_mode".equals(key)) s.clipboardMode = val;
         else if ("file_xfer_enabled".equals(key)) s.fileXferEnabled = parseBool(val, true);
         else if ("download_policy".equals(key)) s.downloadPolicy = val;

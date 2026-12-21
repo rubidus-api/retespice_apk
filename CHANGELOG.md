@@ -6,6 +6,13 @@ This project follows Keep a Changelog.
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-22
+
+### Added
+
+- Added an in-session `Guest Resolution...` dialog in the Viewer Menu with free W×H input (`320–7680 × 200–4320`), `⇄ Swap`, quick presets (including current viewport size), and a `Keep fixed` toggle, displaying a live `Resolution: WxH (Fixed)` status badge when locked.
+- Added RubraSpice-compatible `force_resolution`, `forced_width`, and `forced_height` settings in Global Settings and `retespice.ini`, automatically applied via `vdagent` `MONITORS_CONFIG` on connect with up to 3 surface-size verification retries (and cleared when switching scale mode back to `Auto`).
+
 ## [0.1.2] - 2026-12-22
 
 ### Fixed

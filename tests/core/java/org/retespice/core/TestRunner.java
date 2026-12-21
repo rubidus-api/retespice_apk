@@ -92,7 +92,7 @@ public final class TestRunner {
     }
 
     private static void testVersion() {
-        checkEq("Version.displayTitle", "ReteSpice 0.1.2", Version.displayTitle());
+        checkEq("Version.displayTitle", "ReteSpice 0.1.3", Version.displayTitle());
     }
 
     private static void testThemeMode() {
@@ -338,6 +338,64 @@ public final class TestRunner {
         checkEq("copyName skips taken", "workstation-tls (copy 2)", copy);
         Profile bad = new Profile("SETTINGS", "127.0.0.1", 5900, true, "", "");
         check("rejects reserved settings name", bad.validate() != null);
+
+        // Forced guest resolution defaults, validation, clamping, and INI round-trip
+        GlobalSettings defRes = new GlobalSettings();
+        check("forceResolution default false", !defRes.forceResolution);
+        checkEq("forcedWidth default 1920", 1920, defRes.forcedWidth);
+        checkEq("forcedHeight default 1080", 1080, defRes.forcedHeight);
+
+        checkEq("parseResolutionDim valid", 1920,
+                GlobalSettings.parseResolutionDim("1920", GlobalSettings.FORCED_W_MIN, GlobalSettings.FORCED_W_MAX));
+        checkEq("parseResolutionDim w min", 320,
+                GlobalSettings.parseResolutionDim("320", GlobalSettings.FORCED_W_MIN, GlobalSettings.FORCED_W_MAX));
+        checkEq("parseResolutionDim w max", 7680,
+                GlobalSettings.parseResolutionDim("7680", GlobalSettings.FORCED_W_MIN, GlobalSettings.FORCED_W_MAX));
+        checkEq("parseResolutionDim h min", 200,
+                GlobalSettings.parseResolutionDim("200", GlobalSettings.FORCED_H_MIN, GlobalSettings.FORCED_H_MAX));
+        checkEq("parseResolutionDim h max", 4320,
+                GlobalSettings.parseResolutionDim("4320", GlobalSettings.FORCED_H_MIN, GlobalSettings.FORCED_H_MAX));
+        checkEq("parseResolutionDim w too small", -1,
+                GlobalSettings.parseResolutionDim("319", GlobalSettings.FORCED_W_MIN, GlobalSettings.FORCED_W_MAX));
+        checkEq("parseResolutionDim w too large", -1,
+                GlobalSettings.parseResolutionDim("7681", GlobalSettings.FORCED_W_MIN, GlobalSettings.FORCED_W_MAX));
+        checkEq("parseResolutionDim h too small", -1,
+                GlobalSettings.parseResolutionDim("199", GlobalSettings.FORCED_H_MIN, GlobalSettings.FORCED_H_MAX));
+        checkEq("parseResolutionDim h too large", -1,
+                GlobalSettings.parseResolutionDim("4321", GlobalSettings.FORCED_H_MIN, GlobalSettings.FORCED_H_MAX));
+        checkEq("parseResolutionDim blank", -1,
+                GlobalSettings.parseResolutionDim("", GlobalSettings.FORCED_W_MIN, GlobalSettings.FORCED_W_MAX));
+        checkEq("parseResolutionDim non-numeric", -1,
+                GlobalSettings.parseResolutionDim("abc", GlobalSettings.FORCED_W_MIN, GlobalSettings.FORCED_W_MAX));
+
+        GlobalSettings clampZero = new GlobalSettings();
+        clampZero.forcedWidth = 0;
+        clampZero.forcedHeight = 0;
+        clampZero.normalize();
+        checkEq("normalize 0 width -> 1920", 1920, clampZero.forcedWidth);
+        checkEq("normalize 0 height -> 1080", 1080, clampZero.forcedHeight);
+        clampZero.forcedWidth = 100;
+        clampZero.forcedHeight = 100;
+        clampZero.normalize();
+        checkEq("normalize low width -> 320", 320, clampZero.forcedWidth);
+        checkEq("normalize low height -> 200", 200, clampZero.forcedHeight);
+        clampZero.forcedWidth = 99999;
+        clampZero.forcedHeight = 99999;
+        clampZero.normalize();
+        checkEq("normalize high width -> 7680", 7680, clampZero.forcedWidth);
+        checkEq("normalize high height -> 4320", 4320, clampZero.forcedHeight);
+
+        String resIni = "[settings]\nforce_resolution=1\nforced_width=2560\nforced_height=1440\n";
+        ConfigStore.ParseResult resParsed = ConfigStore.parseKeep(resIni);
+        check("parse force_resolution=1", resParsed.settings.forceResolution);
+        checkEq("parse forced_width=2560", 2560, resParsed.settings.forcedWidth);
+        checkEq("parse forced_height=1440", 1440, resParsed.settings.forcedHeight);
+        String resSaved = ConfigStore.updateInPlace(resIni, resParsed.profiles, resParsed.settings, null);
+        check("saved force_resolution=1", resSaved.indexOf("force_resolution=1") >= 0);
+        check("saved forced_width=2560", resSaved.indexOf("forced_width=2560") >= 0);
+        check("saved forced_height=1440", resSaved.indexOf("forced_height=1440") >= 0);
+        checkEq("force_resolution save idempotent", resSaved,
+                ConfigStore.updateInPlace(resSaved, resParsed.profiles, resParsed.settings, null));
     }
 
     private static void testLogRing() {

@@ -4,6 +4,7 @@ package org.retespice.apk;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
+import android.text.InputType;
 import android.util.DisplayMetrics;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -12,10 +13,12 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.CheckBox;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import org.retespice.core.AppPalette;
 import org.retespice.core.config.GlobalSettings;
@@ -41,6 +44,7 @@ final class ViewerMenuOverlay extends FrameLayout {
         void onUploadFile();
         void onSetScaleMode(String mode);
         void onSwitchMonitor();
+        void onOpenResolutionDialog();
         void onOpenMarginsTuner();
         void onShowInfo();
         void onShowLog();
@@ -149,6 +153,15 @@ final class ViewerMenuOverlay extends FrameLayout {
             });
             secDisp.addView(bMon, matchWrap(0, UiTheme.dp(act, 4)));
         }
+        String resLbl = session.settings.forceResolution
+                ? act.getString(R.string.menu_guest_resolution_fixed_fmt,
+                        session.settings.forcedWidth, session.settings.forcedHeight)
+                : act.getString(R.string.menu_guest_resolution);
+        Button bRes = UiTheme.makeButton(act, pal, resLbl, session.settings.forceResolution ? 1 : 0);
+        bRes.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) { actions.onOpenResolutionDialog(); }
+        });
+        secDisp.addView(bRes, matchWrap(0, UiTheme.dp(act, 4)));
         Button bMargins = UiTheme.makeButton(act, pal, act.getString(R.string.menu_display_margins), 0);
         bMargins.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) { actions.onOpenMarginsTuner(); }
@@ -270,6 +283,157 @@ final class ViewerMenuOverlay extends FrameLayout {
                 .setView(sv)
                 .setPositiveButton(R.string.btn_close, null)
                 .show();
+    }
+
+    interface ResolutionApplyCallback {
+        void onApply(int w, int h, boolean keepFixed);
+    }
+
+    /** Custom guest resolution dialog with Width x Height input, swap, presets, and fixed-resolution toggle. */
+    static void showResolutionDialog(
+            final Activity act,
+            final AppPalette pal,
+            final SpiceSession session,
+            final int curW,
+            final int curH,
+            final int vpW,
+            final int vpH,
+            final ResolutionApplyCallback onApply) {
+        LinearLayout form = new LinearLayout(act);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setBackgroundColor(pal.bg);
+        int p = UiTheme.dp(act, 12);
+        form.setPadding(p, p, p, p);
+
+        String curText = (curW > 0 && curH > 0)
+                ? act.getString(R.string.res_current_fmt, curW, curH)
+                : act.getString(R.string.res_current_unknown);
+        form.addView(UiTheme.makeLabel(act, pal, curText, false, 13, true),
+                matchWrap(0, UiTheme.dp(act, 4)));
+
+        if (!session.isAgentConnected()) {
+            form.addView(UiTheme.makeLabel(act, pal, act.getString(R.string.res_agent_warning), true, 12, false),
+                    matchWrap(0, UiTheme.dp(act, 6)));
+        }
+
+        int initW = session.settings.forceResolution
+                ? session.settings.forcedWidth
+                : ((curW >= GlobalSettings.FORCED_W_MIN && curH >= GlobalSettings.FORCED_H_MIN) ? curW : 1920);
+        int initH = session.settings.forceResolution
+                ? session.settings.forcedHeight
+                : ((curW >= GlobalSettings.FORCED_W_MIN && curH >= GlobalSettings.FORCED_H_MIN) ? curH : 1080);
+
+        final EditText edtW = UiTheme.makeEdit(act, pal, "1920", String.valueOf(initW));
+        final EditText edtH = UiTheme.makeEdit(act, pal, "1080", String.valueOf(initH));
+        edtW.setInputType(InputType.TYPE_CLASS_NUMBER);
+        edtH.setInputType(InputType.TYPE_CLASS_NUMBER);
+
+        LinearLayout dimRow = new LinearLayout(act);
+        dimRow.setOrientation(LinearLayout.HORIZONTAL);
+        dimRow.setGravity(Gravity.CENTER_VERTICAL);
+        dimRow.addView(edtW, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView xLbl = UiTheme.makeLabel(act, pal, " \u00D7 ", false, 15, true);
+        dimRow.addView(xLbl, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        dimRow.addView(edtH, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button bSwap = UiTheme.makeButton(act, pal, act.getString(R.string.res_swap), 0);
+        bSwap.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        bSwap.setPadding(UiTheme.dp(act, 6), 0, UiTheme.dp(act, 6), 0);
+        bSwap.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) {
+                String tw = edtW.getText().toString();
+                String th = edtH.getText().toString();
+                edtW.setText(th);
+                edtH.setText(tw);
+            }
+        });
+        LinearLayout.LayoutParams swapLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        swapLp.leftMargin = UiTheme.dp(act, 6);
+        dimRow.addView(bSwap, swapLp);
+        form.addView(dimRow, matchWrap(UiTheme.dp(act, 4), UiTheme.dp(act, 8)));
+
+        form.addView(UiTheme.makeLabel(act, pal, act.getString(R.string.res_presets_label), true, 12, false),
+                matchWrap(0, UiTheme.dp(act, 4)));
+
+        LinearLayout pRow1 = new LinearLayout(act);
+        pRow1.setOrientation(LinearLayout.HORIZONTAL);
+        addResPreset(act, pal, pRow1, "1280\u00D7720", 1280, 720, edtW, edtH);
+        addResPreset(act, pal, pRow1, "1600\u00D7900", 1600, 900, edtW, edtH);
+        addResPreset(act, pal, pRow1, "1920\u00D71080", 1920, 1080, edtW, edtH);
+        form.addView(pRow1, matchWrap(0, UiTheme.dp(act, 4)));
+
+        LinearLayout pRow2 = new LinearLayout(act);
+        pRow2.setOrientation(LinearLayout.HORIZONTAL);
+        addResPreset(act, pal, pRow2, "2560\u00D71440", 2560, 1440, edtW, edtH);
+        addResPreset(act, pal, pRow2, "1080\u00D71920", 1080, 1920, edtW, edtH);
+        if (vpW >= GlobalSettings.FORCED_W_MIN && vpH >= GlobalSettings.FORCED_H_MIN) {
+            addResPreset(act, pal, pRow2,
+                    act.getString(R.string.res_preset_viewport_fmt, vpW, vpH), vpW, vpH, edtW, edtH);
+        } else {
+            addResPreset(act, pal, pRow2, "1366\u00D7768", 1366, 768, edtW, edtH);
+        }
+        form.addView(pRow2, matchWrap(0, UiTheme.dp(act, 8)));
+
+        final CheckBox chkKeep = new CheckBox(act);
+        chkKeep.setText(R.string.res_keep_fixed);
+        chkKeep.setTextColor(pal.fg);
+        chkKeep.setChecked(session.settings.forceResolution);
+        form.addView(chkKeep, matchWrap(0, UiTheme.dp(act, 4)));
+
+        form.addView(UiTheme.makeLabel(act, pal, act.getString(R.string.res_range_hint), true, 11, false),
+                matchWrap(0, 0));
+
+        ScrollView sv = new ScrollView(act);
+        sv.setBackgroundColor(pal.bg);
+        sv.addView(form);
+
+        final AlertDialog dlg = new AlertDialog.Builder(act)
+                .setTitle(R.string.dlg_resolution_title)
+                .setView(sv)
+                .setNegativeButton(R.string.btn_cancel, null)
+                .setPositiveButton(R.string.margins_apply, null)
+                .create();
+        dlg.show();
+        Button okBtn = dlg.getButton(DialogInterface.BUTTON_POSITIVE);
+        if (okBtn != null) {
+            okBtn.setOnClickListener(new OnClickListener() {
+                @Override public void onClick(View v) {
+                    int w = GlobalSettings.parseResolutionDim(
+                            edtW.getText().toString(), GlobalSettings.FORCED_W_MIN, GlobalSettings.FORCED_W_MAX);
+                    int h = GlobalSettings.parseResolutionDim(
+                            edtH.getText().toString(), GlobalSettings.FORCED_H_MIN, GlobalSettings.FORCED_H_MAX);
+                    if (w < 0 || h < 0) {
+                        Toast.makeText(act, act.getString(R.string.toast_res_range), Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    boolean keep = chkKeep.isChecked();
+                    dlg.dismiss();
+                    if (onApply != null) {
+                        onApply.onApply(w, h, keep);
+                    }
+                }
+            });
+        }
+    }
+
+    private static void addResPreset(
+            Activity act, AppPalette pal, LinearLayout row, String label,
+            final int w, final int h, final EditText edtW, final EditText edtH) {
+        Button b = UiTheme.makeButton(act, pal, label, 0);
+        b.setSingleLine(false);
+        b.setMaxLines(2);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        b.setPadding(UiTheme.dp(act, 4), UiTheme.dp(act, 2), UiTheme.dp(act, 4), UiTheme.dp(act, 2));
+        b.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) {
+                edtW.setText(String.valueOf(w));
+                edtH.setText(String.valueOf(h));
+            }
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        lp.rightMargin = UiTheme.dp(act, 3);
+        row.addView(b, lp);
     }
 
     /** Independent D8 bar-guard tuner dialog with presets and live preview callback. */

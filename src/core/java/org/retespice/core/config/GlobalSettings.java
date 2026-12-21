@@ -14,6 +14,11 @@ public final class GlobalSettings {
     public static final String FF_TABLET = "tablet";
     public static final String FF_DEX_EXTERNAL = "dex_external";
 
+    public static final int FORCED_W_MIN = 320;
+    public static final int FORCED_W_MAX = 7680;
+    public static final int FORCED_H_MIN = 200;
+    public static final int FORCED_H_MAX = 4320;
+
     public static final String[] FORM_FACTORS = new String[] {
         FF_PHONE_PORTRAIT, FF_PHONE_LANDSCAPE, FF_TABLET, FF_DEX_EXTERNAL
     };
@@ -63,6 +68,9 @@ public final class GlobalSettings {
     public boolean defaultTls = true;
     public String preferredCompression = "auto_glz";
     public String scaleMode = "fit";
+    public boolean forceResolution = false;
+    public int forcedWidth = 1920;
+    public int forcedHeight = 1080;
     public String clipboardMode = "bidirectional";
     public boolean fileXferEnabled = true;
     public String downloadPolicy = "ask";
@@ -96,6 +104,10 @@ public final class GlobalSettings {
         scaleMode = oneOf(scaleMode, "fit",
                 "fit", "1:1", "one_to_one", "stretch", "integer", "auto_resize");
         if ("one_to_one".equals(scaleMode)) scaleMode = "1:1";
+        if (forcedWidth <= 0) forcedWidth = 1920;
+        if (forcedHeight <= 0) forcedHeight = 1080;
+        forcedWidth = clamp(forcedWidth, FORCED_W_MIN, FORCED_W_MAX);
+        forcedHeight = clamp(forcedHeight, FORCED_H_MIN, FORCED_H_MAX);
         clipboardMode = oneOf(clipboardMode, "bidirectional",
                 "bidirectional", "host_to_guest", "guest_to_host", "off");
         downloadPolicy = oneOf(downloadPolicy, "ask", "off", "ask", "auto");
@@ -111,6 +123,18 @@ public final class GlobalSettings {
             fl.guardRight = clamp(fl.guardRight, 0, 500);
             fl.floatingEdge = oneOf(fl.floatingEdge, "top", "top", "right", "bottom", "left");
             fl.floatingPos = clamp(fl.floatingPos, 0, 1000);
+        }
+    }
+
+    public static int parseResolutionDim(String text, int min, int max) {
+        if (text == null) return -1;
+        String s = text.trim();
+        if (s.length() == 0 || s.length() > 6) return -1;
+        try {
+            int v = Integer.parseInt(s);
+            return (v >= min && v <= max) ? v : -1;
+        } catch (NumberFormatException e) {
+            return -1;
         }
     }
 

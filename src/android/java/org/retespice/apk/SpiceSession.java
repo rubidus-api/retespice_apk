@@ -163,6 +163,10 @@ final class SpiceSession implements Closeable {
     private int[] guestAgentCaps;
     private int lastSentResizeW;
     private int lastSentResizeH;
+    private int lastForcedW;
+    private int lastForcedH;
+    private int forcedAttempts;
+    private long lastForcedMs;
     private volatile String lastHostClipboard = "";
     private int nextXferId = 1;
 
@@ -518,18 +522,39 @@ final class SpiceSession implements Closeable {
 
     /* ================= vdagent public API ================= */
 
-    void sendMonitorsConfig(int width, int height, boolean force) {
-        int w = Math.max(320, width);
-        int h = Math.max(200, height);
+    boolean sendMonitorsConfig(int width, int height, boolean force) {
+        int w = Math.max(GlobalSettings.FORCED_W_MIN, Math.min(GlobalSettings.FORCED_W_MAX, width));
+        int h = Math.max(GlobalSettings.FORCED_H_MIN, Math.min(GlobalSettings.FORCED_H_MAX, height));
         synchronized (agentLock) {
-            if (!agentConnected) return;
-            if (!force && w == lastSentResizeW && h == lastSentResizeH) return;
+            if (!agentConnected) return false;
+            if (!force && w == lastSentResizeW && h == lastSentResizeH) return true;
             lastSentResizeW = w;
             lastSentResizeH = h;
         }
         byte[] payload = VdAgent.encodeSingleMonitor(w, h);
         enqueueAgentMessage(VdAgent.MONITORS_CONFIG, payload);
         logRing.append("[vdagent] MONITORS_CONFIG " + w + "x" + h);
+        return true;
+    }
+
+    boolean applyCustomResolution(int width, int height, boolean keepFixed) {
+        settings.forceResolution = keepFixed;
+        settings.forcedWidth = width;
+        settings.forcedHeight = height;
+        if ("auto_resize".equals(settings.scaleMode)) {
+            settings.scaleMode = "fit";
+        }
+        settings.normalize();
+        persistSettings();
+        int tw = settings.forcedWidth;
+        int th = settings.forcedHeight;
+        synchronized (agentLock) {
+            forcedAttempts = 0;
+            lastForcedW = tw;
+            lastForcedH = th;
+            lastForcedMs = System.currentTimeMillis();
+        }
+        return sendMonitorsConfig(tw, th, true);
     }
 
     boolean redrawGuestScreen(final int curW, final int curH) {
@@ -668,6 +693,10 @@ final class SpiceSession implements Closeable {
             guestAgentCaps = null;
             lastSentResizeW = 0;
             lastSentResizeH = 0;
+            lastForcedW = 0;
+            lastForcedH = 0;
+            forcedAttempts = 0;
+            lastForcedMs = 0L;
         }
         try {
             mainCh.sendAgentStart(VdAgent.DEFAULT_RX_TOKENS);
@@ -681,6 +710,17 @@ final class SpiceSession implements Closeable {
         enqueueAgentMessage(VdAgent.MAX_CLIPBOARD,
                 VdAgent.encodeMaxClipboard(VdAgent.DEFAULT_MAX_CLIPBOARD));
         logRing.append("Main: vdagent connected (tokens=" + tokens + ")");
+        if (settings.forceResolution) {
+            int fw = settings.forcedWidth;
+            int fh = settings.forcedHeight;
+            synchronized (agentLock) {
+                lastForcedW = fw;
+                lastForcedH = fh;
+                lastForcedMs = System.currentTimeMillis();
+                forcedAttempts = 0;
+            }
+            sendMonitorsConfig(fw, fh, true);
+        }
         SessionListener l = listener;
         if (l != null) l.onAgentStateChanged(true);
     }
@@ -1031,14 +1071,52 @@ final class SpiceSession implements Closeable {
 
     private void runDisplayLoop() {
         SpiceChannel.MsgHeader hdr = new SpiceChannel.MsgHeader();
+        final int[] lastPrim = new int[2];
         try {
             while (!closed.get()) {
                 byte[] body = displayCh.readMsg(hdr);
                 displayCh.dispatchMsg(hdr, body, new SpiceChannel.SubMsgHandler() {
                     @Override public void onSubMsg(int type, byte[] subBody) throws IOException {
                         try {
+                            int cw = 0;
+                            int ch = 0;
                             synchronized (display.lock) {
                                 display.handleMsg(type, subBody);
+                                DisplayState.Surface prim = display.primarySurface();
+                                if (prim != null) {
+                                    cw = prim.width;
+                                    ch = prim.height;
+                                }
+                            }
+                            if (cw > 0 && ch > 0 && (cw != lastPrim[0] || ch != lastPrim[1])) {
+                                lastPrim[0] = cw;
+                                lastPrim[1] = ch;
+                                if (agentConnected && settings.forceResolution) {
+                                    int fw = settings.forcedWidth;
+                                    int fh = settings.forcedHeight;
+                                    boolean retry = false;
+                                    synchronized (agentLock) {
+                                        if (cw == fw && ch == fh) {
+                                            forcedAttempts = 0;
+                                        } else {
+                                            if (fw != lastForcedW || fh != lastForcedH) {
+                                                lastForcedW = fw;
+                                                lastForcedH = fh;
+                                                forcedAttempts = 0;
+                                            }
+                                            long now = System.currentTimeMillis();
+                                            if (forcedAttempts < 3 && (now - lastForcedMs) >= 2000L) {
+                                                forcedAttempts++;
+                                                lastForcedMs = now;
+                                                retry = true;
+                                            }
+                                        }
+                                    }
+                                    if (retry) {
+                                        logRing.append("[vdagent] Re-sending forced resolution " + fw + "x" + fh);
+                                        sendMonitorsConfig(fw, fh, true);
+                                    }
+                                }
                             }
                             if (type == SpiceProto.MSG_DISPLAY_STREAM_CREATE
                                     || type == SpiceProto.MSG_DISPLAY_STREAM_DATA

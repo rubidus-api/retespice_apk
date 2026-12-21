@@ -1210,6 +1210,22 @@ public class ConnectionsActivity extends Activity {
         edtTop.setInputType(InputType.TYPE_CLASS_NUMBER);
         edtBot.setInputType(InputType.TYPE_CLASS_NUMBER);
 
+        final CheckBox chkForceRes = new CheckBox(this);
+        chkForceRes.setText(R.string.chk_force_resolution);
+        chkForceRes.setTextColor(pal.fg);
+        chkForceRes.setChecked(settings.forceResolution);
+        final EditText edtForceW = UiTheme.makeEdit(this, pal, "1920", String.valueOf(settings.forcedWidth));
+        final EditText edtForceH = UiTheme.makeEdit(this, pal, "1080", String.valueOf(settings.forcedHeight));
+        edtForceW.setInputType(InputType.TYPE_CLASS_NUMBER);
+        edtForceH.setInputType(InputType.TYPE_CLASS_NUMBER);
+        LinearLayout resRow = new LinearLayout(this);
+        resRow.setOrientation(LinearLayout.HORIZONTAL);
+        resRow.setGravity(Gravity.CENTER_VERTICAL);
+        resRow.addView(edtForceW, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        resRow.addView(UiTheme.makeLabel(this, pal, " \u00D7 ", false, 14, true),
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        resRow.addView(edtForceH, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
         final CheckBox chkTlsDef = new CheckBox(this);
         chkTlsDef.setText(R.string.chk_default_tls);
         chkTlsDef.setTextColor(pal.fg);
@@ -1298,6 +1314,13 @@ public class ConnectionsActivity extends Activity {
         box.addView(chkTlsDef, matchWrap(0, UiTheme.dp(this, 4)));
         box.addView(chkFileXfer, matchWrap(0, UiTheme.dp(this, 4)));
         box.addView(btnDlPolicy, matchWrap(0, UiTheme.dp(this, 8)));
+        box.addView(UiTheme.makeLabel(this, pal, getString(R.string.guest_resolution_heading), false, 14, true),
+                matchWrap(0, UiTheme.dp(this, 4)));
+        box.addView(chkForceRes, matchWrap(0, UiTheme.dp(this, 4)));
+        box.addView(UiTheme.makeLabel(this, pal,
+                getString(R.string.label_res_width) + " \u00D7 " + getString(R.string.label_res_height),
+                true, 12, false));
+        box.addView(resRow, matchWrap(0, UiTheme.dp(this, 8)));
         box.addView(UiTheme.makeLabel(this, pal, getString(R.string.dex_margins_heading), false, 14, true),
                 matchWrap(0, UiTheme.dp(this, 4)));
         box.addView(chkAuto, matchWrap(0, UiTheme.dp(this, 2)));
@@ -1335,6 +1358,9 @@ public class ConnectionsActivity extends Activity {
                         settings.webdavEnabled = chkWebDav.isChecked();
                         settings.webdavReadonly = chkWebDavRo.isChecked();
                         settings.webdavDir = edtWebDavDir.getText().toString().trim();
+                        settings.forceResolution = chkForceRes.isChecked();
+                        settings.forcedWidth = parseIntSafe(edtForceW.getText().toString(), settings.forcedWidth);
+                        settings.forcedHeight = parseIntSafe(edtForceH.getText().toString(), settings.forcedHeight);
                         settings.dexExternal.autoInsets = chkAuto.isChecked();
                         settings.dexExternal.immersive = chkImm.isChecked();
                         settings.dexExternal.guardTop = parseIntSafe(edtTop.getText().toString(), 40);

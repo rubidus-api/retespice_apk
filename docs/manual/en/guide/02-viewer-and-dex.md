@@ -50,3 +50,11 @@ Samsung DeX and external monitors can pop up top caption bars and bottom taskbar
 Open **Display & Margins...** from the menu to adjust values, apply quick presets such as **DeX 40/52**, and inspect the live translucent guard preview before saving. Effective margins are subtracted from the viewport before sending `MONITORS_CONFIG` auto-resize requests to `spice-vdagent`.
 
 ![ReteSpice Display and Margins tuner with DeX preview](../../../../docs/screenshots/margins-dex-preview.png)
+
+## Custom and Fixed Guest Resolution
+
+Open **Guest Resolution...** from the Viewer Menu (under **Display & Scale**) to request an exact guest resolution via `spice-vdagent`:
+
+- **Free W×H input**: Enter any width in `320–7680` and height in `200–4320`, use **`⇄ Swap`** to toggle landscape/portrait, or pick from quick presets (`1280×720`, `1600×900`, `1920×1080`, `2560×1440`, `1080×1920`, and the current screen viewport).
+- **Keep fixed**: Enable **Keep fixed (auto-apply on connect)** to lock the resolution across reconnects; the menu button highlights as **`Resolution: WxH (Fixed)`**. Switching the scale mode back to **`Auto`** releases the fixed lock and resumes viewport auto-resize.
+- **Global Settings / INI compatibility**: The same option is editable under **Global Settings → Guest Fixed Resolution (vdagent)** and stored using RubraSpice-compatible keys in `retespice.ini`: `force_resolution`, `forced_width`, and `forced_height`. When enabled, ReteSpice sends `MONITORS_CONFIG` automatically after `vdagent` connects and retries up to 3 times if the guest primary surface size does not match yet.

@@ -479,6 +479,9 @@ public class ViewerActivity extends Activity implements
             }
             @Override public void onSetScaleMode(String mode) {
                 session.settings.scaleMode = mode;
+                if ("auto_resize".equals(mode)) {
+                    session.settings.forceResolution = false;
+                }
                 zoom = 1.0f;
                 panX = 0f;
                 panY = 0f;
@@ -493,6 +496,38 @@ public class ViewerActivity extends Activity implements
                 if (hc > 1) activeHeadIdx = (activeHeadIdx + 1) % hc;
                 closeMenu();
                 scheduleRender();
+            }
+            @Override public void onOpenResolutionDialog() {
+                closeMenu();
+                int curW = 0;
+                int curH = 0;
+                synchronized (session.display.lock) {
+                    DisplayState.Surface prim = session.display.primarySurface();
+                    if (prim != null) {
+                        curW = prim.width;
+                        curH = prim.height;
+                    }
+                }
+                ViewportMath.SizeI vp = computeCurrentViewportTarget();
+                int vpW = vp != null ? vp.width : 0;
+                int vpH = vp != null ? vp.height : 0;
+                ViewerMenuOverlay.showResolutionDialog(
+                        ViewerActivity.this, pal, session, curW, curH, vpW, vpH,
+                        new ViewerMenuOverlay.ResolutionApplyCallback() {
+                            @Override public void onApply(int w, int h, boolean keepFixed) {
+                                boolean sent = session.applyCustomResolution(w, h, keepFixed);
+                                String msg;
+                                if (sent) {
+                                    msg = getString(R.string.toast_res_applied_fmt, w, h);
+                                } else if (keepFixed) {
+                                    msg = getString(R.string.toast_res_fixed_saved_fmt, w, h);
+                                } else {
+                                    msg = getString(R.string.toast_agent_required);
+                                }
+                                Toast.makeText(ViewerActivity.this, msg, Toast.LENGTH_SHORT).show();
+                                scheduleRender();
+                            }
+                        });
             }
             @Override public void onOpenMarginsTuner() {
                 closeMenu();
@@ -655,7 +690,9 @@ public class ViewerActivity extends Activity implements
     public void onAgentStateChanged(final boolean connected) {
         handler.post(new Runnable() {
             @Override public void run() {
-                if (connected) scheduleAutoResize();
+                if (connected && session != null && !session.settings.forceResolution) {
+                    scheduleAutoResize();
+                }
             }
         });
     }
@@ -702,17 +739,17 @@ public class ViewerActivity extends Activity implements
     }
 
     private void scheduleAutoResize() {
-        if (session == null || !"auto_resize".equals(session.settings.scaleMode)) return;
+        if (session == null || session.settings.forceResolution
+                || !"auto_resize".equals(session.settings.scaleMode)) return;
         handler.removeCallbacks(autoResizeRunnable);
         handler.postDelayed(autoResizeRunnable, 400L);
     }
 
-    private void sendAutoResizeNow() {
-        if (session == null || !session.isAgentConnected() || root == null) return;
-        if (!"auto_resize".equals(session.settings.scaleMode)) return;
+    private ViewportMath.SizeI computeCurrentViewportTarget() {
+        if (root == null) return null;
         int rw = root.getWidth();
         int rh = root.getHeight();
-        if (rw < 320 || rh < 200) return;
+        if (rw < 320 || rh < 200) return null;
         int imeB = imeBottomPx();
         GlobalSettings.FormFactorLayout fl = currentLayoutCfg();
         int[] osArr = new int[4];
@@ -725,9 +762,16 @@ public class ViewerActivity extends Activity implements
                 UiTheme.dp(this, fl.guardTop),
                 UiTheme.dp(this, fl.guardRight),
                 UiTheme.dp(this, fl.guardBottom));
-        ViewportMath.SizeI target = ViewportMath.computeAutoResizeTarget(
+        return ViewportMath.computeAutoResizeTarget(
                 rw, Math.max(200, rh - imeB), os,
                 new ViewportMath.BarGuardConfig(fl.autoInsets, fl.immersive, extra));
+    }
+
+    private void sendAutoResizeNow() {
+        if (session == null || !session.isAgentConnected() || root == null) return;
+        if (session.settings.forceResolution || !"auto_resize".equals(session.settings.scaleMode)) return;
+        ViewportMath.SizeI target = computeCurrentViewportTarget();
+        if (target == null) return;
         session.sendMonitorsConfig(target.width, target.height, false);
     }
 
