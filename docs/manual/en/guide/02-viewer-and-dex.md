@@ -13,12 +13,13 @@ You can switch between two full-viewport input modes from the menu at any time:
 
 In **both** modes:
 
-- The **Floating Box (`[≡]`)** and **Floating Pan button (`[✥]`)** always receive direct finger touch, never routed through the relative cursor.
-- The area occupied by the soft keyboard (IME) is excluded from viewer touch/touchpad input so typing never moves the remote pointer accidentally.
+- The **Floating Box (`[≡ | ⌨]`)** and **Floating Pan button (`[✥]`)** always receive direct finger touch, never routed through the relative cursor.
+- **Docked soft keyboards (IME)** never shrink the guest screen: ReteSpice keeps the full guest dimensions and shows a centered **Floating Pan button (`[✥]`)** above the keyboard so you can drag vertically without resizing.
+- **Floating or transparent keyboards** leave the entire guest screen drawn and touchable unobstructed around the keyboard window.
 
 ## Floating Box and Full-Screen Menu Overlay
 
-Drag the Floating Box (`[≡]`) anywhere along the screen edges; it snaps neatly to the nearest edge when released and stays translucent while idle. Tap `[≡]` — or press **`Ctrl+Alt+M`** / **`Alt+F10`** on a hardware keyboard — to open the full-screen menu overlay:
+The Floating Box has two direct-touch cells: **`[≡]`** (full-screen menu) and **`[⌨]`** (one-tap soft keyboard toggle). Drag it anywhere along the screen edges; it snaps neatly to the nearest edge when released (horizontal on top/bottom edges, vertical on left/right edges) and stays translucent while idle. Tap `[≡]` — or press **`Ctrl+Alt+M`** / **`Alt+F10`** on a hardware keyboard — to open the full-screen menu overlay:
 
 ![ReteSpice full-screen menu overlay](../../../../docs/screenshots/viewer-menu.png)
 
@@ -50,6 +51,13 @@ Samsung DeX and external monitors can pop up top caption bars and bottom taskbar
 Open **Display & Margins...** from the menu to adjust values, apply quick presets such as **DeX 40/52**, and inspect the live translucent guard preview before saving. Effective margins are subtracted from the viewport before sending `MONITORS_CONFIG` auto-resize requests to `spice-vdagent`.
 
 ![ReteSpice Display and Margins tuner with DeX preview](../../../../docs/screenshots/margins-dex-preview.png)
+
+## Local Crosshair Cursor (`+`)
+
+Remote desktop cursors can be hard to spot on high-DPI smartphone screens. Enable the opt-in **MonPeek-style local crosshair cursor (`+`)** to redraw the cursor locally with a high-contrast 3:1 black outline and a button-state color center:
+
+- **Colors**: red (idle), green (left button), blue (right button), yellow (middle button), with precedence `middle > right > left > idle`.
+- **Toggle**: tap **`Cursor: Remote` / `Cursor: Crosshair (+)`** in the Viewer menu (**Display & Scale**), or enable **Redraw cursor locally as crosshair (+)** in **Global Settings** (stored as `local_crosshair_cursor` in `retespice.ini`).
 
 ## Custom and Fixed Guest Resolution
 

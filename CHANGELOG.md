@@ -6,6 +6,28 @@ This project follows Keep a Changelog.
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-22
+
+### Added
+
+- Split the Floating Box into two direct-touch cells (`[≡ | ⌨]`, horizontal on top/bottom edges and vertical on left/right edges) so the soft keyboard can be toggled with one tap from anywhere without opening the full-screen menu.
+- Added an opt-in **MonPeek-style local crosshair cursor (`+`)** (`Cursor: Remote` / `Cursor: Crosshair (+)` in the Viewer menu and `local_crosshair_cursor` in Global Settings / `retespice.ini`), rendered with a 3:1 black outline and color-coded center (red idle, green left, blue right, yellow middle; precedence `middle > right > left > idle`).
+- Added triple-buffered zero-copy GPU `StreamOverlay` video presentation directly onto the `SurfaceHolder` canvas (eliminating full-screen CPU copies per frame), plus 3-tier `MediaCodecModern` fallback (flexible → plain format → alternate/software `c2.android.*`/`OMX.google.*` decoder) and server Display video capability/codec preference logging.
+- Added `InsetsModern.isImeVisible(View)` (API 30+ / Android 11+) and a transparent non-focusable `0px PopupWindow` IME probe (API < 30) to support non-shrinking soft keyboards and floating/transparent keyboards cleanly.
+
+### Changed
+
+- Switched `ViewerActivity` to `windowSoftInputMode="stateHidden|adjustNothing"` so docked soft keyboards never shrink the guest viewport; instead, a centered Floating Pan button (`[✥]`) appears above the keyboard to drag-pan vertically.
+- Kept the full guest screen visible and touchable alongside floating or transparent keyboards (removed the old IME touch-ignore guard).
+- Raised `CursorState.MAX_CACHE_SLOTS` from `128` to `2048` and sent `DisplayBudget.pixmapCachePixels()` on `DISPLAY_INIT` for larger live desktop sessions.
+- Enabled TCP `SO_KEEPALIVE` on `SpiceChannel` / `SpiceTls` sockets, added `MOUSE_MOTION_ACK` (`MOTION_ACK_LIMIT = 8`) pacing with `MotionCoalescer` (latest absolute position overwrite + relative delta summing), and rate-limited cursor/video decode error logs.
+
+### Fixed
+
+- Fixed the viewer staying black on connect until the first touch by implementing `SurfaceHolder.Callback2` (`surfaceRedrawNeeded`), guarding `renderFrameOnThread` against consuming dirty flags before `surfaceReady` or on transient `canvas == null` (32 ms bounded retry), adding resume/focus/150 ms safety redraws, replaying session state on `setListener`, and issuing a one-shot harmless wake nudge when `primaryDraws == 0 && !marked` after 450 ms.
+- Fixed UI-thread/render-thread pan clamping race by clamping `panX`/`panY` on the UI thread in `setZoomAndPan`.
+- Fixed `MSG_MAIN_MOUSE_MODE` parsing (4-byte and 8-byte wire layouts) with deduplicated `shouldRequestClientMouseOnce(...)` client-mouse requests to prevent long-session mouse/cursor log floods and disconnects.
+
 ## [0.1.4] - 2026-12-22
 
 ### Changed

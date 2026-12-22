@@ -46,6 +46,69 @@ public final class JpegModern {
         }
     }
 
+    /**
+     * Decodes a JPEG frame directly into a mutable Bitmap (reusing reuseTarget when compatible),
+     * skipping getPixels/int[] copies for zero-copy GPU canvas video overlays.
+     */
+    @SuppressWarnings("deprecation")
+    public static Bitmap decodeToBitmap(
+            byte[] data,
+            int off,
+            int len,
+            int expectedW,
+            int expectedH,
+            Bitmap reuseTarget,
+            boolean preferRgb565) {
+        if (data == null || off < 0 || len <= 0 || off + len > data.length
+                || expectedW <= 0 || expectedH <= 0) {
+            return null;
+        }
+        Bitmap bm = null;
+        Bitmap scaled = null;
+        Bitmap.Config cfg = preferRgb565 ? Bitmap.Config.RGB_565 : Bitmap.Config.ARGB_8888;
+        try {
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inJustDecodeBounds = false;
+            opts.inSampleSize = 1;
+            opts.inDither = false;
+            opts.inPreferredConfig = cfg;
+            if (Build.VERSION.SDK_INT >= 11) {
+                opts.inMutable = true;
+                if (reuseTarget != null && !reuseTarget.isRecycled()
+                        && reuseTarget.isMutable()
+                        && reuseTarget.getWidth() == expectedW
+                        && reuseTarget.getHeight() == expectedH
+                        && reuseTarget.getConfig() == cfg) {
+                    opts.inBitmap = reuseTarget;
+                }
+            }
+            try {
+                bm = BitmapFactory.decodeByteArray(data, off, len, opts);
+            } catch (IllegalArgumentException retry) {
+                opts.inBitmap = null;
+                bm = BitmapFactory.decodeByteArray(data, off, len, opts);
+            }
+            if (bm == null) return null;
+            if (bm.getWidth() != expectedW || bm.getHeight() != expectedH) {
+                scaled = Bitmap.createScaledBitmap(bm, expectedW, expectedH, true);
+                if (bm != reuseTarget) {
+                    try { bm.recycle(); } catch (Throwable ignored) {}
+                }
+                bm = null;
+                return scaled;
+            }
+            return bm;
+        } catch (Throwable t) {
+            if (scaled != null && scaled != reuseTarget) {
+                try { scaled.recycle(); } catch (Throwable ignored) {}
+            }
+            if (bm != null && bm != reuseTarget) {
+                try { bm.recycle(); } catch (Throwable ignored) {}
+            }
+            return null;
+        }
+    }
+
     @SuppressWarnings("deprecation")
     public static boolean decode(
             Object ctxObj,

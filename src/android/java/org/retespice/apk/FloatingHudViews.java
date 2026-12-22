@@ -31,21 +31,107 @@ final class FloatingHudViews {
                 Color.red(argb), Color.green(argb), Color.blue(argb));
     }
 
-    /** Draggable edge-snapping Floating Box ([≡]) with 40x40dp visual inside 48x48dp hit box. */
-    static final class FloatingBoxView extends View {
+    /**
+     * Draggable edge-snapping 2-cell Floating Box ([≡ | ⌨] horizontal on top/bottom edges,
+     * stacked vertical on left/right edges). Always accepts direct finger touch (D6/D7).
+     */
+    static final class FloatingBoxView extends LinearLayout {
         interface Callback {
-            void onTap();
+            void onMenuTap();
+            void onKeyboardTap();
             void onDragMove(int deltaX, int deltaY);
             void onDragEnd();
         }
 
+        private final class CellView extends View {
+            private final boolean isKeyboard;
+
+            CellView(Context ctx, boolean isKeyboard) {
+                super(ctx);
+                this.isKeyboard = isKeyboard;
+                setContentDescription(isKeyboard ? "Keyboard" : "Menu");
+            }
+
+            @Override
+            protected void onDraw(Canvas c) {
+                int w = getWidth();
+                int h = getHeight();
+                if (w <= 0 || h <= 0) return;
+
+                if (isKeyboard && keyboardActive) {
+                    paint.setStyle(Paint.Style.FILL);
+                    paint.setColor(withAlpha(pal.accent, Math.min(255, alpha255 + 70)));
+                    int pad = insetPx;
+                    if (vertical) {
+                        c.drawRect(pad, 0, w - pad, h - pad, paint);
+                    } else {
+                        c.drawRect(0, pad, w - pad, h - pad, paint);
+                    }
+                }
+
+                int fgColor = (isKeyboard && keyboardActive) ? pal.accentFg : pal.fg;
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(strokePx);
+                paint.setColor(withAlpha(fgColor, Math.min(255, alpha255 + 65)));
+
+                float cx = w * 0.5f;
+                float cy = h * 0.5f;
+                float span = Math.min(w, h) - insetPx * 2f;
+
+                if (!isKeyboard) {
+                    // Crisp 3-line menu glyph (≡)
+                    float halfW = span * 0.28f;
+                    float gap = span * 0.20f;
+                    c.drawLine(cx - halfW, cy - gap, cx + halfW, cy - gap, paint);
+                    c.drawLine(cx - halfW, cy, cx + halfW, cy, paint);
+                    c.drawLine(cx - halfW, cy + gap, cx + halfW, cy + gap, paint);
+                } else {
+                    // Crisp flat keyboard glyph
+                    float kw = span * 0.34f;
+                    float kh = span * 0.24f;
+                    float kl = cx - kw;
+                    float kt = cy - kh;
+                    float kr = cx + kw;
+                    float kb = cy + kh;
+                    paint.setStrokeWidth(Math.max(1f, strokePx * 0.85f));
+                    c.drawRect(kl, kt, kr, kb, paint);
+
+                    paint.setStyle(Paint.Style.FILL);
+                    float innerW = kr - kl;
+                    float innerH = kb - kt;
+                    float dotSz = Math.max(2f, innerW * 0.11f);
+                    float r1 = kt + innerH * 0.28f;
+                    float r2 = kt + innerH * 0.54f;
+                    for (int i = 0; i < 4; i++) {
+                        float x = kl + innerW * (0.14f + i * 0.20f);
+                        c.drawRect(x, r1 - dotSz * 0.4f, x + dotSz, r1 + dotSz * 0.4f, paint);
+                        c.drawRect(x, r2 - dotSz * 0.4f, x + dotSz, r2 + dotSz * 0.4f, paint);
+                    }
+                    // Spacebar
+                    float sy = kt + innerH * 0.78f;
+                    c.drawRect(kl + innerW * 0.24f, sy - dotSz * 0.35f,
+                            kr - innerW * 0.24f, sy + dotSz * 0.35f, paint);
+                }
+            }
+
+            @Override
+            public boolean onTouchEvent(MotionEvent ev) {
+                return handleCellTouch(ev, isKeyboard);
+            }
+        }
+
         private AppPalette pal;
         private final Callback cb;
+        private final CellView menuCell;
+        private final CellView kbCell;
         private final Paint paint = new Paint();
         private final int insetPx;
         private final int bracketLenPx;
         private final int strokePx;
+        private final int dragSlopPx;
         private int alpha255 = 140; /* ~55% idle */
+        private boolean vertical;
+        private boolean keyboardActive;
         private float downRawX, downRawY, lastRawX, lastRawY;
         private boolean dragging;
 
@@ -56,63 +142,56 @@ final class FloatingHudViews {
             this.insetPx = UiTheme.dp(ctx, 4);
             this.bracketLenPx = UiTheme.dp(ctx, 6);
             this.strokePx = Math.max(1, UiTheme.dp(ctx, 2));
-            setContentDescription("Menu");
+            this.dragSlopPx = Math.max(8, UiTheme.dp(ctx, 8));
+            setWillNotDraw(false);
+            setOrientation(LinearLayout.HORIZONTAL);
+            setGravity(Gravity.CENTER);
+
+            this.menuCell = new CellView(ctx, false);
+            this.kbCell = new CellView(ctx, true);
+            addView(menuCell, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+            addView(kbCell, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        }
+
+        void setVertical(boolean vert) {
+            if (this.vertical == vert) return;
+            this.vertical = vert;
+            setOrientation(vert ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams mp = vert
+                    ? new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+                    : new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+            LinearLayout.LayoutParams kp = vert
+                    ? new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+                    : new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+            menuCell.setLayoutParams(mp);
+            kbCell.setLayoutParams(kp);
+            invalidate();
+            menuCell.invalidate();
+            kbCell.invalidate();
+        }
+
+        void setKeyboardActive(boolean active) {
+            if (this.keyboardActive == active) return;
+            this.keyboardActive = active;
+            kbCell.invalidate();
+            invalidate();
         }
 
         void setPalette(AppPalette p) {
             this.pal = p;
             invalidate();
+            menuCell.invalidate();
+            kbCell.invalidate();
         }
 
         void setOpacityPercent(int pct) {
             this.alpha255 = Math.round(Math.max(15, Math.min(100, pct)) * 2.55f);
             invalidate();
+            menuCell.invalidate();
+            kbCell.invalidate();
         }
 
-        @Override
-        protected void onDraw(Canvas c) {
-            int w = getWidth();
-            int h = getHeight();
-            int l = insetPx;
-            int t = insetPx;
-            int r = w - insetPx;
-            int b = h - insetPx;
-
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(withAlpha(pal.bg2, alpha255));
-            c.drawRect(l, t, r, b, paint);
-
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(Math.max(1, strokePx / 2f));
-            paint.setColor(withAlpha(pal.lineStrong, alpha255));
-            c.drawRect(l, t, r, b, paint);
-
-            // Corner L-brackets
-            paint.setStrokeWidth(strokePx);
-            paint.setColor(withAlpha(pal.accent, Math.min(255, alpha255 + 45)));
-            int bl = bracketLenPx;
-            c.drawLine(l, t, l + bl, t, paint);
-            c.drawLine(l, t, l, t + bl, paint);
-            c.drawLine(r, t, r - bl, t, paint);
-            c.drawLine(r, t, r, t + bl, paint);
-            c.drawLine(l, b, l + bl, b, paint);
-            c.drawLine(l, b, l, b - bl, paint);
-            c.drawLine(r, b, r - bl, b, paint);
-            c.drawLine(r, b, r, b - bl, paint);
-
-            // Crisp 3-line menu glyph (≡)
-            paint.setColor(withAlpha(pal.fg, Math.min(255, alpha255 + 60)));
-            float gx1 = l + (r - l) * 0.28f;
-            float gx2 = r - (r - l) * 0.28f;
-            float cy = (t + b) * 0.5f;
-            float gap = (b - t) * 0.18f;
-            c.drawLine(gx1, cy - gap, gx2, cy - gap, paint);
-            c.drawLine(gx1, cy, gx2, cy, paint);
-            c.drawLine(gx1, cy + gap, gx2, cy + gap, paint);
-        }
-
-        @Override
-        public boolean onTouchEvent(MotionEvent ev) {
+        private boolean handleCellTouch(MotionEvent ev, boolean isKeyboard) {
             int action = ev.getActionMasked();
             switch (action) {
                 case MotionEvent.ACTION_DOWN:
@@ -124,7 +203,7 @@ final class FloatingHudViews {
                 case MotionEvent.ACTION_MOVE: {
                     float rx = ev.getRawX();
                     float ry = ev.getRawY();
-                    if (!dragging && Math.hypot(rx - downRawX, ry - downRawY) > 10.0) {
+                    if (!dragging && Math.hypot(rx - downRawX, ry - downRawY) > dragSlopPx) {
                         dragging = true;
                     }
                     if (dragging && cb != null) {
@@ -138,7 +217,8 @@ final class FloatingHudViews {
                     setOpacityPercent(55);
                     if (cb != null) {
                         if (dragging) cb.onDragEnd();
-                        else cb.onTap();
+                        else if (isKeyboard) cb.onKeyboardTap();
+                        else cb.onMenuTap();
                     }
                     dragging = false;
                     return true;
@@ -149,6 +229,57 @@ final class FloatingHudViews {
                 default:
                     return true;
             }
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            int w = getWidth();
+            int h = getHeight();
+            int l = insetPx;
+            int t = insetPx;
+            int r = w - insetPx;
+            int b = h - insetPx;
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(withAlpha(pal.bg2, alpha255));
+            c.drawRect(l, t, r, b, paint);
+        }
+
+        @Override
+        protected void dispatchDraw(Canvas c) {
+            super.dispatchDraw(c);
+            int w = getWidth();
+            int h = getHeight();
+            int l = insetPx;
+            int t = insetPx;
+            int r = w - insetPx;
+            int b = h - insetPx;
+
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(1f, strokePx / 2f));
+            paint.setColor(withAlpha(pal.lineStrong, alpha255));
+            c.drawRect(l, t, r, b, paint);
+
+            // Center divider between Menu and Keyboard cells
+            if (vertical) {
+                float my = h * 0.5f;
+                c.drawLine(l, my, r, my, paint);
+            } else {
+                float mx = w * 0.5f;
+                c.drawLine(mx, t, mx, b, paint);
+            }
+
+            // Corner L-brackets framing the 2-cell Floating Box
+            paint.setStrokeWidth(strokePx);
+            paint.setColor(withAlpha(pal.accent, Math.min(255, alpha255 + 45)));
+            int bl = bracketLenPx;
+            c.drawLine(l, t, l + bl, t, paint);
+            c.drawLine(l, t, l, t + bl, paint);
+            c.drawLine(r, t, r - bl, t, paint);
+            c.drawLine(r, t, r, t + bl, paint);
+            c.drawLine(l, b, l + bl, b, paint);
+            c.drawLine(l, b, l, b - bl, paint);
+            c.drawLine(r, b, r - bl, b, paint);
+            c.drawLine(r, b, r, b - bl, paint);
         }
     }
 

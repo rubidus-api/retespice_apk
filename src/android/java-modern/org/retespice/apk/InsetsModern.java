@@ -7,13 +7,28 @@ import android.view.DisplayCutout;
 import android.view.View;
 import android.view.WindowInsets;
 
+import java.lang.ref.WeakReference;
+
 /**
  * Modern WindowInsets reader compiled against android-34.
  * Floor code must call this only behind Build.VERSION.SDK_INT >= 20.
  */
 public final class InsetsModern {
 
+    private static volatile WeakReference<View> lastViewRef;
+    private static volatile WindowInsets lastInsets;
+
     private InsetsModern() {}
+
+    private static WindowInsets latestOrRoot(View view) {
+        if (view == null) return null;
+        WeakReference<View> ref = lastViewRef;
+        WindowInsets cached = lastInsets;
+        if (ref != null && ref.get() == view && cached != null) {
+            return cached;
+        }
+        return view.getRootWindowInsets();
+    }
 
     /** Writes [left, top, right, bottom] OS system-bar and cutout insets in pixels into out4. */
     public static void readSystemInsets(View view, int[] out4) {
@@ -24,7 +39,7 @@ public final class InsetsModern {
         out4[3] = 0;
         if (view == null) return;
 
-        WindowInsets wi = view.getRootWindowInsets();
+        WindowInsets wi = latestOrRoot(view);
         if (wi == null) return;
 
         if (Build.VERSION.SDK_INT >= 30) {
@@ -62,7 +77,7 @@ public final class InsetsModern {
     public static int readImeBottomInset(View view) {
         if (view == null) return 0;
         if (Build.VERSION.SDK_INT >= 30) {
-            WindowInsets wi = view.getRootWindowInsets();
+            WindowInsets wi = latestOrRoot(view);
             if (wi == null) return 0;
             return Math.max(0, wi.getInsets(WindowInsets.Type.ime()).bottom);
         }
@@ -73,14 +88,37 @@ public final class InsetsModern {
         return diff > (rootH / 6) ? diff : 0;
     }
 
+    /** Returns true when IME is visible (including floating/transparent keyboards on API 30+). */
+    public static boolean isImeVisible(View view) {
+        if (view == null) return false;
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsets wi = latestOrRoot(view);
+            return wi != null && wi.isVisible(WindowInsets.Type.ime());
+        }
+        return readImeBottomInset(view) > 0;
+    }
+
+    /** Requests a fresh WindowInsets dispatch on API 20+. */
+    public static void requestApplyInsets(View view) {
+        if (view != null && Build.VERSION.SDK_INT >= 20) {
+            view.requestApplyInsets();
+        }
+    }
+
     /** Registers a WindowInsets change listener on API 20+. */
     public static void installInsetsListener(View view, final Runnable onChanged) {
         if (view == null || onChanged == null) return;
         view.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             @Override
             public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                lastViewRef = new WeakReference<View>(v);
+                lastInsets = insets;
+                WindowInsets ret = v.onApplyWindowInsets(insets);
+                if (ret != null) {
+                    lastInsets = ret;
+                }
                 onChanged.run();
-                return v.onApplyWindowInsets(insets);
+                return ret;
             }
         });
     }

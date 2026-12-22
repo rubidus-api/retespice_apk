@@ -912,14 +912,33 @@ public class ConnectionsActivity extends Activity {
                     dispOpts.useTls = p.useTls;
                     dispCh.handshake(dispOpts);
 
-                    if ((dispCh.channelCaps() & (1L << SpiceProto.DISPLAY_CAP_PREF_COMPRESSION)) != 0L) {
+                    long dCaps = dispCh.channelCaps();
+                    logRing.append("[Video] Server display caps=0x" + Long.toHexString(dCaps)
+                            + " multi=" + ((dCaps & (1L << SpiceProto.DISPLAY_CAP_MULTI_CODEC)) != 0L)
+                            + " prefVideo=" + ((dCaps & (1L << SpiceProto.DISPLAY_CAP_PREF_VIDEO_CODEC_TYPE)) != 0L)
+                            + " h264=" + ((dCaps & (1L << SpiceProto.DISPLAY_CAP_CODEC_H264)) != 0L)
+                            + " vp9=" + ((dCaps & (1L << SpiceProto.DISPLAY_CAP_CODEC_VP9)) != 0L)
+                            + " vp8=" + ((dCaps & (1L << SpiceProto.DISPLAY_CAP_CODEC_VP8)) != 0L)
+                            + " h265=" + ((dCaps & (1L << SpiceProto.DISPLAY_CAP_CODEC_H265)) != 0L)
+                            + " mjpeg=" + ((dCaps & (1L << SpiceProto.DISPLAY_CAP_CODEC_MJPEG)) != 0L)
+                            + " sized=" + ((dCaps & (1L << SpiceProto.DISPLAY_CAP_SIZED_STREAM)) != 0L));
+                    if ((dCaps & (1L << SpiceProto.DISPLAY_CAP_PREF_COMPRESSION)) != 0L) {
                         dispCh.sendPreferredCompression(
                                 SpiceProto.imageCompressionFromName(settings.preferredCompression));
                     }
-                    if ((dispCh.channelCaps() & (1L << SpiceProto.DISPLAY_CAP_PREF_VIDEO_CODEC_TYPE)) != 0L) {
-                        dispCh.sendPreferredVideoCodecs(VideoNegotiator.preferenceOrder(videoDecMask, 0));
+                    if ((dCaps & (1L << SpiceProto.DISPLAY_CAP_PREF_VIDEO_CODEC_TYPE)) != 0L) {
+                        byte[] order = VideoNegotiator.preferenceOrder(videoDecMask, 0);
+                        dispCh.sendPreferredVideoCodecs(order);
+                        StringBuilder orderSb = new StringBuilder();
+                        for (int oi = 0; oi < order.length; oi++) {
+                            if (oi > 0) orderSb.append('>');
+                            orderSb.append(VideoNegotiator.codecName(order[oi] & 0xFF));
+                        }
+                        logRing.append("[Video] Sent preferred codecs: " + orderSb.toString());
+                    } else {
+                        logRing.append("[Video] Server does not advertise PREF_VIDEO_CODEC_TYPE");
                     }
-                    dispCh.sendDisplayInit(1, budget.pixmapCacheBytes, 1, budget.glzWindowPixels);
+                    dispCh.sendDisplayInit(1, budget.pixmapCachePixels(), 1, budget.glzWindowPixels);
 
                     if (SpiceChannel.channelOffered(chListHolder[0], SpiceProto.CH_INPUTS)) {
                         try {
@@ -1049,10 +1068,12 @@ public class ConnectionsActivity extends Activity {
                     }
                     Arrays.fill(pwChars, '\0');
 
+                    boolean sentMouseModeReq = false;
                     if (InputsState.shouldRequestClientMouse(
                             initHolder[0].supportedMouseModes, initHolder[0].currentMouseMode)) {
                         try {
                             mainCh.sendMouseModeRequest(SpiceProto.MOUSE_MODE_CLIENT);
+                            sentMouseModeReq = true;
                         } catch (IOException ignored) {}
                     }
 
@@ -1068,6 +1089,7 @@ public class ConnectionsActivity extends Activity {
                             playbackCh, recordCh, webdavCh, sharedDir,
                             initHolder[0], chListHolder[0], persist,
                             videoDecMask, new File(getFilesDir(), "received"));
+                    session.inputs.clientMouseReqSent = sentMouseModeReq;
                     handedOff = true;
                     SpiceSession.setActive(session);
                     session.start();
@@ -1231,6 +1253,11 @@ public class ConnectionsActivity extends Activity {
         chkTlsDef.setTextColor(pal.fg);
         chkTlsDef.setChecked(settings.defaultTls);
 
+        final CheckBox chkCrosshair = new CheckBox(this);
+        chkCrosshair.setText(R.string.chk_local_crosshair_cursor);
+        chkCrosshair.setTextColor(pal.fg);
+        chkCrosshair.setChecked(settings.localCrosshairCursor);
+
         final ThemeMode[] chosenTheme = new ThemeMode[] { settings.themeMode };
         final Button btnTheme = UiTheme.makeButton(this, pal, getString(R.string.btn_theme_fmt, chosenTheme[0].key()), 0);
         btnTheme.setOnClickListener(new View.OnClickListener() {
@@ -1312,6 +1339,7 @@ public class ConnectionsActivity extends Activity {
         box.addView(btnTheme, matchWrap(0, UiTheme.dp(this, 6)));
         box.addView(btnComp, matchWrap(0, UiTheme.dp(this, 6)));
         box.addView(chkTlsDef, matchWrap(0, UiTheme.dp(this, 4)));
+        box.addView(chkCrosshair, matchWrap(0, UiTheme.dp(this, 4)));
         box.addView(chkFileXfer, matchWrap(0, UiTheme.dp(this, 4)));
         box.addView(btnDlPolicy, matchWrap(0, UiTheme.dp(this, 8)));
         box.addView(UiTheme.makeLabel(this, pal, getString(R.string.guest_resolution_heading), false, 14, true),
@@ -1351,6 +1379,7 @@ public class ConnectionsActivity extends Activity {
                         settings.themeMode = chosenTheme[0];
                         settings.preferredCompression = compChoices[compIdx[0]];
                         settings.defaultTls = chkTlsDef.isChecked();
+                        settings.localCrosshairCursor = chkCrosshair.isChecked();
                         settings.fileXferEnabled = chkFileXfer.isChecked();
                         settings.downloadPolicy = dlChoices[dlIdx[0]];
                         settings.audioPlaybackEnabled = chkAudioPb.isChecked();

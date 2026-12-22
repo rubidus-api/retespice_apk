@@ -25,6 +25,7 @@ final class InputCursorTests {
         testInputsEncodersAndState(c);
         testCursorAllFormatsAndCache(c);
         testViewportLayoutAndSnap(c);
+        testCursorLargeCacheAndInputPacing(c);
         testFourChannelMockSession(c);
     }
 
@@ -236,6 +237,121 @@ final class InputCursorTests {
         int[] fxy = new int[2];
         ViewportMath.placeFloatingBox(fpR.edge, fpR.posPermille, safe, 48, 48, 4, fxy);
         c.checkEq("place right edge X", 948, fxy[0]);
+
+        // 2-cell Floating Box (96x48 horizontal on top, 48x96 vertical on right)
+        ViewportMath.FloatingPlacement fpTop2 = ViewportMath.snapFloatingBox(500, 60, safe, 96, 48);
+        c.checkEq("2-cell snap top", "top", fpTop2.edge);
+        ViewportMath.placeFloatingBox("top", 1000, safe, 96, 48, 4, fxy);
+        c.checkEq("2-cell top right X", 900, fxy[0]);
+        ViewportMath.placeFloatingBox("right", 500, safe, 48, 96, 4, fxy);
+        c.checkEq("2-cell right X", 948, fxy[0]);
+
+        // Non-shrinking IME pan: portrait guest 1080x2308 on 1080x2308 with 850px IME
+        ViewportMath.RectI portVp = new ViewportMath.RectI(0, 0, 1080, 2308);
+        ViewportMath.ViewerLayout portClosed = ViewportMath.computeViewerLayout("fit", portVp, 1080, 2308, 1.0f, 0f, 0f, 0);
+        ViewportMath.ViewerLayout portIme0 = ViewportMath.computeViewerLayout("fit", portVp, 1080, 2308, 1.0f, 0f, 0f, 850);
+        c.checkEq("IME portrait no shrink W", portClosed.dstRect.width(), portIme0.dstRect.width());
+        c.checkEq("IME portrait pan0 srcT", 0, portIme0.srcRect.top);
+        c.checkEq("IME portrait scrollMaxY", 850, portIme0.scrollMaxY);
+        ViewportMath.ViewerLayout portImeMax = ViewportMath.computeViewerLayout("fit", portVp, 1080, 2308, 1.0f, 0f, 850f, 850);
+        c.checkEq("IME portrait max dstB", 1458, portImeMax.dstRect.bottom);
+        c.checkEq("IME portrait max srcB", 2308, portImeMax.srcRect.bottom);
+        int[] pxy = new int[2];
+        c.check("mapViewToGuest IME bottom row", ViewportMath.mapViewToGuest(540, 1457, portImeMax, 1080, 2308, pxy));
+        c.check("mapViewToGuest IME gy near bottom", pxy[1] >= 2306);
+
+        // Non-shrinking IME pan: landscape guest 1920x1080 on 1080x2308 with 850px IME
+        ViewportMath.ViewerLayout landClosed = ViewportMath.computeViewerLayout("fit", portVp, 1920, 1080, 1.0f, 0f, 0f, 0);
+        ViewportMath.ViewerLayout landIme0 = ViewportMath.computeViewerLayout("fit", portVp, 1920, 1080, 1.0f, 0f, 0f, 850);
+        c.checkEq("IME landscape no shrink W", landClosed.dstRect.width(), landIme0.dstRect.width());
+        c.checkEq("IME landscape no shrink H", landClosed.dstRect.height(), landIme0.dstRect.height());
+        c.checkEq("IME landscape pan0 no jump T", landClosed.dstRect.top, landIme0.dstRect.top);
+        c.checkEq("IME landscape scrollMaxY", 850, landIme0.scrollMaxY);
+        ViewportMath.ViewerLayout landImeMax = ViewportMath.computeViewerLayout("fit", portVp, 1920, 1080, 1.0f, 0f, 850f, 850);
+        c.checkEq("IME landscape max dstT", 0, landImeMax.dstRect.top);
+        c.checkEq("IME landscape max dstH unchanged", landClosed.dstRect.height(), landImeMax.dstRect.height());
+    }
+
+    private static void testCursorLargeCacheAndInputPacing(DisplayCodecTests.Checker c) throws Exception {
+        // Cache 200 distinct cursors and ensure cursor #1 is still cached (MAX_CACHE_SLOTS >= 2048)
+        CursorState cs = new CursorState();
+        for (int i = 1; i <= 200; i++) {
+            byte[] set = new byte[5 + 19 + 4];
+            set[4] = 1; // visible
+            SpiceProto.putU16LE(set, 5, SpiceProto.CURSOR_FLAG_CACHE_ME);
+            SpiceProto.putU64LE(set, 7, (long) i);
+            set[15] = SpiceProto.CURSOR_TYPE_ALPHA;
+            SpiceProto.putU16LE(set, 16, 1);
+            SpiceProto.putU16LE(set, 18, 1);
+            SpiceProto.putI32LE(set, 24, 0xFF000000 | i);
+            cs.handleMsg(SpiceProto.MSG_CURSOR_SET, set);
+        }
+        c.checkEq("cursor cache holds 200 entries", 200, cs.cacheSize());
+        byte[] ref = new byte[5 + 19];
+        ref[4] = 1;
+        SpiceProto.putU16LE(ref, 5, SpiceProto.CURSOR_FLAG_FROM_CACHE);
+        SpiceProto.putU64LE(ref, 7, 1L);
+        cs.handleMsg(SpiceProto.MSG_CURSOR_SET, ref);
+        c.checkEq("cursor #1 still found from cache", 0xFF000001, cs.current.pixels[0]);
+
+        // InputsState.shouldRequestClientMouseOnce deduplication
+        InputsState ist = new InputsState();
+        long both = SpiceProto.MOUSE_MODE_SERVER | SpiceProto.MOUSE_MODE_CLIENT;
+        c.check("request client mouse once first true", ist.shouldRequestClientMouseOnce(both, SpiceProto.MOUSE_MODE_SERVER));
+        c.check("request client mouse once second false", !ist.shouldRequestClientMouseOnce(both, SpiceProto.MOUSE_MODE_SERVER));
+        c.check("request client mouse resets when already client", !ist.shouldRequestClientMouseOnce(both, SpiceProto.MOUSE_MODE_CLIENT));
+        c.check("request client mouse true again after mode change back to server",
+                ist.shouldRequestClientMouseOnce(both, SpiceProto.MOUSE_MODE_SERVER));
+
+        // MotionCoalescer: position overwrite, relative delta accumulation
+        InputsState.MotionCoalescer mc = new InputsState.MotionCoalescer();
+        c.check("coalescer initially empty", !mc.hasPending());
+        mc.enqueuePosition(10, 20, 0);
+        mc.enqueuePosition(150, 250, 1);
+        mc.enqueueMotion(3, -4);
+        mc.enqueueMotion(-1, 10);
+        c.check("coalescer has pending", mc.hasPending());
+        int[] p3 = new int[3];
+        int[] m2 = new int[2];
+        c.check("coalescer takePosition", mc.takePosition(p3));
+        c.checkEq("coalescer latest posX", 150, p3[0]);
+        c.checkEq("coalescer latest posY", 250, p3[1]);
+        c.checkEq("coalescer latest displayId", 1, p3[2]);
+        c.check("coalescer takeMotion", mc.takeMotion(m2));
+        c.checkEq("coalescer sum dx", 2, m2[0]);
+        c.checkEq("coalescer sum dy", 6, m2[1]);
+        c.check("coalescer empty after drain", !mc.hasPending());
+
+        // Floating transparent keyboard (occludedBottom == 0) draws full screen unobstructed
+        ViewportMath.RectI safe = new ViewportMath.RectI(0, 0, 1080, 1920);
+        ViewportMath.ViewerLayout vlFloat = ViewportMath.computeViewerLayout("fit", safe, 1920, 1080, 1.0f, 0f, 0f, 0);
+        c.checkEq("floating kb full dstW", 1080, vlFloat.dstRect.width());
+        c.checkEq("floating kb full srcH", 1080, vlFloat.srcRect.height());
+        c.checkEq("floating kb no scrollY", 0, vlFloat.scrollMaxY);
+
+        // Semi-transparent bottom keyboard (occludedBottom = 700, panY = 0) still draws full screen behind keyboard
+        ViewportMath.ViewerLayout vlSemi = ViewportMath.computeViewerLayout("fit", safe, 1080, 1920, 1.0f, 0f, 0f, 700);
+        c.checkEq("semi-transparent kb dst bottom full", 1920, vlSemi.dstRect.bottom);
+        c.checkEq("semi-transparent kb dst top 0", 0, vlSemi.dstRect.top);
+        c.checkEq("semi-transparent kb src full height", 1920, vlSemi.srcRect.height());
+        c.checkEq("semi-transparent kb scrollable", 700, vlSemi.scrollMaxY);
+
+        // MonPeek-style local crosshair cursor color precedence: middle > right > left > idle
+        c.checkEq("crosshair idle -> red",
+                CursorState.CROSSHAIR_COLOR_IDLE, CursorState.crosshairColorForButtons(0));
+        c.checkEq("crosshair left -> green",
+                CursorState.CROSSHAIR_COLOR_LEFT,
+                CursorState.crosshairColorForButtons(SpiceProto.MOUSE_BUTTON_MASK_LEFT));
+        c.checkEq("crosshair right beats left -> blue",
+                CursorState.CROSSHAIR_COLOR_RIGHT,
+                CursorState.crosshairColorForButtons(
+                        SpiceProto.MOUSE_BUTTON_MASK_LEFT | SpiceProto.MOUSE_BUTTON_MASK_RIGHT));
+        c.checkEq("crosshair middle beats right+left -> yellow",
+                CursorState.CROSSHAIR_COLOR_MIDDLE,
+                CursorState.crosshairColorForButtons(
+                        SpiceProto.MOUSE_BUTTON_MASK_LEFT
+                                | SpiceProto.MOUSE_BUTTON_MASK_RIGHT
+                                | SpiceProto.MOUSE_BUTTON_MASK_MIDDLE));
     }
 
     private static void testFourChannelMockSession(DisplayCodecTests.Checker c) throws Exception {

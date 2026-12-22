@@ -13,7 +13,7 @@ ReteSpice는 안드로이드 프레임워크만 사용해 순수 Java로 작성�
 
 ## 설치
 
-[GitHub Releases](https://github.com/rubidus-api/retespice_apk/releases) 페이지에서 `retespice-0.1.4.apk`를 내려받아(필요 시 `SHA256SUMS`로 체크섬 검증) 기기에 설치하세요. 별도의 라이브러리나 서비스가 필요하지 않습니다.
+[GitHub Releases](https://github.com/rubidus-api/retespice_apk/releases) 페이지에서 `retespice-0.1.5.apk`를 내려받아(필요 시 `SHA256SUMS`로 체크섬 검증) 기기에 설치하세요. 별도의 라이브러리나 서비스가 필요하지 않습니다.
 
 ## 접속 화면
 

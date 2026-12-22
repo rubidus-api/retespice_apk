@@ -34,6 +34,7 @@ final class ViewerMenuOverlay extends FrameLayout {
         void onClose();
         void onToggleKeyboard();
         void onToggleInputMode();
+        void onToggleLocalCrosshair();
         void onEnterZoomMode();
         void onCyclePanButton();
         void onToggleQuickKeys();
@@ -166,7 +167,15 @@ final class ViewerMenuOverlay extends FrameLayout {
         bMargins.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) { actions.onOpenMarginsTuner(); }
         });
-        secDisp.addView(bMargins, matchWrap(0, 0));
+        secDisp.addView(bMargins, matchWrap(0, UiTheme.dp(act, 4)));
+        boolean localCross = session.settings.localCrosshairCursor;
+        Button bCross = UiTheme.makeButton(act, pal,
+                act.getString(localCross ? R.string.menu_cursor_crosshair : R.string.menu_cursor_remote),
+                localCross ? 1 : 0);
+        bCross.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) { actions.onToggleLocalCrosshair(); }
+        });
+        secDisp.addView(bCross, matchWrap(0, 0));
 
         // Section 3: Diagnostics & Session
         LinearLayout secDiag = UiTheme.makeCard(act, pal);

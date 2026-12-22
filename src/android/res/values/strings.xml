@@ -129,6 +129,9 @@
     <string name="menu_keyboard">Keyboard</string>
     <string name="menu_input_touchpad">Input: Touchpad</string>
     <string name="menu_input_direct">Input: Direct Touch</string>
+    <string name="menu_cursor_remote">Cursor: Remote</string>
+    <string name="menu_cursor_crosshair">Cursor: Crosshair (+)</string>
+    <string name="chk_local_crosshair_cursor">Redraw cursor locally as crosshair (+)</string>
     <string name="menu_zoom_control">Zoom Control</string>
     <string name="menu_pan_btn_fmt">Pan Button: %1$s</string>
     <string name="menu_quick_keys_fmt">Quick Keys: %1$s</string>

@@ -36,7 +36,9 @@ public final class MediaCodecModern {
     private static final String MIME_H265 = "video/hevc";
 
     private static final int COLOR_FORMAT_YUV420_PLANAR = 19;
+    private static final int COLOR_FORMAT_YUV420_PACKED_PLANAR = 20;
     private static final int COLOR_FORMAT_YUV420_SEMI_PLANAR = 21;
+    private static final int COLOR_FORMAT_YUV420_PACKED_SEMI_PLANAR = 39;
     private static final int COLOR_FORMAT_YUV420_FLEXIBLE = 0x7F420888;
 
     private static final int[] Y_TAB = new int[256];
@@ -91,6 +93,7 @@ public final class MediaCodecModern {
     private static final class Context {
         final Map<Integer, StreamDec> streams = new HashMap<Integer, StreamDec>();
         volatile String lastDecoderName = "";
+        volatile String lastError = "";
     }
 
     private static String mimeForCodec(int codecType) {
@@ -154,6 +157,11 @@ public final class MediaCodecModern {
     public static String lastDecoderName(Object ctxObj) {
         if (!(ctxObj instanceof Context)) return "";
         return ((Context) ctxObj).lastDecoderName;
+    }
+
+    public static String lastError(Object ctxObj) {
+        if (!(ctxObj instanceof Context)) return "";
+        return ((Context) ctxObj).lastError;
     }
 
     public static void destroyStream(Object ctxObj, int streamId) {
@@ -241,6 +249,8 @@ public final class MediaCodecModern {
                             ? codec.getInputBuffer(inIdx)
                             : codec.getInputBuffers()[inIdx];
                     if (inBuf == null || inBuf.capacity() < len) {
+                        ctx.lastError = "input buffer too small: "
+                                + (inBuf == null ? 0 : inBuf.capacity()) + " < " + len;
                         if (latestOutIdx >= 0) {
                             codec.releaseOutputBuffer(latestOutIdx, false);
                         }
@@ -284,6 +294,7 @@ public final class MediaCodecModern {
                 }
                 return VIDEO_AGAIN;
             } catch (Throwable t) {
+                ctx.lastError = t.getClass().getSimpleName() + ": " + t.getMessage();
                 if (sd != null) {
                     sd.release();
                     ctx.streams.remove(Integer.valueOf(streamId));
@@ -294,38 +305,99 @@ public final class MediaCodecModern {
     }
 
     private static StreamDec openDecoder(String mime, int codecType, int w, int h) throws Exception {
-        MediaCodec codec = MediaCodec.createDecoderByType(mime);
-        MediaFormat fmt = MediaFormat.createVideoFormat(mime, w, h);
-        if (Build.VERSION.SDK_INT >= 21) {
-            fmt.setInteger(MediaFormat.KEY_COLOR_FORMAT, COLOR_FORMAT_YUV420_FLEXIBLE);
-        }
-        if (Build.VERSION.SDK_INT >= 23) {
-            fmt.setInteger(MediaFormat.KEY_PRIORITY, 0);
-        }
-        if (Build.VERSION.SDK_INT >= 30) {
-            fmt.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
-        }
+        int maxIn = Math.max(w * h, 1024 * 1024);
+        MediaCodec codec = null;
+        Throwable lastErr = null;
+
+        // Tier 1: default decoder with flexible YUV420 + low-latency hints
         try {
-            codec.configure(fmt, null, null, 0);
-        } catch (Throwable optionalRejected) {
-            try { codec.release(); } catch (Throwable ignored) {}
             codec = MediaCodec.createDecoderByType(mime);
-            MediaFormat fallback = MediaFormat.createVideoFormat(mime, w, h);
+            MediaFormat fmt = MediaFormat.createVideoFormat(mime, w, h);
+            fmt.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, maxIn);
             if (Build.VERSION.SDK_INT >= 21) {
-                fallback.setInteger(MediaFormat.KEY_COLOR_FORMAT, COLOR_FORMAT_YUV420_FLEXIBLE);
+                fmt.setInteger(MediaFormat.KEY_COLOR_FORMAT, COLOR_FORMAT_YUV420_FLEXIBLE);
             }
-            try {
-                codec.configure(fallback, null, null, 0);
-            } catch (Throwable fatal) {
+            if (Build.VERSION.SDK_INT >= 23) {
+                fmt.setInteger(MediaFormat.KEY_PRIORITY, 0);
+            }
+            if (Build.VERSION.SDK_INT >= 30) {
+                fmt.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
+            }
+            codec.configure(fmt, null, null, 0);
+            codec.start();
+        } catch (Throwable t1) {
+            lastErr = t1;
+            if (codec != null) {
                 try { codec.release(); } catch (Throwable ignored) {}
-                throw fatal;
+                codec = null;
             }
         }
-        try {
-            codec.start();
-        } catch (Throwable startFail) {
-            try { codec.release(); } catch (Throwable ignored) {}
-            throw startFail;
+
+        // Tier 2: fresh default decoder with plain format (no explicit COLOR_FORMAT / optional keys)
+        if (codec == null) {
+            try {
+                codec = MediaCodec.createDecoderByType(mime);
+                MediaFormat plain = MediaFormat.createVideoFormat(mime, w, h);
+                plain.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, maxIn);
+                codec.configure(plain, null, null, 0);
+                codec.start();
+            } catch (Throwable t2) {
+                lastErr = t2;
+                if (codec != null) {
+                    try { codec.release(); } catch (Throwable ignored) {}
+                    codec = null;
+                }
+            }
+        }
+
+        // Tier 3 (API 21+): alternate decoder by name, preferring software decoders as fallback
+        if (codec == null && Build.VERSION.SDK_INT >= 21) {
+            MediaCodecInfo[] infos = new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos();
+            if (infos != null) {
+                String swCand = null;
+                String altCand = null;
+                for (int i = 0; i < infos.length; i++) {
+                    MediaCodecInfo info = infos[i];
+                    if (info == null || info.isEncoder()) continue;
+                    String[] types = info.getSupportedTypes();
+                    if (types == null) continue;
+                    boolean supports = false;
+                    for (int j = 0; j < types.length; j++) {
+                        if (mime.equalsIgnoreCase(types[j])) {
+                            supports = true;
+                            break;
+                        }
+                    }
+                    if (!supports) continue;
+                    String name = info.getName();
+                    if (name == null) continue;
+                    boolean isSw = name.startsWith("c2.android.") || name.startsWith("OMX.google.");
+                    if (isSw && swCand == null) swCand = name;
+                    else if (!isSw && altCand == null) altCand = name;
+                }
+                String[] cands = new String[] { swCand, altCand };
+                for (int i = 0; i < cands.length && codec == null; i++) {
+                    if (cands[i] == null) continue;
+                    try {
+                        codec = MediaCodec.createByCodecName(cands[i]);
+                        MediaFormat plain = MediaFormat.createVideoFormat(mime, w, h);
+                        plain.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, maxIn);
+                        codec.configure(plain, null, null, 0);
+                        codec.start();
+                    } catch (Throwable t3) {
+                        lastErr = t3;
+                        if (codec != null) {
+                            try { codec.release(); } catch (Throwable ignored) {}
+                            codec = null;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (codec == null) {
+            if (lastErr instanceof Exception) throw (Exception) lastErr;
+            throw new RuntimeException("No working decoder for " + mime, lastErr);
         }
 
         StreamDec sd = new StreamDec();
@@ -537,8 +609,10 @@ public final class MediaCodecModern {
         int total = lim - base;
         int ySize = stride * sliceH;
         if (total < ySize || ySize <= 0) return false;
-        boolean semiPlanar = (colorFmt == COLOR_FORMAT_YUV420_SEMI_PLANAR);
-        boolean planar = (colorFmt == COLOR_FORMAT_YUV420_PLANAR);
+        boolean semiPlanar = (colorFmt == COLOR_FORMAT_YUV420_SEMI_PLANAR
+                || colorFmt == COLOR_FORMAT_YUV420_PACKED_SEMI_PLANAR);
+        boolean planar = (colorFmt == COLOR_FORMAT_YUV420_PLANAR
+                || colorFmt == COLOR_FORMAT_YUV420_PACKED_PLANAR);
         if (!semiPlanar && !planar) return false;
 
         byte[] arr = sd.yTmp = ensureByteBuf(sd.yTmp, total);

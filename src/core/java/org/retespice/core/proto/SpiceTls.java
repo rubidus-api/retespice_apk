@@ -178,6 +178,7 @@ public final class SpiceTls {
         try {
             s.connect(new InetSocketAddress(host, port), timeoutMs);
             s.setTcpNoDelay(true);
+            try { s.setKeepAlive(true); } catch (IOException ignored) {}
             s.setSoTimeout(timeoutMs);
             return s;
         } catch (IOException e) {

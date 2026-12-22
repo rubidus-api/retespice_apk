@@ -1835,6 +1835,98 @@ public final class DisplayState {
         return vd.decode(job.id, job.codecType, msg, job.dataOff, job.dataLen, job.w, job.h, outArgb);
     }
 
+    public long primaryDraws() { return primaryDraws; }
+
+    /** Records a decoded video stream frame drawn directly via zero-copy overlay. */
+    public void recordStreamFrameDrawn(int codecType) {
+        int ci = (codecType >= 0 && codecType < 8) ? codecType : 0;
+        stats.streamFrames++;
+        stats.streamFramesByCodec[ci]++;
+        primaryDraws++;
+        everDrawn = true;
+    }
+
+    /** Records a failed video stream decode attempt without altering surfaces. */
+    public void recordStreamFrameError(int codecType) {
+        int ci = (codecType >= 0 && codecType < 8) ? codecType : 0;
+        stats.unhandledMsgs++;
+        stats.streamErrorsByCodec[ci]++;
+    }
+
+    /** Returns a defensive copy of a stream's clip rects, or null when unclipped. */
+    public Rect[] copyStreamClipRects(int streamId) {
+        for (int i = 0; i < MAX_STREAMS; i++) {
+            if (streams[i].active && streams[i].id == streamId) {
+                return copyClipRects(streams[i].clip);
+            }
+        }
+        return null;
+    }
+
+    /** Returns a defensive copy of a prepared StreamJob's clip rects, or null when unclipped. */
+    public Rect[] copyJobClipRects(StreamJob job) {
+        return job == null ? null : copyClipRects(job.clip);
+    }
+
+    private static Rect[] copyClipRects(ClipList clip) {
+        if (clip == null || !clip.hasClip || clip.rects == null) return null;
+        Rect[] copy = new Rect[clip.rects.length];
+        for (int i = 0; i < clip.rects.length; i++) {
+            Rect r = clip.rects[i];
+            copy[i] = new Rect(r.top, r.left, r.bottom, r.right);
+        }
+        return copy;
+    }
+
+    /**
+     * Checks whether a Display channel message may overwrite target on targetSurfaceId,
+     * used to flush an active zero-copy stream overlay for pixel-exact Z-order.
+     */
+    public static boolean messageIntersectsRect(int msgType, byte[] msg, int targetSurfaceId, Rect target) {
+        switch (msgType) {
+            case SpiceProto.MSG_DISPLAY_COPY_BITS:
+            case SpiceProto.MSG_DISPLAY_SURFACE_CREATE:
+            case SpiceProto.MSG_DISPLAY_SURFACE_DESTROY:
+            case SpiceProto.MSG_DISPLAY_RESET:
+            case SpiceProto.MSG_DISPLAY_MODE:
+            case SpiceProto.MSG_DISPLAY_MONITORS_CONFIG:
+            case SpiceProto.MSG_DISPLAY_STREAM_DESTROY_ALL:
+                return true;
+            default:
+                break;
+        }
+        if ((msgType >= SpiceProto.MSG_DISPLAY_DRAW_FILL && msgType <= SpiceProto.MSG_DISPLAY_DRAW_ALPHA_BLEND)
+                || msgType == SpiceProto.MSG_DISPLAY_DRAW_COMPOSITE) {
+            if (msg != null && msg.length >= 20 && target != null) {
+                int sid = SpiceProto.getI32LE(msg, 0);
+                Rect box = readRect(msg, 4);
+                return sid == targetSurfaceId && !box.intersect(target).isEmpty();
+            }
+        }
+        return false;
+    }
+
+    /** Blits a flushed zero-copy overlay frame into its target surface without double-counting stats. */
+    public void blitRawStreamOverlay(
+            int surfaceId, int flags, int w, int h, int areaW, int areaH,
+            Rect dest, Rect[] clipRects, int[] argb) {
+        if (argb == null || dest == null || w <= 0 || h <= 0 || areaW <= 0 || areaH <= 0) return;
+        Surface dst = findSurface(surfaceId);
+        if (dst == null) return;
+        if ((flags & SpiceProto.STREAM_FLAG_TOP_DOWN) == 0 && h > 1) {
+            flipArrayTopDown(argb, w, h);
+        }
+        ClipList clip = null;
+        if (clipRects != null) {
+            clip = new ClipList();
+            clip.hasClip = true;
+            clip.rects = clipRects;
+        }
+        Rect srcArea = new Rect(0, 0, Math.min(h, areaH), Math.min(w, areaW));
+        blitClipped(dst, dest, clip, null, argb, w, h, srcArea,
+                SpiceProto.ROPD_OP_PUT, false, false, false, 255, false, 0);
+    }
+
     /** Commits a decoded stream frame onto its target surface. Must be called under display.lock. */
     public void commitStreamFrame(StreamJob job, int[] frame, int res) {
         int ci = (job.codecType >= 0 && job.codecType < 8) ? job.codecType : 0;

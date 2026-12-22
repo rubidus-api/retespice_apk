@@ -16,8 +16,32 @@ import org.retespice.core.proto.SpiceProto;
 public final class CursorState {
 
     public static final int MAX_DIM = 256;
-    public static final int MAX_CACHE_SLOTS = 128;
+    public static final int MAX_CACHE_SLOTS = 2048;
     public static final long MAX_CACHE_BYTES = 16L * 1024L * 1024L;
+
+    /* MonPeek-style high-visibility local crosshair cursor colors (ARGB) */
+    public static final int CROSSHAIR_COLOR_OUTLINE = 0xFF000000;
+    public static final int CROSSHAIR_COLOR_IDLE = 0xFFFF0000;
+    public static final int CROSSHAIR_COLOR_LEFT = 0xFF00FF00;
+    public static final int CROSSHAIR_COLOR_RIGHT = 0xFF0000FF;
+    public static final int CROSSHAIR_COLOR_MIDDLE = 0xFFFFFF00;
+
+    /**
+     * Returns the crosshair inner color for the given SPICE mouse button mask.
+     * Matches MonPeek precedence: middle (yellow) &gt; right (blue) &gt; left (green) &gt; idle (red).
+     */
+    public static int crosshairColorForButtons(int buttonsMask) {
+        if ((buttonsMask & SpiceProto.MOUSE_BUTTON_MASK_MIDDLE) != 0) {
+            return CROSSHAIR_COLOR_MIDDLE;
+        }
+        if ((buttonsMask & SpiceProto.MOUSE_BUTTON_MASK_RIGHT) != 0) {
+            return CROSSHAIR_COLOR_RIGHT;
+        }
+        if ((buttonsMask & SpiceProto.MOUSE_BUTTON_MASK_LEFT) != 0) {
+            return CROSSHAIR_COLOR_LEFT;
+        }
+        return CROSSHAIR_COLOR_IDLE;
+    }
 
     public static final class CursorImage {
         public final long unique;

@@ -26,6 +26,11 @@ public final class DisplayBudget {
         this.preferRgb565 = preferRgb565;
     }
 
+    /** SPICE MSGC_DISPLAY_INIT.pixmap_cache_size is in pixels, not bytes. */
+    public long pixmapCachePixels() {
+        return pixmapCacheBytes / 4L;
+    }
+
     public static DisplayBudget forHeapMb(int heapMb) {
         if (heapMb <= 48) {
             return new DisplayBudget(

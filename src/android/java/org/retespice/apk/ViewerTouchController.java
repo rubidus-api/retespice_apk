@@ -93,6 +93,7 @@ final class ViewerTouchController implements PointerCallbacks {
 
     int virtualCursorX() { return virtX; }
     int virtualCursorY() { return virtY; }
+    boolean hasVirtualCursor() { return virtInitialized; }
 
     void syncVirtualCursor(int gx, int gy) {
         int gw = host.guestWidth();
@@ -120,13 +121,7 @@ final class ViewerTouchController implements PointerCallbacks {
         if (s == null || ev == null) return false;
 
         int action = ev.getActionMasked();
-        int viewH = host.viewHeightPx();
-        int imeB = host.imeBottomPx();
         if (action == MotionEvent.ACTION_DOWN) {
-            if (imeB > 0 && ev.getY() >= viewH - imeB) {
-                ignoreGesture = true;
-                return false;
-            }
             ignoreGesture = false;
             host.onUserInteractionStart();
         }
@@ -218,10 +213,12 @@ final class ViewerTouchController implements PointerCallbacks {
             activeStylusBtn = (btnState & (BTN_STYLUS_PRIMARY | BTN_SECONDARY)) != 0
                     ? SpiceProto.MOUSE_BUTTON_RIGHT : SpiceProto.MOUSE_BUTTON_LEFT;
             s.sendMouseButton(activeStylusBtn, true);
+            host.onVirtualCursorMoved(virtX, virtY);
         } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
             if (activeStylusBtn != 0) {
                 s.sendMouseButton(activeStylusBtn, false);
                 activeStylusBtn = 0;
+                host.onVirtualCursorMoved(virtX, virtY);
             }
             host.onUserInteractionEnd();
         }
@@ -235,6 +232,7 @@ final class ViewerTouchController implements PointerCallbacks {
                     ev.getX(), ev.getY(), host.currentLayout(), host.guestWidth(), host.guestHeight(), gxy)) {
                 syncVirtualCursor(gxy[0], gxy[1]);
                 s.sendMouseMoveAbsolute(gxy[0], gxy[1], host.activeHeadIndex());
+                host.onVirtualCursorMoved(gxy[0], gxy[1]);
             }
         } else if (action == MotionEvent.ACTION_MOVE) {
             int dx = Math.round(ev.getX() - lastX);
@@ -267,6 +265,7 @@ final class ViewerTouchController implements PointerCallbacks {
                         host.guestWidth(), host.guestHeight(), gxy)) {
                     syncVirtualCursor(gxy[0], gxy[1]);
                     s.sendMouseMoveAbsolute(gxy[0], gxy[1], host.activeHeadIndex());
+                    host.onVirtualCursorMoved(gxy[0], gxy[1]);
                 }
                 handler.postDelayed(longPressTask, LONG_PRESS_MS);
                 return true;
@@ -303,6 +302,7 @@ final class ViewerTouchController implements PointerCallbacks {
                         host.currentLayout(), host.guestWidth(), host.guestHeight(), gxy)) {
                     syncVirtualCursor(gxy[0], gxy[1]);
                     s.sendMouseMoveAbsolute(gxy[0], gxy[1], host.activeHeadIndex());
+                    host.onVirtualCursorMoved(gxy[0], gxy[1]);
                 }
                 lastX = ev.getX();
                 lastY = ev.getY();
@@ -312,6 +312,7 @@ final class ViewerTouchController implements PointerCallbacks {
                 if (directDragging) {
                     s.sendMouseButton(SpiceProto.MOUSE_BUTTON_LEFT, false);
                     directDragging = false;
+                    host.onVirtualCursorMoved(virtX, virtY);
                 } else if (!multiTouchSeen && !longPressFired && !movedPastSlop
                         && (ev.getEventTime() - downTimeMs) <= LONG_PRESS_MS) {
                     s.sendMouseButton(SpiceProto.MOUSE_BUTTON_LEFT, true);
@@ -347,6 +348,7 @@ final class ViewerTouchController implements PointerCallbacks {
                 if ((downTimeMs - lastTapTimeMs) <= DOUBLE_TAP_MS) {
                     doubleTapDragging = true;
                     s.sendMouseButton(SpiceProto.MOUSE_BUTTON_LEFT, true);
+                    host.onVirtualCursorMoved(virtX, virtY);
                 }
                 return true;
             case MotionEvent.ACTION_POINTER_DOWN:
@@ -408,6 +410,7 @@ final class ViewerTouchController implements PointerCallbacks {
                     s.sendMouseButton(SpiceProto.MOUSE_BUTTON_LEFT, false);
                     doubleTapDragging = false;
                     lastTapTimeMs = 0L;
+                    host.onVirtualCursorMoved(virtX, virtY);
                 } else if (multiTouchSeen && !movedPastSlop && dur <= TAP_TIMEOUT_MS + 100L) {
                     s.sendMouseButton(SpiceProto.MOUSE_BUTTON_RIGHT, true);
                     s.sendMouseButton(SpiceProto.MOUSE_BUTTON_RIGHT, false);
@@ -434,8 +437,6 @@ final class ViewerTouchController implements PointerCallbacks {
     public void onHover(int toolType, int action, float x, float y, int buttonState) {
         SpiceSession s = host.session();
         if (s == null || host.isZoomMode()) return;
-        int imeB = host.imeBottomPx();
-        if (imeB > 0 && y >= host.viewHeightPx() - imeB) return;
         if (!s.isServerMouseMode()) {
             int[] gxy = new int[2];
             if (ViewportMath.mapViewToGuest(x, y, host.currentLayout(),
@@ -479,6 +480,7 @@ final class ViewerTouchController implements PointerCallbacks {
         syncOne(changed, newMask, BTN_BACK, SpiceProto.MOUSE_BUTTON_SIDE, s);
         syncOne(changed, newMask, BTN_FORWARD, SpiceProto.MOUSE_BUTTON_EXTRA, s);
         lastMouseButtons = newMask;
+        host.onVirtualCursorMoved(virtX, virtY);
     }
 
     private static void syncOne(int changed, int newMask, int androidBit, int spiceBtn, SpiceSession s) {

@@ -12,13 +12,82 @@ import org.retespice.core.proto.SpiceProto;
  */
 public final class InputsState {
 
+    public static final int MOTION_ACK_LIMIT = 8;
+
     public boolean initialized;
     public int serverModifiers;
     public int motionsInFlight;
+    public boolean clientMouseReqSent;
 
     public static boolean shouldRequestClientMouse(long supportedModes, long currentMode) {
         return currentMode != SpiceProto.MOUSE_MODE_CLIENT
                 && (supportedModes & SpiceProto.MOUSE_MODE_CLIENT) != 0L;
+    }
+
+    public boolean shouldRequestClientMouseOnce(long supportedModes, long currentMode) {
+        if (currentMode == SpiceProto.MOUSE_MODE_CLIENT
+                || (supportedModes & SpiceProto.MOUSE_MODE_CLIENT) == 0L) {
+            clientMouseReqSent = false;
+            return false;
+        }
+        if (clientMouseReqSent) return false;
+        clientMouseReqSent = true;
+        return true;
+    }
+
+    /** Coalesces rapid pointer position/motion events so input-tx never floods the server. */
+    public static final class MotionCoalescer {
+        private boolean hasPos;
+        private int posX;
+        private int posY;
+        private int posDisplayId;
+        private boolean hasMotion;
+        private int pendingDx;
+        private int pendingDy;
+
+        public void enqueuePosition(int x, int y, int displayId) {
+            hasPos = true;
+            posX = x;
+            posY = y;
+            posDisplayId = displayId;
+        }
+
+        public void enqueueMotion(int dx, int dy) {
+            if (dx == 0 && dy == 0) return;
+            hasMotion = true;
+            pendingDx += dx;
+            pendingDy += dy;
+        }
+
+        public boolean hasPending() {
+            return hasPos || hasMotion;
+        }
+
+        public boolean takePosition(int[] out3) {
+            if (!hasPos) return false;
+            out3[0] = posX;
+            out3[1] = posY;
+            out3[2] = posDisplayId;
+            hasPos = false;
+            return true;
+        }
+
+        public boolean takeMotion(int[] out2) {
+            if (!hasMotion) return false;
+            out2[0] = pendingDx;
+            out2[1] = pendingDy;
+            pendingDx = 0;
+            pendingDy = 0;
+            hasMotion = false;
+            return true;
+        }
+
+        public void clear() {
+            hasPos = false;
+            hasMotion = false;
+            pendingDx = 0;
+            pendingDy = 0;
+        }
     }
 
     public void handleMsg(int msgType, byte[] body) {

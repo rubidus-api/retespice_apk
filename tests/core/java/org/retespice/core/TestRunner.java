@@ -92,7 +92,7 @@ public final class TestRunner {
     }
 
     private static void testVersion() {
-        checkEq("Version.displayTitle", "ReteSpice 0.1.4", Version.displayTitle());
+        checkEq("Version.displayTitle", "ReteSpice 0.1.5", Version.displayTitle());
     }
 
     private static void testThemeMode() {
@@ -396,6 +396,20 @@ public final class TestRunner {
         check("saved forced_height=1440", resSaved.indexOf("forced_height=1440") >= 0);
         checkEq("force_resolution save idempotent", resSaved,
                 ConfigStore.updateInPlace(resSaved, resParsed.profiles, resParsed.settings, null));
+
+        // local_crosshair_cursor default & INI round-trip
+        GlobalSettings defCross = new GlobalSettings();
+        check("default localCrosshairCursor false", !defCross.localCrosshairCursor);
+        String crossIni = "[settings]\nlocal_crosshair_cursor=1\n";
+        ConfigStore.ParseResult crossParsed = ConfigStore.parseKeep(crossIni);
+        check("parse local_crosshair_cursor=1", crossParsed.settings.localCrosshairCursor);
+        String crossSaved = ConfigStore.updateInPlace(crossIni, crossParsed.profiles, crossParsed.settings, null);
+        check("saved local_crosshair_cursor=1", crossSaved.indexOf("local_crosshair_cursor=1") >= 0);
+        checkEq("local_crosshair_cursor save idempotent", crossSaved,
+                ConfigStore.updateInPlace(crossSaved, crossParsed.profiles, crossParsed.settings, null));
+        crossParsed.settings.localCrosshairCursor = false;
+        String crossOff = ConfigStore.updateInPlace(crossSaved, crossParsed.profiles, crossParsed.settings, null);
+        check("saved local_crosshair_cursor=0", crossOff.indexOf("local_crosshair_cursor=0") >= 0);
     }
 
     private static void testLogRing() {

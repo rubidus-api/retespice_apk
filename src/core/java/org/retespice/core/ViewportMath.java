@@ -165,6 +165,16 @@ public final class ViewportMath {
     public static ViewerLayout computeViewerLayout(
             String scaleMode, RectI safeVp, int guestW, int guestH,
             float zoom, float panX, float panY) {
+        return computeViewerLayout(scaleMode, safeVp, guestW, guestH, zoom, panX, panY, 0);
+    }
+
+    /**
+     * Computes viewer src/dst rects without shrinking the guest canvas when the soft keyboard
+     * covers the bottom of safeVp. occludedBottomPx is the pixel height occluded above safeVp.bottom.
+     */
+    public static ViewerLayout computeViewerLayout(
+            String scaleMode, RectI safeVp, int guestW, int guestH,
+            float zoom, float panX, float panY, int occludedBottomPx) {
         if (safeVp == null || guestW <= 0 || guestH <= 0 || safeVp.width() <= 0 || safeVp.height() <= 0) {
             RectI empty = new RectI(0, 0, 0, 0);
             return new ViewerLayout(empty, empty, 0, 0, false);
@@ -224,7 +234,30 @@ public final class ViewportMath {
         }
 
         int dstT, dstB, srcT, srcB, scrollMaxY;
-        if (contentH <= availH + 0.5f) {
+        if (occludedBottomPx > 0) {
+            int visBottom = Math.max(safeVp.top + 1, safeVp.bottom - occludedBottomPx);
+            float baseTop = (contentH <= availH + 0.5f)
+                    ? (safeVp.top + (availH - contentH) * 0.5f)
+                    : (float) safeVp.top;
+            float maxTop = Math.max(baseTop, (float) safeVp.top);
+            float minTop = Math.min((float) safeVp.top, (float) visBottom - contentH);
+            float maxPanY = Math.max(0.0f, maxTop - minTop);
+            scrollMaxY = Math.max(0, Math.round(maxPanY));
+            float py = (maxPanY > 0.0f)
+                    ? Math.max(0.0f, Math.min(maxPanY, (Float.isNaN(panY) || Float.isInfinite(panY)) ? 0.0f : panY))
+                    : 0.0f;
+            float virtualTop = maxTop - py;
+            float virtualBottom = virtualTop + contentH;
+            dstT = Math.max(safeVp.top, Math.round(virtualTop));
+            dstB = Math.min(safeVp.bottom, Math.round(virtualBottom));
+            if (dstB <= dstT) {
+                dstB = Math.min(safeVp.bottom, dstT + 1);
+            }
+            float cropTop = Math.max(0.0f, dstT - virtualTop);
+            float visSpan = Math.max(1.0f, (float) (dstB - dstT));
+            srcT = Math.max(0, Math.min(guestH - 1, Math.round(cropTop / scaleY)));
+            srcB = Math.max(srcT + 1, Math.min(guestH, Math.round((cropTop + visSpan) / scaleY)));
+        } else if (contentH <= availH + 0.5f) {
             int dh = Math.max(1, Math.min(availH, Math.round(contentH)));
             dstT = safeVp.top + (availH - dh) / 2;
             dstB = dstT + dh;

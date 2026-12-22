@@ -124,6 +124,7 @@ public final class SpiceChannel implements Closeable {
         int ms = timeoutMs > 0 ? timeoutMs : 5000;
         sock.connect(new InetSocketAddress(host, port), ms);
         sock.setTcpNoDelay(true);
+        try { sock.setKeepAlive(true); } catch (IOException ignored) {}
         try { sock.setReceiveBufferSize(512 * 1024); } catch (IOException ignored) {}
         try { sock.setSendBufferSize(128 * 1024); } catch (IOException ignored) {}
         sock.setSoTimeout(ms);

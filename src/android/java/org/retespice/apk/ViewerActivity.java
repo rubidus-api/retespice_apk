@@ -11,7 +11,9 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -27,6 +29,7 @@ import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
@@ -34,6 +37,7 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
+import android.widget.PopupWindow;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -44,6 +48,7 @@ import org.retespice.core.config.GlobalSettings;
 import org.retespice.core.cursor.CursorState;
 import org.retespice.core.display.DisplayState;
 import org.retespice.core.input.XtScancode;
+import org.retespice.core.proto.SpiceProto;
 
 /**
  * Full P3 SPICE Display viewer:
@@ -55,7 +60,7 @@ import org.retespice.core.input.XtScancode;
  * - Independent composable Samsung DeX / form-factor margins (D8) with live preview shading
  */
 public class ViewerActivity extends Activity implements
-        SurfaceHolder.Callback, SpiceSession.SessionListener, ViewerTouchController.Host {
+        SurfaceHolder.Callback2, SpiceSession.SessionListener, ViewerTouchController.Host {
 
     private static final int CANVAS_BG = 0xFF121418;
     private static final int REQ_UPLOAD_FILE = 3001;
@@ -116,8 +121,11 @@ public class ViewerActivity extends Activity implements
     private boolean renderDirty;
     private boolean renderForceFullUpload = true;
     private boolean allowHwCanvas = true;
-    private boolean surfaceReady;
+    private volatile boolean surfaceReady;
     private boolean blankTimerArmed;
+    private int renderRetryCount;
+    private int wakeNudgePrimGen = -1;
+    private boolean wakeNudgeArmed;
     private volatile String lastDisconnect;
 
     private volatile int cachedImeBottomPx;
@@ -129,11 +137,15 @@ public class ViewerActivity extends Activity implements
     private volatile boolean rMarginPreviewActive;
     private volatile String rScaleMode = "fit";
     private volatile boolean rTouchpadMode;
+    private volatile boolean rLocalCrosshairCursor;
 
     private final int[] headSurfIdTmp = new int[1];
     private final DisplayState.Rect headRectTmp = new DisplayState.Rect();
     private final Rect srcRectTmp = new Rect();
     private final Rect dstRectTmp = new Rect();
+    private final Rect streamSrcTmp = new Rect();
+    private final RectF streamDstTmp = new RectF();
+    private final SpiceSession.StreamOverlaySnapshot overlaySnap = new SpiceSession.StreamOverlaySnapshot();
 
     private DisplayState.HeadState lastUiHeadState;
     private boolean lastUiBlank;
@@ -141,6 +153,70 @@ public class ViewerActivity extends Activity implements
     private boolean lastUiFabPlaced;
     private long fpsWindowStartMs;
     private int fpsFrameCount;
+
+    private int lastUiFabW;
+    private int lastUiFabH;
+    private int lastObservedImeBottomPx;
+    private boolean lastObservedImeVisible;
+    private ViewTreeObserver.OnGlobalLayoutListener imeLayoutListener;
+    private PopupWindow imeProbePopup;
+    private View imeProbeView;
+    private ViewTreeObserver.OnGlobalLayoutListener imeProbeListener;
+    private int imeProbeMaxHeight;
+    private volatile int popupImeBottomPx;
+    private final Runnable imeRecheckRunnable = new Runnable() {
+        @Override public void run() {
+            if (Build.VERSION.SDK_INT >= 20 && root != null) {
+                InsetsModern.requestApplyInsets(root);
+            }
+            checkImeStateChanged();
+        }
+    };
+
+    private final Runnable renderRetryRunnable = new Runnable() {
+        @Override public void run() {
+            if (isFinishing() || !surfaceReady) return;
+            syncRenderParams(true);
+            scheduleRender();
+        }
+    };
+
+    private final Runnable surfaceSafetyRedrawRunnable = new Runnable() {
+        @Override public void run() {
+            if (isFinishing() || !surfaceReady) return;
+            syncRenderParams(true);
+            scheduleRender();
+        }
+    };
+
+    private final Runnable wakeNudgeRunnable = new Runnable() {
+        @Override public void run() {
+            wakeNudgeArmed = false;
+            SpiceSession sess = session;
+            if (isFinishing() || sess == null || sess.isClosed()) return;
+            int primGen;
+            long draws;
+            boolean marked;
+            int gw, gh;
+            synchronized (sess.display.lock) {
+                DisplayState.Surface prim = sess.display.primarySurface();
+                if (prim == null || prim.width <= 0 || prim.height <= 0) return;
+                primGen = sess.display.primaryGeneration();
+                draws = sess.display.primaryDraws();
+                marked = sess.display.isMarked();
+                gw = prim.width;
+                gh = prim.height;
+            }
+            if (draws > 0L || marked || wakeNudgePrimGen == primGen) return;
+            wakeNudgePrimGen = primGen;
+            if (sess.isServerMouseMode()) {
+                sess.sendMouseMoveRelative(1, 0);
+                sess.sendMouseMoveRelative(-1, 0);
+            } else {
+                sess.sendMouseMoveAbsolute(gw / 2, gh / 2, activeHeadIdx);
+            }
+        }
+    };
 
     private final Runnable blankCheckRunnable = new Runnable() {
         @Override public void run() {
@@ -188,6 +264,7 @@ public class ViewerActivity extends Activity implements
         rMarginPreviewActive = marginPreviewActive;
         rScaleMode = session.settings.scaleMode;
         rTouchpadMode = "touchpad".equals(session.settings.inputMode);
+        rLocalCrosshairCursor = session.settings.localCrosshairCursor;
         if (forceFullUpload) {
             synchronized (renderLock) {
                 renderForceFullUpload = true;
@@ -253,6 +330,7 @@ public class ViewerActivity extends Activity implements
         if (panButton != null) panButton.setPalette(pal);
         applyImmersiveForCurrentFormFactor();
         fabPlaced = false;
+        imeProbeMaxHeight = 0;
         if (menuOverlay != null) {
             closeMenu();
             openMenu();
@@ -263,12 +341,26 @@ public class ViewerActivity extends Activity implements
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        if (session != null) {
+            applyImmersiveForCurrentFormFactor();
+            positionHudViews();
+            syncRenderParams(true);
+            scheduleRender();
+        }
+    }
+
+    @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (!hasFocus && session != null) {
             session.releaseAllInputs();
         } else if (hasFocus && session != null) {
             applyImmersiveForCurrentFormFactor();
+            positionHudViews();
+            syncRenderParams(true);
+            scheduleRender();
         }
     }
 
@@ -411,25 +503,30 @@ public class ViewerActivity extends Activity implements
             }
         });
         int panSz = UiTheme.dp(this, 48);
-        FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(panSz, panSz, Gravity.CENTER | Gravity.RIGHT);
-        plp.rightMargin = UiTheme.dp(this, 12);
+        FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(panSz, panSz, Gravity.TOP | Gravity.LEFT);
         panButton.setVisibility(View.GONE);
         root.addView(panButton, plp);
 
-        // Draggable edge-snapping Floating Box ([≡])
-        final int fabSz = UiTheme.dp(this, 48);
+        // Draggable edge-snapping 2-cell Floating Box ([≡ | ⌨])
+        final int fabCellSz = UiTheme.dp(this, 48);
         floatingBox = new FloatingHudViews.FloatingBoxView(this, pal, new FloatingHudViews.FloatingBoxView.Callback() {
-            @Override public void onTap() { openMenu(); }
+            @Override public void onMenuTap() { openMenu(); }
+            @Override public void onKeyboardTap() { toggleSoftKeyboard(); }
             @Override public void onDragMove(int dx, int dy) {
                 fabXY[0] += dx;
                 fabXY[1] += dy;
                 applyFabMargins();
             }
             @Override public void onDragEnd() {
-                ViewportMath.RectI safe = ViewportMath.computeSafeViewport(
-                        Math.max(1, root.getWidth()), Math.max(1, root.getHeight()), effectiveInsetsPx());
+                int imeB = imeBottomPx();
+                ViewportMath.RectI hudSafe = ViewportMath.computeSafeViewport(
+                        Math.max(1, root.getWidth()),
+                        Math.max(1, root.getHeight() - imeB),
+                        effectiveInsetsPx());
+                int curW = Math.max(fabCellSz, floatingBox.getWidth());
+                int curH = Math.max(fabCellSz, floatingBox.getHeight());
                 ViewportMath.FloatingPlacement fp = ViewportMath.snapFloatingBox(
-                        fabXY[0] + fabSz / 2, fabXY[1] + fabSz / 2, safe, fabSz, fabSz);
+                        fabXY[0] + curW / 2, fabXY[1] + curH / 2, hudSafe, curW, curH);
                 GlobalSettings.FormFactorLayout fl = currentLayoutCfg();
                 fl.floatingEdge = fp.edge;
                 fl.floatingPos = fp.posPermille;
@@ -437,11 +534,20 @@ public class ViewerActivity extends Activity implements
                 positionHudViews();
             }
         });
-        root.addView(floatingBox, new FrameLayout.LayoutParams(fabSz, fabSz, Gravity.TOP | Gravity.LEFT));
+        root.addView(floatingBox, new FrameLayout.LayoutParams(
+                fabCellSz * 2, fabCellSz, Gravity.TOP | Gravity.LEFT));
+
+        imeLayoutListener = new ViewTreeObserver.OnGlobalLayoutListener() {
+            @Override public void onGlobalLayout() {
+                checkImeStateChanged();
+            }
+        };
+        root.getViewTreeObserver().addOnGlobalLayoutListener(imeLayoutListener);
 
         if (Build.VERSION.SDK_INT >= 20) {
             InsetsModern.installInsetsListener(root, new Runnable() {
                 @Override public void run() {
+                    checkImeStateChanged();
                     positionHudViews();
                     syncRenderParams(false);
                     scheduleRender();
@@ -450,6 +556,78 @@ public class ViewerActivity extends Activity implements
         }
 
         setContentView(root);
+        if (Build.VERSION.SDK_INT < 30) {
+            root.post(new Runnable() {
+                @Override public void run() { installImeProbePopup(); }
+            });
+        }
+    }
+
+    private void installImeProbePopup() {
+        if (isFinishing() || imeProbePopup != null || root == null || root.getWindowToken() == null) {
+            return;
+        }
+        try {
+            imeProbeView = new View(this);
+            imeProbeView.setBackgroundColor(Color.TRANSPARENT);
+            imeProbePopup = new PopupWindow(imeProbeView, 0, ViewGroup.LayoutParams.MATCH_PARENT);
+            imeProbePopup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            imeProbePopup.setFocusable(false);
+            imeProbePopup.setTouchable(false);
+            imeProbePopup.setOutsideTouchable(false);
+            imeProbePopup.setInputMethodMode(PopupWindow.INPUT_METHOD_NEEDED);
+            imeProbePopup.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            imeProbeListener = new ViewTreeObserver.OnGlobalLayoutListener() {
+                @Override public void onGlobalLayout() {
+                    if (imeProbeView == null || root == null) return;
+                    int rootH = root.getHeight();
+                    int h = imeProbeView.getHeight();
+                    Rect r = new Rect();
+                    imeProbeView.getWindowVisibleDisplayFrame(r);
+                    int cand = Math.max(rootH, Math.max(h, r.bottom));
+                    if (cand > imeProbeMaxHeight) {
+                        imeProbeMaxHeight = cand;
+                    }
+                    int refH = Math.max(imeProbeMaxHeight, rootH);
+                    int diff = Math.max(refH - h, refH - r.bottom);
+                    int measured = (refH > 0 && diff > (refH / 6)) ? diff : 0;
+                    if (measured != popupImeBottomPx) {
+                        popupImeBottomPx = measured;
+                        checkImeStateChanged();
+                    }
+                }
+            };
+            imeProbeView.getViewTreeObserver().addOnGlobalLayoutListener(imeProbeListener);
+            imeProbePopup.showAtLocation(root, Gravity.NO_GRAVITY, 0, 0);
+        } catch (Throwable ignored) {
+            imeProbePopup = null;
+            imeProbeView = null;
+            imeProbeListener = null;
+        }
+    }
+
+    private boolean isImeOpen() {
+        if (imeBottomPx() > 0) return true;
+        return Build.VERSION.SDK_INT >= 30 && root != null && InsetsModern.isImeVisible(root);
+    }
+
+    private void checkImeStateChanged() {
+        if (root == null || session == null) return;
+        int curIme = imeBottomPx();
+        boolean curVis = isImeOpen();
+        if (curIme == lastObservedImeBottomPx && curVis == lastObservedImeVisible) return;
+        lastObservedImeBottomPx = curIme;
+        lastObservedImeVisible = curVis;
+        if (floatingBox != null) {
+            floatingBox.setKeyboardActive(curVis);
+        }
+        if (!curVis && zoom <= 1.01f
+                && ("fit".equals(session.settings.scaleMode) || "auto_resize".equals(session.settings.scaleMode))) {
+            panY = 0f;
+        }
+        positionHudViews();
+        syncRenderParams(false);
+        scheduleRender();
     }
 
     private void positionHudViews() {
@@ -459,12 +637,30 @@ public class ViewerActivity extends Activity implements
         if (rw <= 0 || rh <= 0) return;
 
         int imeB = imeBottomPx();
+        boolean imeVis = isImeOpen();
+        if (imeB != lastObservedImeBottomPx || imeVis != lastObservedImeVisible) {
+            lastObservedImeBottomPx = imeB;
+            lastObservedImeVisible = imeVis;
+            floatingBox.setKeyboardActive(imeVis);
+        }
         ViewportMath.Insets eff = effectiveInsetsPx();
-        ViewportMath.RectI safe = ViewportMath.computeSafeViewport(
+        ViewportMath.RectI hudSafe = ViewportMath.computeSafeViewport(
                 rw, Math.max(1, rh - imeB), eff);
-        int fabSz = UiTheme.dp(this, 48);
+        int fabCellSz = UiTheme.dp(this, 48);
         GlobalSettings.FormFactorLayout fl = currentLayoutCfg();
-        ViewportMath.placeFloatingBox(fl.floatingEdge, fl.floatingPos, safe, fabSz, fabSz,
+        boolean fabVert = "left".equals(fl.floatingEdge) || "right".equals(fl.floatingEdge);
+        int fabW = fabVert ? fabCellSz : (fabCellSz * 2);
+        int fabH = fabVert ? (fabCellSz * 2) : fabCellSz;
+        floatingBox.setVertical(fabVert);
+        if (lastUiFabW != fabW || lastUiFabH != fabH) {
+            lastUiFabW = fabW;
+            lastUiFabH = fabH;
+            FrameLayout.LayoutParams flp = (FrameLayout.LayoutParams) floatingBox.getLayoutParams();
+            flp.width = fabW;
+            flp.height = fabH;
+            floatingBox.setLayoutParams(flp);
+        }
+        ViewportMath.placeFloatingBox(fl.floatingEdge, fl.floatingPos, hudSafe, fabW, fabH,
                 UiTheme.dp(this, 4), fabXY);
         fabPlaced = true;
         applyFabMargins();
@@ -480,6 +676,21 @@ public class ViewerActivity extends Activity implements
             zlp.bottomMargin = imeB + eff.bottom + UiTheme.dp(this, quickKeysVisible ? 56 : 16);
             zoomHud.setLayoutParams(zlp);
             zoomHud.setVisibility(zoomMode ? View.VISIBLE : View.GONE);
+        }
+        if (panButton != null) {
+            int panSz = UiTheme.dp(this, 48);
+            int qkH = quickKeysVisible ? UiTheme.dp(this, 48) : 0;
+            ViewportMath.RectI panArea = ViewportMath.computeSafeViewport(
+                    rw, Math.max(1, rh - imeB - qkH), eff);
+            FrameLayout.LayoutParams plp = (FrameLayout.LayoutParams) panButton.getLayoutParams();
+            if (imeB > 0) {
+                plp.leftMargin = panArea.left + Math.max(0, (panArea.width() - panSz) / 2);
+                plp.topMargin = panArea.top + Math.max(0, (panArea.height() - panSz) / 2);
+            } else {
+                plp.leftMargin = Math.max(panArea.left, panArea.right - panSz - UiTheme.dp(this, 12));
+                plp.topMargin = panArea.top + Math.max(0, (panArea.height() - panSz) / 2);
+            }
+            panButton.setLayoutParams(plp);
         }
         if (zoomPctHolder[0] != null) {
             zoomPctHolder[0].setText(getString(R.string.zoom_pct_fmt, Math.round(zoom * 100f)));
@@ -498,8 +709,10 @@ public class ViewerActivity extends Activity implements
     private void updatePanButtonVisibility() {
         if (panButton == null || session == null) return;
         String policy = session.settings.panButtonVisible;
+        boolean imeDocked = (lastObservedImeBottomPx > 0 || cachedImeBottomPx > 0);
         boolean overflow = lastLayout != null && (lastLayout.scrollMaxX > 2 || lastLayout.scrollMaxY > 2);
-        boolean show = "always".equals(policy) || ("auto".equals(policy) && (overflow || zoom > 1.01f));
+        boolean show = imeDocked || "always".equals(policy)
+                || ("auto".equals(policy) && (overflow || zoom > 1.01f));
         if (menuOverlay != null || zoomMode) show = false;
         panButton.setVisibility(show ? View.VISIBLE : View.GONE);
     }
@@ -530,6 +743,14 @@ public class ViewerActivity extends Activity implements
                 openMenu();
                 syncRenderParams(false);
                 scheduleRender();
+            }
+            @Override public void onToggleLocalCrosshair() {
+                session.settings.localCrosshairCursor = !session.settings.localCrosshairCursor;
+                session.persistSettings();
+                syncRenderParams(false);
+                scheduleRender();
+                closeMenu();
+                openMenu();
             }
             @Override public void onEnterZoomMode() { closeMenu(); setZoomMode(true); }
             @Override public void onCyclePanButton() {
@@ -693,11 +914,18 @@ public class ViewerActivity extends Activity implements
     private void toggleSoftKeyboard() {
         InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
         if (imm == null || imeBridge == null) return;
-        imeBridge.requestFocus();
-        imm.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0);
-        handler.postDelayed(new Runnable() {
-            @Override public void run() { positionHudViews(); syncRenderParams(false); scheduleRender(); }
-        }, 200L);
+        if (isImeOpen()) {
+            imm.hideSoftInputFromWindow(imeBridge.getWindowToken(), 0);
+            imeBridge.clearFocus();
+            if (surfaceView != null) surfaceView.requestFocus();
+        } else {
+            imeBridge.requestFocus();
+            if (!imm.showSoftInput(imeBridge, InputMethodManager.SHOW_IMPLICIT)) {
+                imm.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0);
+            }
+        }
+        handler.removeCallbacks(imeRecheckRunnable);
+        handler.postDelayed(imeRecheckRunnable, 250L);
     }
 
     @Override
@@ -760,7 +988,16 @@ public class ViewerActivity extends Activity implements
         synchronized (surfaceLock) {
             surfaceReady = true;
         }
+        renderRetryCount = 0;
         positionHudViews();
+        syncRenderParams(true);
+        scheduleRender();
+        handler.removeCallbacks(surfaceSafetyRedrawRunnable);
+        handler.postDelayed(surfaceSafetyRedrawRunnable, 150L);
+    }
+
+    @Override
+    public void surfaceRedrawNeeded(SurfaceHolder holder) {
         syncRenderParams(true);
         scheduleRender();
     }
@@ -865,7 +1102,6 @@ public class ViewerActivity extends Activity implements
         int rw = root.getWidth();
         int rh = root.getHeight();
         if (rw < 320 || rh < 200) return null;
-        int imeB = imeBottomPx();
         GlobalSettings.FormFactorLayout fl = currentLayoutCfg();
         int[] osArr = new int[4];
         if (Build.VERSION.SDK_INT >= 20) {
@@ -878,7 +1114,7 @@ public class ViewerActivity extends Activity implements
                 UiTheme.dp(this, fl.guardRight),
                 UiTheme.dp(this, fl.guardBottom));
         return ViewportMath.computeAutoResizeTarget(
-                rw, Math.max(200, rh - imeB), os,
+                rw, rh, os,
                 new ViewportMath.BarGuardConfig(fl.autoInsets, fl.immersive, extra));
     }
 
@@ -974,8 +1210,13 @@ public class ViewerActivity extends Activity implements
     @Override public int guestHeight() { return guestH; }
     @Override public int activeHeadIndex() { return activeHeadIdx; }
     @Override public int imeBottomPx() {
-        return (Build.VERSION.SDK_INT >= 20 && root != null)
-                ? InsetsModern.readImeBottomInset(root) : 0;
+        if (Build.VERSION.SDK_INT >= 30 && root != null) {
+            return InsetsModern.readImeBottomInset(root);
+        }
+        if (Build.VERSION.SDK_INT >= 20 && root != null) {
+            return Math.max(popupImeBottomPx, InsetsModern.readImeBottomInset(root));
+        }
+        return popupImeBottomPx;
     }
     @Override public int viewHeightPx() { return root != null ? root.getHeight() : 0; }
     @Override public float zoom() { return zoom; }
@@ -988,9 +1229,17 @@ public class ViewerActivity extends Activity implements
 
     @Override
     public void setZoomAndPan(float newZoom, float newPanX, float newPanY) {
+        float prevZoom = this.zoom;
         this.zoom = ViewportMath.clampZoom(newZoom);
-        this.panX = Math.max(0f, newPanX);
-        this.panY = Math.max(0f, newPanY);
+        float px = Math.max(0f, newPanX);
+        float py = Math.max(0f, newPanY);
+        ViewportMath.ViewerLayout vl = lastLayout;
+        if (vl != null && Math.abs(this.zoom - prevZoom) < 0.001f) {
+            px = Math.min(vl.scrollMaxX, px);
+            py = Math.min(vl.scrollMaxY, py);
+        }
+        this.panX = px;
+        this.panY = py;
         if (zoomPctHolder[0] != null) {
             zoomPctHolder[0].setText(getString(R.string.zoom_pct_fmt, Math.round(zoom * 100f)));
         }
@@ -1024,8 +1273,20 @@ public class ViewerActivity extends Activity implements
         SpiceSession sess = this.session;
         if (sess == null) return;
 
+        // Avoid consuming dirty state / advancing upload generation before Surface is ready
+        if (!surfaceReady || surfaceHolder == null) {
+            synchronized (renderLock) {
+                renderForceFullUpload = true;
+            }
+            return;
+        }
+
         int headIdx = this.rActiveHeadIdx;
         int gw = 0, gh = 0;
+        int headLeft = 0, headTop = 0, headSurfId = -1;
+        int primGenSnap = -1;
+        long primDrawsSnap = 0L;
+        boolean markedSnap = false;
         boolean shown;
         final DisplayState.HeadState hState;
         final boolean blank;
@@ -1034,48 +1295,53 @@ public class ViewerActivity extends Activity implements
         synchronized (sess.display.lock) {
             hState = sess.display.headState(headIdx);
             blank = sess.display.isPrimaryBlank();
+            primGenSnap = sess.display.primaryGeneration();
+            primDrawsSnap = sess.display.primaryDraws();
+            markedSnap = sess.display.isMarked();
             shown = sess.display.getHeadRect(headIdx, headSurfIdTmp, headRectTmp);
             if (shown) {
-                DisplayState.Surface surf = sess.display.findSurface(headSurfIdTmp[0]);
+                headSurfId = headSurfIdTmp[0];
+                headLeft = headRectTmp.left;
+                headTop = headRectTmp.top;
+                DisplayState.Surface surf = sess.display.findSurface(headSurfId);
                 if (surf != null) {
                     gw = headRectTmp.right - headRectTmp.left;
                     gh = headRectTmp.bottom - headRectTmp.top;
                     if (gw > 0 && gh > 0) {
-                        int primGen = sess.display.primaryGeneration();
                         int headsGen = sess.display.headsGeneration();
                         boolean needFull = forceFullUpload
                                 || backBitmap == null || backBitmap.isRecycled()
                                 || backW != gw || backH != gh
-                                || uploadedPrimGen != primGen
+                                || uploadedPrimGen != primGenSnap
                                 || uploadedHeadsGen != headsGen
                                 || uploadedHeadIdx != headIdx
                                 || uploadedSurfId != surf.id
-                                || uploadedHeadLeft != headRectTmp.left
-                                || uploadedHeadTop != headRectTmp.top;
+                                || uploadedHeadLeft != headLeft
+                                || uploadedHeadTop != headTop;
                         if (needFull) {
                             ensureBitmap(gw, gh);
                             backBitmap.setPixels(surf.pixels,
-                                    headRectTmp.top * surf.width + headRectTmp.left,
+                                    headTop * surf.width + headLeft,
                                     surf.width, 0, 0, gw, gh);
-                            uploadedPrimGen = primGen;
+                            uploadedPrimGen = primGenSnap;
                             uploadedHeadsGen = headsGen;
                             uploadedHeadIdx = headIdx;
                             uploadedSurfId = surf.id;
-                            uploadedHeadLeft = headRectTmp.left;
-                            uploadedHeadTop = headRectTmp.top;
+                            uploadedHeadLeft = headLeft;
+                            uploadedHeadTop = headTop;
                             sess.display.clearDirty();
                         } else if (sess.display.isDirty()) {
                             DisplayState.Rect dr = sess.display.dirtyRect();
-                            int ix0 = Math.max(headRectTmp.left, dr.left);
-                            int iy0 = Math.max(headRectTmp.top, dr.top);
+                            int ix0 = Math.max(headLeft, dr.left);
+                            int iy0 = Math.max(headTop, dr.top);
                             int ix1 = Math.min(headRectTmp.right, dr.right);
                             int iy1 = Math.min(headRectTmp.bottom, dr.bottom);
                             if (ix1 > ix0 && iy1 > iy0) {
                                 backBitmap.setPixels(surf.pixels,
                                         iy0 * surf.width + ix0,
                                         surf.width,
-                                        ix0 - headRectTmp.left,
-                                        iy0 - headRectTmp.top,
+                                        ix0 - headLeft,
+                                        iy0 - headTop,
                                         ix1 - ix0,
                                         iy1 - iy0);
                             }
@@ -1097,9 +1363,11 @@ public class ViewerActivity extends Activity implements
         boolean needHudPlace = false;
         boolean posted = false;
         boolean usedHw = false;
+        boolean needRetry = false;
         synchronized (surfaceLock) {
             if (surfaceReady && surfaceHolder != null) {
                 Canvas canvas = null;
+                boolean hasOv = false;
                 try {
                     if (allowHwCanvas && Build.VERSION.SDK_INT >= 26) {
                         canvas = SurfaceModern.lockHardwareCanvas(surfaceHolder);
@@ -1112,56 +1380,79 @@ public class ViewerActivity extends Activity implements
                     if (canvas == null) {
                         canvas = surfaceHolder.lockCanvas();
                     }
-                    if (canvas == null) return;
-                    int cw = canvas.getWidth();
-                    int ch = canvas.getHeight();
-                    int imeB = cachedImeBottomPx;
-                    ViewportMath.Insets eff = cachedEffInsets;
-                    ViewportMath.RectI safe = ViewportMath.computeSafeViewport(cw, Math.max(1, ch - imeB), eff);
-                    canvas.drawColor(CANVAS_BG);
+                    if (canvas == null) {
+                        needRetry = true;
+                    } else {
+                        int cw = canvas.getWidth();
+                        int ch = canvas.getHeight();
+                        int imeB = cachedImeBottomPx;
+                        ViewportMath.Insets eff = cachedEffInsets;
+                        // Never shrink guest viewport when soft keyboard opens; pan instead.
+                        ViewportMath.RectI safe = ViewportMath.computeSafeViewport(cw, ch, eff);
+                        int occludedBottom = imeB > 0 ? Math.max(0, imeB - eff.bottom) : 0;
+                        canvas.drawColor(CANVAS_BG);
 
-                    if (shown && backBitmap != null && !backBitmap.isRecycled() && gw > 0 && gh > 0) {
-                        float cz = rZoom;
-                        float cpx = rPanX;
-                        float cpy = rPanY;
-                        ViewportMath.ViewerLayout vl = ViewportMath.computeViewerLayout(
-                                rScaleMode, safe, gw, gh, cz, cpx, cpy);
-                        lastLayout = vl;
-                        float clampedX = ViewportMath.clampPanOffset(cpx,
-                                vl.dstRect.width() * ((float) gw / Math.max(1, vl.srcRect.width())), vl.dstRect.width());
-                        float clampedY = ViewportMath.clampPanOffset(cpy,
-                                vl.dstRect.height() * ((float) gh / Math.max(1, vl.srcRect.height())), vl.dstRect.height());
-                        panX = clampedX;
-                        panY = clampedY;
-                        rPanX = clampedX;
-                        rPanY = clampedY;
+                        if (shown && backBitmap != null && !backBitmap.isRecycled() && gw > 0 && gh > 0) {
+                            float cz = rZoom;
+                            float cpx = rPanX;
+                            float cpy = rPanY;
+                            ViewportMath.ViewerLayout vl = ViewportMath.computeViewerLayout(
+                                    rScaleMode, safe, gw, gh, cz, cpx, cpy, occludedBottom);
+                            lastLayout = vl;
 
-                        srcRectTmp.set(vl.srcRect.left, vl.srcRect.top, vl.srcRect.right, vl.srcRect.bottom);
-                        dstRectTmp.set(vl.dstRect.left, vl.dstRect.top, vl.dstRect.right, vl.dstRect.bottom);
-                        canvas.drawBitmap(backBitmap, srcRectTmp, dstRectTmp, vl.crispNearest ? crispPaint : drawPaint);
+                            srcRectTmp.set(vl.srcRect.left, vl.srcRect.top, vl.srcRect.right, vl.srcRect.bottom);
+                            dstRectTmp.set(vl.dstRect.left, vl.dstRect.top, vl.dstRect.right, vl.dstRect.bottom);
+                            canvas.drawBitmap(backBitmap, srcRectTmp, dstRectTmp, vl.crispNearest ? crispPaint : drawPaint);
 
-                        drawCursorOverlay(canvas, vl, sess);
-                        overflow = (vl.scrollMaxX > 2 || vl.scrollMaxY > 2);
-                        needHudPlace = !fabPlaced;
+                            hasOv = sess.acquireStreamOverlay(overlaySnap);
+                            if (hasOv && overlaySnap.surfaceId == headSurfId) {
+                                drawStreamOverlay(canvas, vl, overlaySnap, headLeft, headTop);
+                            }
+
+                            drawCursorOverlay(canvas, vl, sess);
+                            overflow = (vl.scrollMaxX > 2 || vl.scrollMaxY > 2);
+                            needHudPlace = !fabPlaced;
+                        }
+
+                        if (rMarginPreviewActive) {
+                            guardPaint.setColor(0x559B1B30);
+                            if (eff.top > 0) canvas.drawRect(0, 0, cw, eff.top, guardPaint);
+                            if (eff.bottom > 0) canvas.drawRect(0, ch - eff.bottom, cw, ch, guardPaint);
+                            if (eff.left > 0) canvas.drawRect(0, 0, eff.left, ch, guardPaint);
+                            if (eff.right > 0) canvas.drawRect(cw - eff.right, 0, cw, ch, guardPaint);
+                        }
+                        posted = true;
                     }
-
-                    if (rMarginPreviewActive) {
-                        guardPaint.setColor(0x559B1B30);
-                        if (eff.top > 0) canvas.drawRect(0, 0, cw, eff.top, guardPaint);
-                        if (eff.bottom > 0) canvas.drawRect(0, ch - eff.bottom, cw, ch, guardPaint);
-                        if (eff.left > 0) canvas.drawRect(0, 0, eff.left, ch, guardPaint);
-                        if (eff.right > 0) canvas.drawRect(cw - eff.right, 0, cw, ch, guardPaint);
-                    }
-                    posted = true;
                 } finally {
-                    if (canvas != null) {
-                        try { surfaceHolder.unlockCanvasAndPost(canvas); } catch (Exception ignored) {}
+                    try {
+                        if (canvas != null) {
+                            try { surfaceHolder.unlockCanvasAndPost(canvas); } catch (Exception ignored) {}
+                        }
+                    } finally {
+                        if (hasOv) {
+                            sess.releaseStreamOverlay();
+                        }
                     }
                 }
+            } else {
+                needRetry = true;
             }
         }
 
+        if (needRetry) {
+            synchronized (renderLock) {
+                renderForceFullUpload = true;
+            }
+            if (renderRetryCount < 30 && surfaceReady) {
+                renderRetryCount++;
+                handler.removeCallbacks(renderRetryRunnable);
+                handler.postDelayed(renderRetryRunnable, 32L);
+            }
+            return;
+        }
+
         if (posted) {
+            renderRetryCount = 0;
             sess.renderHwCanvas = usedHw;
             long nowMs = System.currentTimeMillis();
             if (fpsWindowStartMs == 0L) {
@@ -1173,6 +1464,12 @@ public class ViewerActivity extends Activity implements
                 sess.renderFps = (int) Math.round((fpsFrameCount * 1000.0) / elapsed);
                 fpsFrameCount = 0;
                 fpsWindowStartMs = nowMs;
+            }
+            if (shown && primDrawsSnap == 0L && !markedSnap && hState == DisplayState.HeadState.SHOWN
+                    && wakeNudgePrimGen != primGenSnap && !wakeNudgeArmed) {
+                wakeNudgeArmed = true;
+                handler.removeCallbacks(wakeNudgeRunnable);
+                handler.postDelayed(wakeNudgeRunnable, 450L);
             }
         }
 
@@ -1202,9 +1499,69 @@ public class ViewerActivity extends Activity implements
         }
     }
 
+    private void drawStreamOverlay(
+            Canvas canvas, ViewportMath.ViewerLayout vl,
+            SpiceSession.StreamOverlaySnapshot ov, int headLeft, int headTop) {
+        if (ov.bitmap == null || ov.bitmap.isRecycled()
+                || ov.dest == null || ov.w <= 0 || ov.h <= 0
+                || ov.areaW <= 0 || ov.areaH <= 0
+                || vl.srcRect.width() <= 0 || vl.srcRect.height() <= 0) {
+            return;
+        }
+        float sx = (float) vl.dstRect.width() / vl.srcRect.width();
+        float sy = (float) vl.dstRect.height() / vl.srcRect.height();
+        float dl = vl.dstRect.left + (ov.dest.left - headLeft - vl.srcRect.left) * sx;
+        float dt = vl.dstRect.top + (ov.dest.top - headTop - vl.srcRect.top) * sy;
+        float dr = vl.dstRect.left + (ov.dest.right - headLeft - vl.srcRect.left) * sx;
+        float db = vl.dstRect.top + (ov.dest.bottom - headTop - vl.srcRect.top) * sy;
+        streamDstTmp.set(dl, dt, dr, db);
+
+        boolean topDown = (ov.flags & SpiceProto.STREAM_FLAG_TOP_DOWN) != 0;
+        if (topDown) {
+            streamSrcTmp.set(0, 0, Math.min(ov.w, ov.areaW), Math.min(ov.h, ov.areaH));
+        } else {
+            int srcTop = Math.max(0, ov.h - ov.areaH);
+            streamSrcTmp.set(0, srcTop, Math.min(ov.w, ov.areaW), ov.h);
+        }
+
+        if (ov.clipRects != null && ov.clipRects.length > 0) {
+            for (int i = 0; i < ov.clipRects.length; i++) {
+                DisplayState.Rect cr = ov.clipRects[i];
+                if (cr == null || cr.isEmpty()) continue;
+                float cl = vl.dstRect.left + (cr.left - headLeft - vl.srcRect.left) * sx;
+                float ct = vl.dstRect.top + (cr.top - headTop - vl.srcRect.top) * sy;
+                float crR = vl.dstRect.left + (cr.right - headLeft - vl.srcRect.left) * sx;
+                float cb = vl.dstRect.top + (cr.bottom - headTop - vl.srcRect.top) * sy;
+                float il = Math.max(vl.dstRect.left, cl);
+                float it = Math.max(vl.dstRect.top, ct);
+                float ir = Math.min(vl.dstRect.right, crR);
+                float ib = Math.min(vl.dstRect.bottom, cb);
+                if (ir <= il || ib <= it) continue;
+                canvas.save();
+                canvas.clipRect(il, it, ir, ib);
+                if (!topDown) {
+                    canvas.scale(1f, -1f, (dl + dr) * 0.5f, (dt + db) * 0.5f);
+                }
+                canvas.drawBitmap(ov.bitmap, streamSrcTmp, streamDstTmp, drawPaint);
+                canvas.restore();
+            }
+        } else {
+            canvas.save();
+            canvas.clipRect(vl.dstRect.left, vl.dstRect.top, vl.dstRect.right, vl.dstRect.bottom);
+            if (!topDown) {
+                canvas.scale(1f, -1f, (dl + dr) * 0.5f, (dt + db) * 0.5f);
+            }
+            canvas.drawBitmap(ov.bitmap, streamSrcTmp, streamDstTmp, drawPaint);
+            canvas.restore();
+        }
+    }
+
     private void drawCursorOverlay(Canvas canvas, ViewportMath.ViewerLayout vl, SpiceSession sess) {
         if (sess == null || vl.srcRect.width() <= 0 || vl.srcRect.height() <= 0) return;
         boolean touchpad = rTouchpadMode;
+        boolean localCross = rLocalCrosshairCursor;
+        boolean hasVirt = touchController.hasVirtualCursor();
+        boolean useVirt = hasVirt && (touchpad || (localCross && !sess.isServerMouseMode()));
         CursorState.CursorImage curImg = null;
         int cx, cy;
         boolean vis;
@@ -1212,16 +1569,25 @@ public class ViewerActivity extends Activity implements
         synchronized (sess.cursor.lock) {
             vis = sess.cursor.visible;
             curImg = sess.cursor.hasImage ? sess.cursor.current : null;
-            cx = touchpad ? touchController.virtualCursorX() : sess.cursor.x;
-            cy = touchpad ? touchController.virtualCursorY() : sess.cursor.y;
+            cx = useVirt ? touchController.virtualCursorX() : sess.cursor.x;
+            cy = useVirt ? touchController.virtualCursorY() : sess.cursor.y;
             gen = sess.cursor.generation;
         }
-        if (!touchpad && (!vis || curImg == null)) return;
+        if (localCross) {
+            if (!useVirt && !vis) return;
+        } else if (!touchpad && (!vis || curImg == null)) {
+            return;
+        }
 
         float sx = (float) vl.dstRect.width() / vl.srcRect.width();
         float sy = (float) vl.dstRect.height() / vl.srcRect.height();
         float vx = vl.dstRect.left + (cx - vl.srcRect.left) * sx;
         float vy = vl.dstRect.top + (cy - vl.srcRect.top) * sy;
+
+        if (localCross) {
+            drawMonPeekCrosshair(canvas, vx, vy, sess.activeMouseButtonsMask());
+            return;
+        }
 
         if (curImg != null && curImg.pixels != null && curImg.width > 0 && curImg.height > 0) {
             if (cursorBitmap == null || cursorBitmapGen != gen) {
@@ -1242,6 +1608,37 @@ public class ViewerActivity extends Activity implements
             cursorPaint.setStrokeWidth(Math.max(1f, UiTheme.dp(this, 2)));
             canvas.drawCircle(vx, vy, r, cursorPaint);
         }
+    }
+
+    private void drawMonPeekCrosshair(Canvas canvas, float vx, float vy, int buttonsMask) {
+        float d = getResources().getDisplayMetrics().density;
+        float innerW = Math.max(1.5f, d * 1.15f);
+        float outerW = innerW * 3.0f;
+        float arm = UiTheme.dp(this, 11);
+        float x0 = vx - arm;
+        float x1 = vx + arm;
+        float y0 = vy - arm;
+        float y1 = vy + arm;
+
+        boolean prevAa = cursorPaint.isAntiAlias();
+        Paint.Cap prevCap = cursorPaint.getStrokeCap();
+        cursorPaint.setAntiAlias(false);
+        cursorPaint.setStyle(Paint.Style.STROKE);
+        cursorPaint.setStrokeCap(Paint.Cap.SQUARE);
+
+        // Exact 3:1 black outline + vivid inner cross (MonPeek style)
+        cursorPaint.setColor(CursorState.CROSSHAIR_COLOR_OUTLINE);
+        cursorPaint.setStrokeWidth(outerW);
+        canvas.drawLine(x0, vy, x1, vy, cursorPaint);
+        canvas.drawLine(vx, y0, vx, y1, cursorPaint);
+
+        cursorPaint.setColor(CursorState.crosshairColorForButtons(buttonsMask));
+        cursorPaint.setStrokeWidth(innerW);
+        canvas.drawLine(x0, vy, x1, vy, cursorPaint);
+        canvas.drawLine(vx, y0, vx, y1, cursorPaint);
+
+        cursorPaint.setStrokeCap(prevCap);
+        cursorPaint.setAntiAlias(prevAa);
     }
 
     private void ensureBitmap(int w, int h) {
@@ -1364,9 +1761,33 @@ public class ViewerActivity extends Activity implements
     }
 
     @Override
+    @SuppressWarnings("deprecation")
     protected void onDestroy() {
         handler.removeCallbacks(blankCheckRunnable);
         handler.removeCallbacks(autoResizeRunnable);
+        handler.removeCallbacks(imeRecheckRunnable);
+        handler.removeCallbacks(renderRetryRunnable);
+        handler.removeCallbacks(surfaceSafetyRedrawRunnable);
+        handler.removeCallbacks(wakeNudgeRunnable);
+        if (root != null && imeLayoutListener != null) {
+            try {
+                root.getViewTreeObserver().removeGlobalOnLayoutListener(imeLayoutListener);
+            } catch (Throwable ignored) {}
+            imeLayoutListener = null;
+        }
+        if (imeProbeView != null && imeProbeListener != null) {
+            try {
+                imeProbeView.getViewTreeObserver().removeGlobalOnLayoutListener(imeProbeListener);
+            } catch (Throwable ignored) {}
+            imeProbeListener = null;
+        }
+        if (imeProbePopup != null) {
+            try {
+                if (imeProbePopup.isShowing()) imeProbePopup.dismiss();
+            } catch (Throwable ignored) {}
+            imeProbePopup = null;
+        }
+        imeProbeView = null;
         synchronized (surfaceLock) {
             surfaceReady = false;
         }

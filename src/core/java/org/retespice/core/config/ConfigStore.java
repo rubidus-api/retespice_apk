@@ -405,6 +405,7 @@ public final class ConfigStore {
         m.put("theme_mode", s.themeMode.key());
         m.put("input_mode", s.inputMode);
         m.put("pan_button_visible", s.panButtonVisible);
+        m.put("local_crosshair_cursor", s.localCrosshairCursor ? "1" : "0");
         for (int i = 0; i < GlobalSettings.FORM_FACTORS.length; i++) {
             String ff = GlobalSettings.FORM_FACTORS[i];
             GlobalSettings.FormFactorLayout fl = s.layoutFor(ff);
@@ -467,6 +468,7 @@ public final class ConfigStore {
         else if ("theme_mode".equals(key)) s.themeMode = ThemeMode.parse(val);
         else if ("input_mode".equals(key)) s.inputMode = val;
         else if ("pan_button_visible".equals(key)) s.panButtonVisible = val;
+        else if ("local_crosshair_cursor".equals(key)) s.localCrosshairCursor = parseBool(val, false);
         else {
             for (int i = 0; i < GlobalSettings.FORM_FACTORS.length; i++) {
                 String ff = GlobalSettings.FORM_FACTORS[i];

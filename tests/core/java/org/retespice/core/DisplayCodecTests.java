@@ -38,6 +38,7 @@ final class DisplayCodecTests {
         testDisplayDrawOpsClipMaskAndCache(c);
         testDisplayMonitorsAndStreams(c);
         testFastBlitFillAndScratchReuse(c);
+        testOverlayHelpersAndBudgetPixels(c);
         testLiveMockDisplaySession(c);
     }
 
@@ -1243,6 +1244,57 @@ final class DisplayCodecTests {
         c.check("split stream marks dirty", bench.isDirty());
         c.check("split stream clears blank", !bench.isPrimaryBlank());
         bench.destroy();
+    }
+
+    private static void testOverlayHelpersAndBudgetPixels(Checker c) throws Exception {
+        // pixmapCachePixels() must return pixels (bytes / 4) for SPICE MSGC_DISPLAY_INIT
+        int[] heaps = new int[] { 48, 128, 256 };
+        for (int h : heaps) {
+            DisplayBudget b = DisplayBudget.forHeapMb(h);
+            c.checkEq("pixmapCachePixels heap=" + h, Long.valueOf(b.pixmapCacheBytes / 4L), Long.valueOf(b.pixmapCachePixels()));
+        }
+
+        // messageIntersectsRect
+        DisplayState.Rect target = new DisplayState.Rect(100, 100, 300, 400);
+        byte[] overlap = new byte[20];
+        SpiceProto.putI32LE(overlap, 0, 0);
+        putRect(overlap, 4, 250, 350, 500, 600);
+        c.check("overlay intersects overlapping DRAW_COPY",
+                DisplayState.messageIntersectsRect(SpiceProto.MSG_DISPLAY_DRAW_COPY, overlap, 0, target));
+
+        byte[] taskbar = new byte[20];
+        SpiceProto.putI32LE(taskbar, 0, 0);
+        putRect(taskbar, 4, 700, 0, 720, 1280);
+        c.check("overlay ignores non-overlapping taskbar DRAW_FILL",
+                !DisplayState.messageIntersectsRect(SpiceProto.MSG_DISPLAY_DRAW_FILL, taskbar, 0, target));
+
+        c.check("overlay ignores other surface DRAW_COPY",
+                !DisplayState.messageIntersectsRect(SpiceProto.MSG_DISPLAY_DRAW_COPY, overlap, 1, target));
+        c.check("overlay flushes on COPY_BITS",
+                DisplayState.messageIntersectsRect(SpiceProto.MSG_DISPLAY_COPY_BITS, new byte[0], 0, target));
+
+        // recordStreamFrameDrawn / recordStreamFrameError / blitRawStreamOverlay (no double-count)
+        DisplayState ds = new DisplayState(DisplayBudget.forHeapMb(128));
+        byte[] sc = new byte[20];
+        SpiceProto.putU32LE(sc, 4, 8);
+        SpiceProto.putU32LE(sc, 8, 8);
+        SpiceProto.putU32LE(sc, 12, SpiceProto.SURFACE_FMT_32_xRGB);
+        SpiceProto.putU32LE(sc, 16, SpiceProto.SURFACE_FLAG_PRIMARY);
+        ds.handleMsg(SpiceProto.MSG_DISPLAY_SURFACE_CREATE, sc);
+        ds.recordStreamFrameDrawn(SpiceProto.VIDEO_CODEC_MJPEG);
+        ds.recordStreamFrameError(SpiceProto.VIDEO_CODEC_H264);
+        c.checkEq("overlay drawn count", 1L, ds.stats.streamFrames);
+        c.checkEq("overlay MJPEG count", 1L, ds.stats.streamFramesByCodec[SpiceProto.VIDEO_CODEC_MJPEG]);
+        c.checkEq("overlay H264 error count", 1L, ds.stats.streamErrorsByCodec[SpiceProto.VIDEO_CODEC_H264]);
+        c.checkEq("overlay primaryDraws", 1L, ds.primaryDraws());
+
+        int[] argb = new int[] { 0xFF112233, 0xFF445566, 0xFF778899, 0xFFAABBCC };
+        ds.blitRawStreamOverlay(0, SpiceProto.STREAM_FLAG_TOP_DOWN, 2, 2, 2, 2,
+                new DisplayState.Rect(1, 2, 3, 4), null, argb);
+        c.checkEq("overlay blit raw px0", 0xFF112233, ds.primarySurface().pixels[1 * 8 + 2]);
+        c.checkEq("overlay blit raw px3", 0xFFAABBCC, ds.primarySurface().pixels[2 * 8 + 3]);
+        c.checkEq("overlay blit raw no double-count", 1L, ds.stats.streamFrames);
+        ds.destroy();
     }
 
     private static void testLiveMockDisplaySession(Checker c) throws Exception {
