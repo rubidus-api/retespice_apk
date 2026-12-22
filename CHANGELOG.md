@@ -6,6 +6,20 @@ This project follows Keep a Changelog.
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-22
+
+### Changed
+
+- Moved `ViewerActivity` rendering onto a dedicated display-priority render thread (`retespice-render`) with partial `dirtyRect` `Bitmap.setPixels` uploads and API 26+ (Android 8.0+) GPU-accelerated `SurfaceHolder.lockHardwareCanvas()` (`SurfaceModern`, with automatic fallback to software `lockCanvas()`).
+- Optimized `MediaCodecModern` H.264/VP9/VP8/HEVC decoding with bulk plane-array copies, 2×2 shared-UV BT.601 lookup-table YUV→ARGB conversion (eliminating per-pixel `DirectByteBuffer.get()` and 64-bit divisions), API 23+ `KEY_PRIORITY` / API 30+ `KEY_LOW_LATENCY` hints, input-starvation output draining, and latest-frame-only conversion with zero post-frame idle stall.
+- Added zero-allocation reusable `inBitmap` MJPEG/JPEG decoding (`JpegModern`, API 11+ / Android 3.0+) and decoupled `STREAM_DATA` / `STREAM_DATA_SIZED` decoding from `DisplayState.lock` (`prepareStreamJob` → `decodeStreamJob` → `commitStreamFrame`) so video decoding never stalls rendering.
+- Optimized `DisplayState` with reusable scratch buffers, a 1:1 `System.arraycopy` `blitClipped` fast path, an `Arrays.fill` solid-fill fast path, row-copy bottom-up frame flipping, cached immutable `QuicDecoder` `Family` tables, buffered `SpiceChannel` I/O (`64 KB` RX / `16 KB` TX, `512 KB` TCP RX buffer hint, non-stream display batching), and stall-free `OpusModern` audio packet draining.
+- Added `Render: HW/SW (fps)` and per-codec stream counts (`MJPEG/H264/VP9/VP8/H265`) to Session Info / Stats.
+
+### Fixed
+
+- Fixed `MediaCodecModern.openDecoder()` fallback so a failed optional low-latency `configure()` properly releases and recreates the `MediaCodec` instance before configuring the standard fallback format.
+
 ## [0.1.3] - 2026-12-22
 
 ### Added

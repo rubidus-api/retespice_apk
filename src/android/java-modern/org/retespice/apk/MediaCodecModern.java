@@ -39,6 +39,25 @@ public final class MediaCodecModern {
     private static final int COLOR_FORMAT_YUV420_SEMI_PLANAR = 21;
     private static final int COLOR_FORMAT_YUV420_FLEXIBLE = 0x7F420888;
 
+    private static final int[] Y_TAB = new int[256];
+    private static final int[] RV_TAB = new int[256];
+    private static final int[] GU_TAB = new int[256];
+    private static final int[] GV_TAB = new int[256];
+    private static final int[] BU_TAB = new int[256];
+
+    static {
+        for (int i = 0; i < 256; i++) {
+            int c = i - 16;
+            if (c < 0) c = 0;
+            int d = i - 128;
+            Y_TAB[i] = 298 * c + 128;
+            RV_TAB[i] = 409 * d;
+            GU_TAB[i] = -100 * d;
+            GV_TAB[i] = -208 * d;
+            BU_TAB[i] = 516 * d;
+        }
+    }
+
     private MediaCodecModern() {}
 
     private static final class StreamDec {
@@ -49,6 +68,11 @@ public final class MediaCodecModern {
         long ptsUs;
         MediaFormat outputFormat;
         String decoderName = "";
+        final MediaCodec.BufferInfo bufInfo = new MediaCodec.BufferInfo();
+        byte[] yTmp;
+        byte[] uTmp;
+        byte[] vTmp;
+        int[] xMapTmp;
 
         void release() {
             if (codec != null) {
@@ -57,6 +81,10 @@ public final class MediaCodecModern {
                 codec = null;
             }
             outputFormat = null;
+            yTmp = null;
+            uTmp = null;
+            vTmp = null;
+            xMapTmp = null;
         }
     }
 
@@ -184,13 +212,38 @@ public final class MediaCodecModern {
                     ctx.lastDecoderName = sd.decoderName;
                 }
                 MediaCodec codec = sd.codec;
+                MediaCodec.BufferInfo info = sd.bufInfo;
+                int latestOutIdx = -1;
 
-                int inIdx = codec.dequeueInputBuffer(10000L);
+                int inIdx = codec.dequeueInputBuffer(5000L);
+                if (inIdx < 0) {
+                    for (int drain = 0; drain < 4; drain++) {
+                        int outIdx = codec.dequeueOutputBuffer(info, 0L);
+                        if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                            sd.outputFormat = codec.getOutputFormat();
+                            continue;
+                        }
+                        if (outIdx == MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED) {
+                            continue;
+                        }
+                        if (outIdx < 0) {
+                            break;
+                        }
+                        if (latestOutIdx >= 0) {
+                            codec.releaseOutputBuffer(latestOutIdx, false);
+                        }
+                        latestOutIdx = outIdx;
+                    }
+                    inIdx = codec.dequeueInputBuffer(15000L);
+                }
                 if (inIdx >= 0) {
                     ByteBuffer inBuf = (Build.VERSION.SDK_INT >= 21)
                             ? codec.getInputBuffer(inIdx)
                             : codec.getInputBuffers()[inIdx];
                     if (inBuf == null || inBuf.capacity() < len) {
+                        if (latestOutIdx >= 0) {
+                            codec.releaseOutputBuffer(latestOutIdx, false);
+                        }
                         return VIDEO_ERR;
                     }
                     inBuf.clear();
@@ -199,10 +252,9 @@ public final class MediaCodecModern {
                     sd.ptsUs += 33333L;
                 }
 
-                MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
-                boolean gotFrame = false;
-                for (int tries = 0; tries < 4; tries++) {
-                    int outIdx = codec.dequeueOutputBuffer(info, tries == 0 ? 15000L : 2000L);
+                for (int tries = 0; tries < 8; tries++) {
+                    long timeoutUs = (latestOutIdx < 0) ? 8000L : 0L;
+                    int outIdx = codec.dequeueOutputBuffer(info, timeoutUs);
                     if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                         sd.outputFormat = codec.getOutputFormat();
                         continue;
@@ -214,17 +266,23 @@ public final class MediaCodecModern {
                         break;
                     }
                     if (outIdx >= 0) {
-                        boolean converted = false;
-                        if (info.size > 0 || Build.VERSION.SDK_INT >= 21) {
-                            converted = extractArgb(codec, outIdx, sd.outputFormat, w, h, outArgb);
+                        if (latestOutIdx >= 0) {
+                            codec.releaseOutputBuffer(latestOutIdx, false);
                         }
-                        codec.releaseOutputBuffer(outIdx, false);
-                        if (converted) {
-                            gotFrame = true;
-                        }
+                        latestOutIdx = outIdx;
                     }
                 }
-                return gotFrame ? VIDEO_OK : VIDEO_AGAIN;
+
+                if (latestOutIdx >= 0) {
+                    boolean converted = false;
+                    try {
+                        converted = extractArgb(codec, latestOutIdx, sd, w, h, outArgb);
+                    } finally {
+                        codec.releaseOutputBuffer(latestOutIdx, false);
+                    }
+                    return converted ? VIDEO_OK : VIDEO_AGAIN;
+                }
+                return VIDEO_AGAIN;
             } catch (Throwable t) {
                 if (sd != null) {
                     sd.release();
@@ -241,8 +299,34 @@ public final class MediaCodecModern {
         if (Build.VERSION.SDK_INT >= 21) {
             fmt.setInteger(MediaFormat.KEY_COLOR_FORMAT, COLOR_FORMAT_YUV420_FLEXIBLE);
         }
-        codec.configure(fmt, null, null, 0);
-        codec.start();
+        if (Build.VERSION.SDK_INT >= 23) {
+            fmt.setInteger(MediaFormat.KEY_PRIORITY, 0);
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            fmt.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
+        }
+        try {
+            codec.configure(fmt, null, null, 0);
+        } catch (Throwable optionalRejected) {
+            try { codec.release(); } catch (Throwable ignored) {}
+            codec = MediaCodec.createDecoderByType(mime);
+            MediaFormat fallback = MediaFormat.createVideoFormat(mime, w, h);
+            if (Build.VERSION.SDK_INT >= 21) {
+                fallback.setInteger(MediaFormat.KEY_COLOR_FORMAT, COLOR_FORMAT_YUV420_FLEXIBLE);
+            }
+            try {
+                codec.configure(fallback, null, null, 0);
+            } catch (Throwable fatal) {
+                try { codec.release(); } catch (Throwable ignored) {}
+                throw fatal;
+            }
+        }
+        try {
+            codec.start();
+        } catch (Throwable startFail) {
+            try { codec.release(); } catch (Throwable ignored) {}
+            throw startFail;
+        }
 
         StreamDec sd = new StreamDec();
         sd.codec = codec;
@@ -259,15 +343,30 @@ public final class MediaCodecModern {
         return sd;
     }
 
+    private static byte[] ensureByteBuf(byte[] arr, int need) {
+        if (arr == null || arr.length < need) {
+            return new byte[need];
+        }
+        return arr;
+    }
+
+    private static int[] ensureIntBuf(int[] arr, int need) {
+        if (arr == null || arr.length < need) {
+            return new int[need];
+        }
+        return arr;
+    }
+
     @SuppressWarnings("deprecation")
     private static boolean extractArgb(
-            MediaCodec codec, int outIdx, MediaFormat fmt, int dstW, int dstH, int[] outArgb) {
+            MediaCodec codec, int outIdx, StreamDec sd, int dstW, int dstH, int[] outArgb) {
+        MediaFormat fmt = sd.outputFormat;
         if (Build.VERSION.SDK_INT >= 21) {
             Image img = null;
             try {
                 img = codec.getOutputImage(outIdx);
                 if (img != null && img.getPlanes() != null && img.getPlanes().length >= 3) {
-                    return convertImageToArgb(img, dstW, dstH, outArgb);
+                    return convertImageToArgb(img, sd, dstW, dstH, outArgb);
                 }
             } catch (Throwable ignored) {
                 /* fall through to ByteBuffer path */
@@ -294,10 +393,21 @@ public final class MediaCodecModern {
         int colorFmt = fmt.containsKey(MediaFormat.KEY_COLOR_FORMAT)
                 ? fmt.getInteger(MediaFormat.KEY_COLOR_FORMAT)
                 : COLOR_FORMAT_YUV420_SEMI_PLANAR;
-        return convertYuvBufferToArgb(buf, colorFmt, srcW, srcH, stride, sliceH, dstW, dstH, outArgb);
+        return convertYuvBufferToArgb(buf, sd, colorFmt, srcW, srcH, stride, sliceH, dstW, dstH, outArgb);
     }
 
-    private static boolean convertImageToArgb(Image img, int dstW, int dstH, int[] outArgb) {
+    private static int clamp255(int v) {
+        return v < 0 ? 0 : (v > 255 ? 255 : v);
+    }
+
+    private static int packRgb(int yVal, int rv, int guv, int bu) {
+        int r = clamp255((yVal + rv) >> 8);
+        int g = clamp255((yVal + guv) >> 8);
+        int b = clamp255((yVal + bu) >> 8);
+        return 0xFF000000 | (r << 16) | (g << 8) | b;
+    }
+
+    private static boolean convertImageToArgb(Image img, StreamDec sd, int dstW, int dstH, int[] outArgb) {
         Image.Plane[] planes = img.getPlanes();
         ByteBuffer yBuf = planes[0].getBuffer();
         ByteBuffer uBuf = planes[1].getBuffer();
@@ -316,83 +426,211 @@ public final class MediaCodecModern {
         int cH = crop != null ? crop.height() : img.getHeight();
         if (cW <= 0 || cH <= 0) return false;
 
-        int yBase = yBuf.position();
-        int uBase = uBuf.position();
-        int vBase = vBuf.position();
-        int yLim = yBuf.limit();
-        int uLim = uBuf.limit();
-        int vLim = vBuf.limit();
+        int yPos = yBuf.position();
+        int uPos = uBuf.position();
+        int vPos = vBuf.position();
+        int yLen = yBuf.remaining();
+        int uLen = uBuf.remaining();
+        int vLen = vBuf.remaining();
+        if (yLen <= 0 || uLen <= 0 || vLen <= 0) return false;
 
+        byte[] yArr = sd.yTmp = ensureByteBuf(sd.yTmp, yLen);
+        byte[] uArr = sd.uTmp = ensureByteBuf(sd.uTmp, uLen);
+        byte[] vArr = sd.vTmp = ensureByteBuf(sd.vTmp, vLen);
+        yBuf.get(yArr, 0, yLen);
+        uBuf.get(uArr, 0, uLen);
+        vBuf.get(vArr, 0, vLen);
+        yBuf.position(yPos);
+        uBuf.position(uPos);
+        vBuf.position(vPos);
+
+        if (cW == dstW && cH == dstH && cLeft == 0 && cTop == 0
+                && yPix == 1 && (uPix == 1 || uPix == 2) && (vPix == 1 || vPix == 2)) {
+            int maxY = (dstH - 1) * yRow + (dstW - 1);
+            int maxUvY = (dstH - 1) >> 1;
+            int maxUvX = (dstW - 1) >> 1;
+            int maxU = maxUvY * uRow + maxUvX * uPix;
+            int maxV = maxUvY * vRow + maxUvX * vPix;
+            if (maxY >= 0 && maxY < yLen && maxU >= 0 && maxU < uLen && maxV >= 0 && maxV < vLen) {
+                int pairH = dstH & ~1;
+                int pairW = dstW & ~1;
+                for (int dy = 0; dy < pairH; dy += 2) {
+                    int yOff0 = dy * yRow;
+                    int yOff1 = yOff0 + yRow;
+                    int uvY = dy >> 1;
+                    int uOff = uvY * uRow;
+                    int vOff = uvY * vRow;
+                    int out0 = dy * dstW;
+                    int out1 = out0 + dstW;
+                    for (int dx = 0; dx < pairW; dx += 2) {
+                        int uvX = dx >> 1;
+                        int u = uArr[uOff + uvX * uPix] & 0xFF;
+                        int v = vArr[vOff + uvX * vPix] & 0xFF;
+                        int rv = RV_TAB[v];
+                        int guv = GU_TAB[u] + GV_TAB[v];
+                        int bu = BU_TAB[u];
+                        outArgb[out0 + dx] = packRgb(Y_TAB[yArr[yOff0 + dx] & 0xFF], rv, guv, bu);
+                        outArgb[out0 + dx + 1] = packRgb(Y_TAB[yArr[yOff0 + dx + 1] & 0xFF], rv, guv, bu);
+                        outArgb[out1 + dx] = packRgb(Y_TAB[yArr[yOff1 + dx] & 0xFF], rv, guv, bu);
+                        outArgb[out1 + dx + 1] = packRgb(Y_TAB[yArr[yOff1 + dx + 1] & 0xFF], rv, guv, bu);
+                    }
+                    if (pairW < dstW) {
+                        int uvX = pairW >> 1;
+                        int u = uArr[uOff + uvX * uPix] & 0xFF;
+                        int v = vArr[vOff + uvX * vPix] & 0xFF;
+                        int rv = RV_TAB[v];
+                        int guv = GU_TAB[u] + GV_TAB[v];
+                        int bu = BU_TAB[u];
+                        outArgb[out0 + pairW] = packRgb(Y_TAB[yArr[yOff0 + pairW] & 0xFF], rv, guv, bu);
+                        outArgb[out1 + pairW] = packRgb(Y_TAB[yArr[yOff1 + pairW] & 0xFF], rv, guv, bu);
+                    }
+                }
+                if (pairH < dstH) {
+                    int yOff0 = pairH * yRow;
+                    int uvY = pairH >> 1;
+                    int uOff = uvY * uRow;
+                    int vOff = uvY * vRow;
+                    int out0 = pairH * dstW;
+                    for (int dx = 0; dx < dstW; dx++) {
+                        int uvX = dx >> 1;
+                        int u = uArr[uOff + uvX * uPix] & 0xFF;
+                        int v = vArr[vOff + uvX * vPix] & 0xFF;
+                        outArgb[out0 + dx] = packRgb(Y_TAB[yArr[yOff0 + dx] & 0xFF],
+                                RV_TAB[v], GU_TAB[u] + GV_TAB[v], BU_TAB[u]);
+                    }
+                }
+                return true;
+            }
+        }
+
+        int[] xMap = sd.xMapTmp = ensureIntBuf(sd.xMapTmp, dstW);
+        for (int dx = 0; dx < dstW; dx++) {
+            xMap[dx] = cLeft + (int) (((long) dx * cW) / dstW);
+        }
         for (int dy = 0; dy < dstH; dy++) {
             int sy = cTop + (int) (((long) dy * cH) / dstH);
             int uvY = sy >> 1;
+            int yRowOff = sy * yRow;
+            int uRowOff = uvY * uRow;
+            int vRowOff = uvY * vRow;
             int outRow = dy * dstW;
             for (int dx = 0; dx < dstW; dx++) {
-                int sx = cLeft + (int) (((long) dx * cW) / dstW);
+                int sx = xMap[dx];
                 int uvX = sx >> 1;
-                int yi = yBase + sy * yRow + sx * yPix;
-                int ui = uBase + uvY * uRow + uvX * uPix;
-                int vi = vBase + uvY * vRow + uvX * vPix;
-                int y = (yi >= yBase && yi < yLim) ? (yBuf.get(yi) & 0xFF) : 16;
-                int u = (ui >= uBase && ui < uLim) ? (uBuf.get(ui) & 0xFF) : 128;
-                int v = (vi >= vBase && vi < vLim) ? (vBuf.get(vi) & 0xFF) : 128;
-                outArgb[outRow + dx] = yuvToArgb(y, u, v);
+                int yi = yRowOff + sx * yPix;
+                int ui = uRowOff + uvX * uPix;
+                int vi = vRowOff + uvX * vPix;
+                int y = (yi >= 0 && yi < yLen) ? (yArr[yi] & 0xFF) : 16;
+                int u = (ui >= 0 && ui < uLen) ? (uArr[ui] & 0xFF) : 128;
+                int v = (vi >= 0 && vi < vLen) ? (vArr[vi] & 0xFF) : 128;
+                outArgb[outRow + dx] = packRgb(Y_TAB[y], RV_TAB[v], GU_TAB[u] + GV_TAB[v], BU_TAB[u]);
             }
         }
         return true;
     }
 
     private static boolean convertYuvBufferToArgb(
-            ByteBuffer buf, int colorFmt, int srcW, int srcH, int stride, int sliceH,
+            ByteBuffer buf, StreamDec sd, int colorFmt, int srcW, int srcH, int stride, int sliceH,
             int dstW, int dstH, int[] outArgb) {
         int base = buf.position();
         int lim = buf.limit();
+        int total = lim - base;
         int ySize = stride * sliceH;
-        if (base + ySize > lim) return false;
+        if (total < ySize || ySize <= 0) return false;
         boolean semiPlanar = (colorFmt == COLOR_FORMAT_YUV420_SEMI_PLANAR);
         boolean planar = (colorFmt == COLOR_FORMAT_YUV420_PLANAR);
         if (!semiPlanar && !planar) return false;
 
-        int uvStride = planar ? (stride >> 1) : stride;
-        int uPlane = base + ySize;
-        int vPlane = planar ? (uPlane + uvStride * (sliceH >> 1)) : (uPlane + 1);
+        byte[] arr = sd.yTmp = ensureByteBuf(sd.yTmp, total);
+        buf.get(arr, 0, total);
+        buf.position(base);
 
+        int uvStride = planar ? (stride >> 1) : stride;
+        int uPlane = ySize;
+        int vPlane = planar ? (uPlane + uvStride * (sliceH >> 1)) : (uPlane + 1);
+        int uvPix = planar ? 1 : 2;
+
+        if (srcW == dstW && srcH == dstH) {
+            int maxY = (dstH - 1) * stride + (dstW - 1);
+            int maxUvY = (dstH - 1) >> 1;
+            int maxUvX = (dstW - 1) >> 1;
+            int maxU = uPlane + maxUvY * uvStride + maxUvX * uvPix;
+            int maxV = vPlane + maxUvY * uvStride + maxUvX * uvPix;
+            if (maxY >= 0 && maxY < total && maxU >= 0 && maxU < total && maxV >= 0 && maxV < total) {
+                int pairH = dstH & ~1;
+                int pairW = dstW & ~1;
+                for (int dy = 0; dy < pairH; dy += 2) {
+                    int yOff0 = dy * stride;
+                    int yOff1 = yOff0 + stride;
+                    int uvY = dy >> 1;
+                    int uOff = uPlane + uvY * uvStride;
+                    int vOff = vPlane + uvY * uvStride;
+                    int out0 = dy * dstW;
+                    int out1 = out0 + dstW;
+                    for (int dx = 0; dx < pairW; dx += 2) {
+                        int uvStep = (dx >> 1) * uvPix;
+                        int u = arr[uOff + uvStep] & 0xFF;
+                        int v = arr[vOff + uvStep] & 0xFF;
+                        int rv = RV_TAB[v];
+                        int guv = GU_TAB[u] + GV_TAB[v];
+                        int bu = BU_TAB[u];
+                        outArgb[out0 + dx] = packRgb(Y_TAB[arr[yOff0 + dx] & 0xFF], rv, guv, bu);
+                        outArgb[out0 + dx + 1] = packRgb(Y_TAB[arr[yOff0 + dx + 1] & 0xFF], rv, guv, bu);
+                        outArgb[out1 + dx] = packRgb(Y_TAB[arr[yOff1 + dx] & 0xFF], rv, guv, bu);
+                        outArgb[out1 + dx + 1] = packRgb(Y_TAB[arr[yOff1 + dx + 1] & 0xFF], rv, guv, bu);
+                    }
+                    if (pairW < dstW) {
+                        int uvStep = (pairW >> 1) * uvPix;
+                        int u = arr[uOff + uvStep] & 0xFF;
+                        int v = arr[vOff + uvStep] & 0xFF;
+                        int rv = RV_TAB[v];
+                        int guv = GU_TAB[u] + GV_TAB[v];
+                        int bu = BU_TAB[u];
+                        outArgb[out0 + pairW] = packRgb(Y_TAB[arr[yOff0 + pairW] & 0xFF], rv, guv, bu);
+                        outArgb[out1 + pairW] = packRgb(Y_TAB[arr[yOff1 + pairW] & 0xFF], rv, guv, bu);
+                    }
+                }
+                if (pairH < dstH) {
+                    int yOff0 = pairH * stride;
+                    int uvY = pairH >> 1;
+                    int uOff = uPlane + uvY * uvStride;
+                    int vOff = vPlane + uvY * uvStride;
+                    int out0 = pairH * dstW;
+                    for (int dx = 0; dx < dstW; dx++) {
+                        int uvStep = (dx >> 1) * uvPix;
+                        int u = arr[uOff + uvStep] & 0xFF;
+                        int v = arr[vOff + uvStep] & 0xFF;
+                        outArgb[out0 + dx] = packRgb(Y_TAB[arr[yOff0 + dx] & 0xFF],
+                                RV_TAB[v], GU_TAB[u] + GV_TAB[v], BU_TAB[u]);
+                    }
+                }
+                return true;
+            }
+        }
+
+        int[] xMap = sd.xMapTmp = ensureIntBuf(sd.xMapTmp, dstW);
+        for (int dx = 0; dx < dstW; dx++) {
+            xMap[dx] = (int) (((long) dx * srcW) / dstW);
+        }
         for (int dy = 0; dy < dstH; dy++) {
             int sy = (int) (((long) dy * srcH) / dstH);
             int uvY = sy >> 1;
+            int yRowOff = sy * stride;
+            int uRowOff = uPlane + uvY * uvStride;
+            int vRowOff = vPlane + uvY * uvStride;
             int outRow = dy * dstW;
             for (int dx = 0; dx < dstW; dx++) {
-                int sx = (int) (((long) dx * srcW) / dstW);
-                int uvX = sx >> 1;
-                int yi = base + sy * stride + sx;
-                int ui, vi;
-                if (planar) {
-                    ui = uPlane + uvY * uvStride + uvX;
-                    vi = vPlane + uvY * uvStride + uvX;
-                } else {
-                    ui = uPlane + uvY * uvStride + (uvX << 1);
-                    vi = ui + 1;
-                }
-                int y = (yi < lim) ? (buf.get(yi) & 0xFF) : 16;
-                int u = (ui < lim) ? (buf.get(ui) & 0xFF) : 128;
-                int v = (vi < lim) ? (buf.get(vi) & 0xFF) : 128;
-                outArgb[outRow + dx] = yuvToArgb(y, u, v);
+                int sx = xMap[dx];
+                int uvStep = (sx >> 1) * uvPix;
+                int yi = yRowOff + sx;
+                int ui = uRowOff + uvStep;
+                int vi = vRowOff + uvStep;
+                int y = (yi < total) ? (arr[yi] & 0xFF) : 16;
+                int u = (ui < total) ? (arr[ui] & 0xFF) : 128;
+                int v = (vi < total) ? (arr[vi] & 0xFF) : 128;
+                outArgb[outRow + dx] = packRgb(Y_TAB[y], RV_TAB[v], GU_TAB[u] + GV_TAB[v], BU_TAB[u]);
             }
         }
         return true;
-    }
-
-    private static int yuvToArgb(int y, int u, int v) {
-        int c = y - 16;
-        if (c < 0) c = 0;
-        int d = u - 128;
-        int e = v - 128;
-        int r = (298 * c + 409 * e + 128) >> 8;
-        int g = (298 * c - 100 * d - 208 * e + 128) >> 8;
-        int b = (298 * c + 516 * d + 128) >> 8;
-        if (r < 0) r = 0; else if (r > 255) r = 255;
-        if (g < 0) g = 0; else if (g > 255) g = 255;
-        if (b < 0) b = 0; else if (b > 255) b = 255;
-        return 0xFF000000 | (r << 16) | (g << 8) | b;
     }
 }

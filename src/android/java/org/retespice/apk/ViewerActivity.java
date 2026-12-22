@@ -15,6 +15,7 @@ import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.Process;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.util.DisplayMetrics;
@@ -86,33 +87,60 @@ public class ViewerActivity extends Activity implements
     private Bitmap backBitmap;
     private Bitmap cursorBitmap;
     private long cursorBitmapGen = -1;
-    private int[] rowScratch;
     private int backW;
     private int backH;
-    private int guestW;
-    private int guestH;
+    private volatile int guestW;
+    private volatile int guestH;
     private int activeHeadIdx = 0;
+
+    private int uploadedPrimGen = -1;
+    private int uploadedHeadsGen = -1;
+    private int uploadedHeadIdx = -1;
+    private int uploadedSurfId = -1;
+    private int uploadedHeadLeft = -1;
+    private int uploadedHeadTop = -1;
 
     private float zoom = 1.0f;
     private float panX = 0f;
     private float panY = 0f;
     private boolean zoomMode = false;
     private boolean quickKeysVisible = false;
-    private ViewportMath.ViewerLayout lastLayout;
+    private volatile ViewportMath.ViewerLayout lastLayout;
     private int[] fabXY = new int[2];
-    private boolean fabPlaced;
+    private volatile boolean fabPlaced;
 
-    private volatile boolean surfaceReady;
-    private volatile boolean renderQueued;
+    private final Object surfaceLock = new Object();
+    private final Object renderLock = new Object();
+    private Thread renderThread;
+    private boolean renderRunning;
+    private boolean renderDirty;
+    private boolean renderForceFullUpload = true;
+    private boolean allowHwCanvas = true;
+    private boolean surfaceReady;
     private boolean blankTimerArmed;
-    private String lastDisconnect;
+    private volatile String lastDisconnect;
 
-    private final Runnable renderRunnable = new Runnable() {
-        @Override public void run() {
-            renderQueued = false;
-            renderFrame();
-        }
-    };
+    private volatile int cachedImeBottomPx;
+    private volatile ViewportMath.Insets cachedEffInsets = new ViewportMath.Insets(0, 0, 0, 0);
+    private volatile float rZoom = 1.0f;
+    private volatile float rPanX = 0f;
+    private volatile float rPanY = 0f;
+    private volatile int rActiveHeadIdx = 0;
+    private volatile boolean rMarginPreviewActive;
+    private volatile String rScaleMode = "fit";
+    private volatile boolean rTouchpadMode;
+
+    private final int[] headSurfIdTmp = new int[1];
+    private final DisplayState.Rect headRectTmp = new DisplayState.Rect();
+    private final Rect srcRectTmp = new Rect();
+    private final Rect dstRectTmp = new Rect();
+
+    private DisplayState.HeadState lastUiHeadState;
+    private boolean lastUiBlank;
+    private boolean lastUiOverflow;
+    private boolean lastUiFabPlaced;
+    private long fpsWindowStartMs;
+    private int fpsFrameCount;
 
     private final Runnable blankCheckRunnable = new Runnable() {
         @Override public void run() {
@@ -143,8 +171,77 @@ public class ViewerActivity extends Activity implements
         touchController = new ViewerTouchController(this);
         buildUi();
         applyImmersiveForCurrentFormFactor();
+        syncRenderParams(true);
+        startRenderThread();
         session.setListener(this);
         updateStatusOverlay();
+    }
+
+    private void syncRenderParams(boolean forceFullUpload) {
+        if (session == null) return;
+        cachedImeBottomPx = imeBottomPx();
+        cachedEffInsets = effectiveInsetsPx();
+        rZoom = zoom;
+        rPanX = panX;
+        rPanY = panY;
+        rActiveHeadIdx = activeHeadIdx;
+        rMarginPreviewActive = marginPreviewActive;
+        rScaleMode = session.settings.scaleMode;
+        rTouchpadMode = "touchpad".equals(session.settings.inputMode);
+        if (forceFullUpload) {
+            synchronized (renderLock) {
+                renderForceFullUpload = true;
+            }
+        }
+    }
+
+    private void startRenderThread() {
+        synchronized (renderLock) {
+            if (renderRunning) return;
+            renderRunning = true;
+            renderDirty = true;
+        }
+        renderThread = new Thread(new Runnable() {
+            @Override public void run() {
+                runRenderLoop();
+            }
+        }, "retespice-render");
+        renderThread.setDaemon(true);
+        renderThread.start();
+    }
+
+    private void runRenderLoop() {
+        try {
+            Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY);
+        } catch (Throwable ignored) {}
+        try {
+            while (true) {
+                boolean fullUpload;
+                synchronized (renderLock) {
+                    while (renderRunning && !renderDirty) {
+                        try {
+                            renderLock.wait();
+                        } catch (InterruptedException ignored) {
+                            if (!renderRunning) return;
+                        }
+                    }
+                    if (!renderRunning) return;
+                    renderDirty = false;
+                    fullUpload = renderForceFullUpload;
+                    renderForceFullUpload = false;
+                }
+                renderFrameOnThread(fullUpload);
+            }
+        } finally {
+            if (backBitmap != null) {
+                try { backBitmap.recycle(); } catch (Throwable ignored) {}
+                backBitmap = null;
+            }
+            if (cursorBitmap != null) {
+                try { cursorBitmap.recycle(); } catch (Throwable ignored) {}
+                cursorBitmap = null;
+            }
+        }
     }
 
     @Override
@@ -161,6 +258,7 @@ public class ViewerActivity extends Activity implements
             openMenu();
         }
         positionHudViews();
+        syncRenderParams(false);
         scheduleRender();
     }
 
@@ -345,6 +443,7 @@ public class ViewerActivity extends Activity implements
             InsetsModern.installInsetsListener(root, new Runnable() {
                 @Override public void run() {
                     positionHudViews();
+                    syncRenderParams(false);
                     scheduleRender();
                 }
             });
@@ -386,6 +485,7 @@ public class ViewerActivity extends Activity implements
             zoomPctHolder[0].setText(getString(R.string.zoom_pct_fmt, Math.round(zoom * 100f)));
         }
         updatePanButtonVisibility();
+        syncRenderParams(false);
     }
 
     private void applyFabMargins() {
@@ -428,6 +528,7 @@ public class ViewerActivity extends Activity implements
                 session.persistSettings();
                 closeMenu();
                 openMenu();
+                syncRenderParams(false);
                 scheduleRender();
             }
             @Override public void onEnterZoomMode() { closeMenu(); setZoomMode(true); }
@@ -488,6 +589,7 @@ public class ViewerActivity extends Activity implements
                 session.persistSettings();
                 closeMenu();
                 if ("auto_resize".equals(mode)) scheduleAutoResize();
+                syncRenderParams(false);
                 scheduleRender();
             }
             @Override public void onSwitchMonitor() {
@@ -495,6 +597,7 @@ public class ViewerActivity extends Activity implements
                 synchronized (session.display.lock) { hc = session.display.headCount(); }
                 if (hc > 1) activeHeadIdx = (activeHeadIdx + 1) % hc;
                 closeMenu();
+                syncRenderParams(true);
                 scheduleRender();
             }
             @Override public void onOpenResolutionDialog() {
@@ -532,10 +635,11 @@ public class ViewerActivity extends Activity implements
             @Override public void onOpenMarginsTuner() {
                 closeMenu();
                 marginPreviewActive = true;
+                syncRenderParams(false);
                 scheduleRender();
                 ViewerMenuOverlay.showMarginsTunerDialog(
                         ViewerActivity.this, pal, currentFormFactor(), currentLayoutCfg(),
-                        new Runnable() { @Override public void run() { positionHudViews(); scheduleRender(); } },
+                        new Runnable() { @Override public void run() { positionHudViews(); syncRenderParams(false); scheduleRender(); } },
                         new Runnable() {
                             @Override public void run() {
                                 marginPreviewActive = false;
@@ -543,6 +647,7 @@ public class ViewerActivity extends Activity implements
                                 session.persistSettings();
                                 positionHudViews();
                                 scheduleAutoResize();
+                                syncRenderParams(false);
                                 scheduleRender();
                             }
                         });
@@ -573,6 +678,7 @@ public class ViewerActivity extends Activity implements
         root.addView(menuOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         updatePanButtonVisibility();
+        syncRenderParams(false);
     }
 
     private void closeMenu() {
@@ -581,6 +687,7 @@ public class ViewerActivity extends Activity implements
             menuOverlay = null;
         }
         updatePanButtonVisibility();
+        syncRenderParams(false);
     }
 
     private void toggleSoftKeyboard() {
@@ -589,7 +696,7 @@ public class ViewerActivity extends Activity implements
         imeBridge.requestFocus();
         imm.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0);
         handler.postDelayed(new Runnable() {
-            @Override public void run() { positionHudViews(); scheduleRender(); }
+            @Override public void run() { positionHudViews(); syncRenderParams(false); scheduleRender(); }
         }, 200L);
     }
 
@@ -650,22 +757,30 @@ public class ViewerActivity extends Activity implements
 
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
-        surfaceReady = true;
+        synchronized (surfaceLock) {
+            surfaceReady = true;
+        }
         positionHudViews();
+        syncRenderParams(true);
         scheduleRender();
     }
 
     @Override
     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
-        surfaceReady = true;
+        synchronized (surfaceLock) {
+            surfaceReady = true;
+        }
         positionHudViews();
+        syncRenderParams(true);
         scheduleAutoResize();
         scheduleRender();
     }
 
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
-        surfaceReady = false;
+        synchronized (surfaceLock) {
+            surfaceReady = false;
+        }
     }
 
     @Override
@@ -879,6 +994,7 @@ public class ViewerActivity extends Activity implements
         if (zoomPctHolder[0] != null) {
             zoomPctHolder[0].setText(getString(R.string.zoom_pct_fmt, Math.round(zoom * 100f)));
         }
+        syncRenderParams(false);
         scheduleRender();
     }
 
@@ -898,44 +1014,73 @@ public class ViewerActivity extends Activity implements
     }
 
     private void scheduleRender() {
-        if (renderQueued) return;
-        renderQueued = true;
-        handler.post(renderRunnable);
+        synchronized (renderLock) {
+            renderDirty = true;
+            renderLock.notify();
+        }
     }
 
-    private void renderFrame() {
-        if (session == null || !surfaceReady || surfaceHolder == null) return;
+    private void renderFrameOnThread(boolean forceFullUpload) {
+        SpiceSession sess = this.session;
+        if (sess == null) return;
 
-        int[] headSurfId = new int[1];
-        DisplayState.Rect headRect = new DisplayState.Rect();
-        boolean shown;
-        DisplayState.HeadState hState;
-        boolean blank;
+        int headIdx = this.rActiveHeadIdx;
         int gw = 0, gh = 0;
+        boolean shown;
+        final DisplayState.HeadState hState;
+        final boolean blank;
 
-        synchronized (session.display.lock) {
-            hState = session.display.headState(activeHeadIdx);
-            blank = session.display.isPrimaryBlank();
-            shown = session.display.getHeadRect(activeHeadIdx, headSurfId, headRect);
+        // Step A: upload only dirty region from DisplayState under display.lock (never nested with surfaceLock)
+        synchronized (sess.display.lock) {
+            hState = sess.display.headState(headIdx);
+            blank = sess.display.isPrimaryBlank();
+            shown = sess.display.getHeadRect(headIdx, headSurfIdTmp, headRectTmp);
             if (shown) {
-                DisplayState.Surface surf = session.display.findSurface(headSurfId[0]);
+                DisplayState.Surface surf = sess.display.findSurface(headSurfIdTmp[0]);
                 if (surf != null) {
-                    gw = headRect.right - headRect.left;
-                    gh = headRect.bottom - headRect.top;
+                    gw = headRectTmp.right - headRectTmp.left;
+                    gh = headRectTmp.bottom - headRectTmp.top;
                     if (gw > 0 && gh > 0) {
-                        ensureBitmap(gw, gh);
-                        if (headRect.left == 0 && headRect.top == 0 && gw == surf.width && gh == surf.height) {
-                            backBitmap.setPixels(surf.pixels, 0, surf.width, 0, 0, gw, gh);
-                        } else {
-                            int need = gw * gh;
-                            if (rowScratch == null || rowScratch.length < need) rowScratch = new int[need];
-                            for (int y = 0; y < gh; y++) {
-                                System.arraycopy(surf.pixels, (headRect.top + y) * surf.width + headRect.left,
-                                        rowScratch, y * gw, gw);
+                        int primGen = sess.display.primaryGeneration();
+                        int headsGen = sess.display.headsGeneration();
+                        boolean needFull = forceFullUpload
+                                || backBitmap == null || backBitmap.isRecycled()
+                                || backW != gw || backH != gh
+                                || uploadedPrimGen != primGen
+                                || uploadedHeadsGen != headsGen
+                                || uploadedHeadIdx != headIdx
+                                || uploadedSurfId != surf.id
+                                || uploadedHeadLeft != headRectTmp.left
+                                || uploadedHeadTop != headRectTmp.top;
+                        if (needFull) {
+                            ensureBitmap(gw, gh);
+                            backBitmap.setPixels(surf.pixels,
+                                    headRectTmp.top * surf.width + headRectTmp.left,
+                                    surf.width, 0, 0, gw, gh);
+                            uploadedPrimGen = primGen;
+                            uploadedHeadsGen = headsGen;
+                            uploadedHeadIdx = headIdx;
+                            uploadedSurfId = surf.id;
+                            uploadedHeadLeft = headRectTmp.left;
+                            uploadedHeadTop = headRectTmp.top;
+                            sess.display.clearDirty();
+                        } else if (sess.display.isDirty()) {
+                            DisplayState.Rect dr = sess.display.dirtyRect();
+                            int ix0 = Math.max(headRectTmp.left, dr.left);
+                            int iy0 = Math.max(headRectTmp.top, dr.top);
+                            int ix1 = Math.min(headRectTmp.right, dr.right);
+                            int iy1 = Math.min(headRectTmp.bottom, dr.bottom);
+                            if (ix1 > ix0 && iy1 > iy0) {
+                                backBitmap.setPixels(surf.pixels,
+                                        iy0 * surf.width + ix0,
+                                        surf.width,
+                                        ix0 - headRectTmp.left,
+                                        iy0 - headRectTmp.top,
+                                        ix1 - ix0,
+                                        iy1 - iy0);
                             }
-                            backBitmap.setPixels(rowScratch, 0, gw, 0, 0, gw, gh);
+                            sess.display.clearDirty();
                         }
-                        session.display.clearDirty();
                     } else {
                         shown = false;
                     }
@@ -947,72 +1092,131 @@ public class ViewerActivity extends Activity implements
         this.guestW = gw;
         this.guestH = gh;
 
-        if (blank && !blankTimerArmed && lastDisconnect == null) {
-            blankTimerArmed = true;
-            handler.postDelayed(blankCheckRunnable, 1500L);
-        } else if (!blank && blankTimerArmed) {
-            blankTimerArmed = false;
-            handler.removeCallbacks(blankCheckRunnable);
+        // Step B: lock surface (GPU HW canvas on API 26+, else SW canvas) under surfaceLock only
+        boolean overflow = false;
+        boolean needHudPlace = false;
+        boolean posted = false;
+        boolean usedHw = false;
+        synchronized (surfaceLock) {
+            if (surfaceReady && surfaceHolder != null) {
+                Canvas canvas = null;
+                try {
+                    if (allowHwCanvas && Build.VERSION.SDK_INT >= 26) {
+                        canvas = SurfaceModern.lockHardwareCanvas(surfaceHolder);
+                        if (canvas != null) {
+                            usedHw = true;
+                        } else {
+                            allowHwCanvas = false;
+                        }
+                    }
+                    if (canvas == null) {
+                        canvas = surfaceHolder.lockCanvas();
+                    }
+                    if (canvas == null) return;
+                    int cw = canvas.getWidth();
+                    int ch = canvas.getHeight();
+                    int imeB = cachedImeBottomPx;
+                    ViewportMath.Insets eff = cachedEffInsets;
+                    ViewportMath.RectI safe = ViewportMath.computeSafeViewport(cw, Math.max(1, ch - imeB), eff);
+                    canvas.drawColor(CANVAS_BG);
+
+                    if (shown && backBitmap != null && !backBitmap.isRecycled() && gw > 0 && gh > 0) {
+                        float cz = rZoom;
+                        float cpx = rPanX;
+                        float cpy = rPanY;
+                        ViewportMath.ViewerLayout vl = ViewportMath.computeViewerLayout(
+                                rScaleMode, safe, gw, gh, cz, cpx, cpy);
+                        lastLayout = vl;
+                        float clampedX = ViewportMath.clampPanOffset(cpx,
+                                vl.dstRect.width() * ((float) gw / Math.max(1, vl.srcRect.width())), vl.dstRect.width());
+                        float clampedY = ViewportMath.clampPanOffset(cpy,
+                                vl.dstRect.height() * ((float) gh / Math.max(1, vl.srcRect.height())), vl.dstRect.height());
+                        panX = clampedX;
+                        panY = clampedY;
+                        rPanX = clampedX;
+                        rPanY = clampedY;
+
+                        srcRectTmp.set(vl.srcRect.left, vl.srcRect.top, vl.srcRect.right, vl.srcRect.bottom);
+                        dstRectTmp.set(vl.dstRect.left, vl.dstRect.top, vl.dstRect.right, vl.dstRect.bottom);
+                        canvas.drawBitmap(backBitmap, srcRectTmp, dstRectTmp, vl.crispNearest ? crispPaint : drawPaint);
+
+                        drawCursorOverlay(canvas, vl, sess);
+                        overflow = (vl.scrollMaxX > 2 || vl.scrollMaxY > 2);
+                        needHudPlace = !fabPlaced;
+                    }
+
+                    if (rMarginPreviewActive) {
+                        guardPaint.setColor(0x559B1B30);
+                        if (eff.top > 0) canvas.drawRect(0, 0, cw, eff.top, guardPaint);
+                        if (eff.bottom > 0) canvas.drawRect(0, ch - eff.bottom, cw, ch, guardPaint);
+                        if (eff.left > 0) canvas.drawRect(0, 0, eff.left, ch, guardPaint);
+                        if (eff.right > 0) canvas.drawRect(cw - eff.right, 0, cw, ch, guardPaint);
+                    }
+                    posted = true;
+                } finally {
+                    if (canvas != null) {
+                        try { surfaceHolder.unlockCanvasAndPost(canvas); } catch (Exception ignored) {}
+                    }
+                }
+            }
         }
-        applyStatusText(hState, blank);
 
-        Canvas canvas = null;
-        try {
-            canvas = surfaceHolder.lockCanvas();
-            if (canvas == null) return;
-            int cw = canvas.getWidth();
-            int ch = canvas.getHeight();
-            int imeB = imeBottomPx();
-            ViewportMath.Insets eff = effectiveInsetsPx();
-            ViewportMath.RectI safe = ViewportMath.computeSafeViewport(cw, Math.max(1, ch - imeB), eff);
-            canvas.drawColor(CANVAS_BG);
-
-            if (shown && backBitmap != null && gw > 0 && gh > 0) {
-                ViewportMath.ViewerLayout vl = ViewportMath.computeViewerLayout(
-                        session.settings.scaleMode, safe, gw, gh, zoom, panX, panY);
-                lastLayout = vl;
-                panX = ViewportMath.clampPanOffset(panX,
-                        vl.dstRect.width() * ((float) gw / Math.max(1, vl.srcRect.width())), vl.dstRect.width());
-                panY = ViewportMath.clampPanOffset(panY,
-                        vl.dstRect.height() * ((float) gh / Math.max(1, vl.srcRect.height())), vl.dstRect.height());
-
-                Rect src = new Rect(vl.srcRect.left, vl.srcRect.top, vl.srcRect.right, vl.srcRect.bottom);
-                Rect dst = new Rect(vl.dstRect.left, vl.dstRect.top, vl.dstRect.right, vl.dstRect.bottom);
-                canvas.drawBitmap(backBitmap, src, dst, vl.crispNearest ? crispPaint : drawPaint);
-
-                drawCursorOverlay(canvas, vl, gw, gh);
-                if (!fabPlaced) positionHudViews();
-                else updatePanButtonVisibility();
+        if (posted) {
+            sess.renderHwCanvas = usedHw;
+            long nowMs = System.currentTimeMillis();
+            if (fpsWindowStartMs == 0L) {
+                fpsWindowStartMs = nowMs;
             }
+            fpsFrameCount++;
+            long elapsed = nowMs - fpsWindowStartMs;
+            if (elapsed >= 1000L) {
+                sess.renderFps = (int) Math.round((fpsFrameCount * 1000.0) / elapsed);
+                fpsFrameCount = 0;
+                fpsWindowStartMs = nowMs;
+            }
+        }
 
-            if (marginPreviewActive) {
-                guardPaint.setColor(0x559B1B30);
-                if (eff.top > 0) canvas.drawRect(0, 0, cw, eff.top, guardPaint);
-                if (eff.bottom > 0) canvas.drawRect(0, ch - eff.bottom, cw, ch, guardPaint);
-                if (eff.left > 0) canvas.drawRect(0, 0, eff.left, ch, guardPaint);
-                if (eff.right > 0) canvas.drawRect(cw - eff.right, 0, cw, ch, guardPaint);
-            }
-        } finally {
-            if (canvas != null) {
-                try { surfaceHolder.unlockCanvasAndPost(canvas); } catch (Exception ignored) {}
-            }
+        // Step C: notify UI thread ONLY when status/blank/HUD placement actually changed
+        if (hState != lastUiHeadState || blank != lastUiBlank
+                || overflow != lastUiOverflow || needHudPlace != lastUiFabPlaced) {
+            lastUiHeadState = hState;
+            lastUiBlank = blank;
+            lastUiOverflow = overflow;
+            lastUiFabPlaced = needHudPlace;
+            final boolean doPlace = needHudPlace;
+            handler.post(new Runnable() {
+                @Override public void run() {
+                    if (isFinishing()) return;
+                    if (blank && !blankTimerArmed && lastDisconnect == null) {
+                        blankTimerArmed = true;
+                        handler.postDelayed(blankCheckRunnable, 1500L);
+                    } else if (!blank && blankTimerArmed) {
+                        blankTimerArmed = false;
+                        handler.removeCallbacks(blankCheckRunnable);
+                    }
+                    applyStatusText(hState, blank);
+                    if (doPlace) positionHudViews();
+                    else updatePanButtonVisibility();
+                }
+            });
         }
     }
 
-    private void drawCursorOverlay(Canvas canvas, ViewportMath.ViewerLayout vl, int gw, int gh) {
-        if (session == null || vl.srcRect.width() <= 0 || vl.srcRect.height() <= 0) return;
+    private void drawCursorOverlay(Canvas canvas, ViewportMath.ViewerLayout vl, SpiceSession sess) {
+        if (sess == null || vl.srcRect.width() <= 0 || vl.srcRect.height() <= 0) return;
+        boolean touchpad = rTouchpadMode;
         CursorState.CursorImage curImg = null;
         int cx, cy;
         boolean vis;
         long gen;
-        synchronized (session.cursor.lock) {
-            vis = session.cursor.visible;
-            curImg = session.cursor.hasImage ? session.cursor.current : null;
-            cx = isTouchpadMode() ? touchController.virtualCursorX() : session.cursor.x;
-            cy = isTouchpadMode() ? touchController.virtualCursorY() : session.cursor.y;
-            gen = session.cursor.generation;
+        synchronized (sess.cursor.lock) {
+            vis = sess.cursor.visible;
+            curImg = sess.cursor.hasImage ? sess.cursor.current : null;
+            cx = touchpad ? touchController.virtualCursorX() : sess.cursor.x;
+            cy = touchpad ? touchController.virtualCursorY() : sess.cursor.y;
+            gen = sess.cursor.generation;
         }
-        if (!isTouchpadMode() && (!vis || curImg == null)) return;
+        if (!touchpad && (!vis || curImg == null)) return;
 
         float sx = (float) vl.dstRect.width() / vl.srcRect.width();
         float sy = (float) vl.dstRect.height() / vl.srcRect.height();
@@ -1161,9 +1365,21 @@ public class ViewerActivity extends Activity implements
 
     @Override
     protected void onDestroy() {
-        handler.removeCallbacks(renderRunnable);
         handler.removeCallbacks(blankCheckRunnable);
         handler.removeCallbacks(autoResizeRunnable);
+        synchronized (surfaceLock) {
+            surfaceReady = false;
+        }
+        synchronized (renderLock) {
+            renderRunning = false;
+            renderLock.notifyAll();
+        }
+        if (renderThread != null) {
+            try {
+                renderThread.join(800L);
+            } catch (InterruptedException ignored) {}
+            renderThread = null;
+        }
         if (session != null) {
             session.setListener(null);
             if (isFinishing()) session.close();

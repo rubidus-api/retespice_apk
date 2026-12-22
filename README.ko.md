@@ -1,4 +1,4 @@
-**한국어** | [English](README.md) · [Pages](https://rubidus-api.github.io/retespice_apk/ko/) · [Releases](https://github.com/rubidus-api/retespice_apk/releases) · [APK v0.1.3](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.3/retespice-0.1.3.apk) · [매뉴얼](https://rubidus-api.github.io/retespice_apk/ko/manual/) · [PDF(ko)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.3/retespice-manual-0.1.3-ko.pdf) · [PDF(en)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.3/retespice-manual-0.1.3-en.pdf)
+**한국어** | [English](README.md) · [Pages](https://rubidus-api.github.io/retespice_apk/ko/) · [Releases](https://github.com/rubidus-api/retespice_apk/releases) · [APK v0.1.4](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.4/retespice-0.1.4.apk) · [매뉴얼](https://rubidus-api.github.io/retespice_apk/ko/manual/) · [PDF(ko)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.4/retespice-manual-0.1.4-ko.pdf) · [PDF(en)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.4/retespice-manual-0.1.4-en.pdf)
 
 # ReteSpice
 
@@ -12,7 +12,7 @@ RubraSpice를 참고하여 만든 MIT 라이선스의 경량 순수 Java Android
 
 ## 상태
 
-`v0.1.3` 배포 — 사용자 지정 및 고정 게스트 해상도 기능 추가(뷰어 메뉴 `게스트 해상도 설정...` 대화상자 + RubraSpice 호환 `force_resolution`/`forced_width`/`forced_height` 전역 설정 및 `retespice.ini` 저장; 코어 테스트 519건 통과; API 29 에뮬레이터 적용 및 재연결 자동 적용 E2E 오류 0건 검증). `v0.1.2`의 실서버 QEMU/Windows 11 GLZ 수정(`RGBA` 알파 스트림 및 `pixelFlag=1` `longPix`/`imageDist` 바이트 순서, `GLZ`·`LZ`·`QUIC` 오류 0건), 순수 Java SPICE v2.2 코어, 기본 TLS 1.3/1.2 검증, 뉴트럴 `document` 팔레트, chili pepper(`#9B1B30`) + Android 13 모노크롬 아이콘, 플로팅 박스 메뉴, 독립 삼성 DeX 여백 가드, `vdagent`, 오디오, WebDAV, API 10 (Android 2.3.3), API 19 (Android 4.4), API 29 (Android 10), API 33 (Android 13) 에뮬레이터 검증을 포함합니다.
+`v0.1.4` 배포 — 동영상·디스플레이 파이프라인 전면 최적화(전용 렌더 스레드, 부분 `dirtyRect` 업로드, API 26+ GPU `lockHardwareCanvas`, 벌크 2×2 룩업 테이블 `MediaCodec` YUV→ARGB·저지연 드레인, `inBitmap` MJPEG 재사용, `display.lock` 외부 스트림 디코딩, 1:1 `arraycopy` 블릿, 버퍼링 SPICE I/O, 무대기 Opus 오디오; 코어 테스트 545건 통과; `1920×1080 × 30` 스트림 블릿 벤치 ~90 ms; API 29 30프레임 MJPEG E2E `Render: HW`·크래시 0건 검증). `v0.1.3` 사용자 지정·고정 게스트 해상도, `v0.1.2` 실서버 QEMU/Windows 11 GLZ 수정, 순수 Java SPICE v2.2 코어, 기본 TLS 1.3/1.2 검증, 뉴트럴 `document` 팔레트, chili pepper(`#9B1B30`) + Android 13 모노크롬 아이콘, 플로팅 박스 메뉴, 독립 삼성 DeX 여백 가드, `vdagent`, 오디오, WebDAV, API 10 (Android 2.3.3), API 19 (Android 4.4), API 29 (Android 10), API 33 (Android 13) 에뮬레이터 검증을 포함합니다.
 
 ## 주요 기능
 
@@ -43,7 +43,7 @@ JDK 및 Android SDK CLI 도구만으로 빌드합니다(Gradle, AndroidX, GMS, N
 sh scripts/test.sh                 # 순수 Java 단위·코덱·루프백·소크 테스트
 sh scripts/build.sh                # 2-pass javac, api-check (minSdk 9 / Android 2.3), 단일 dex 디버그 APK
 sh scripts/build.sh --unsigned     # 재현성 검증용 미서명 APK 빌드
-sh scripts/emulator.sh <avd-name> dist/retespice-0.1.3-debug.apk
+sh scripts/emulator.sh <avd-name> dist/retespice-0.1.4-debug.apk
 ```
 
 ## 게스트 설정 안내

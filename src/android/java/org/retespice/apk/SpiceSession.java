@@ -145,11 +145,14 @@ final class SpiceSession implements Closeable {
     /* Video negotiation state */
     private final int videoDecMask;
     private final Object videoCtx;
+    private final Object jpegCtx;
     private int videoDroppedMask;
     private int videoPreferredFirst;
     private volatile VideoNegotiator.Verdict videoVerdict = VideoNegotiator.Verdict.NONE;
     private volatile int lastJudgedStreamCodec;
     private int displayDecodeErrCount;
+    volatile int renderFps;
+    volatile boolean renderHwCanvas;
 
     /* vdagent state */
     private final Object agentLock = new Object();
@@ -212,7 +215,19 @@ final class SpiceSession implements Closeable {
         this.logRing = logRing;
         this.budget = budget;
         this.display = new DisplayState(budget);
-        this.display.jpegDecoder = new AndroidJpegDecoder();
+        if (Build.VERSION.SDK_INT >= 11) {
+            final Object jctx = JpegModern.createContext();
+            this.jpegCtx = jctx;
+            this.display.jpegDecoder = new DisplayState.JpegDecoder() {
+                @Override
+                public boolean decode(byte[] data, int off, int len, int expectedW, int expectedH, int[] outArgb) {
+                    return JpegModern.decode(jctx, data, off, len, expectedW, expectedH, outArgb);
+                }
+            };
+        } else {
+            this.jpegCtx = null;
+            this.display.jpegDecoder = new AndroidJpegDecoder();
+        }
         this.mainCh = mainCh;
         this.displayCh = displayCh;
         this.inputsCh = inputsCh;
@@ -1072,20 +1087,54 @@ final class SpiceSession implements Closeable {
     private void runDisplayLoop() {
         SpiceChannel.MsgHeader hdr = new SpiceChannel.MsgHeader();
         final int[] lastPrim = new int[2];
+        final boolean[] immediateArr = new boolean[1];
+        final DisplayState.StreamJob streamJob = new DisplayState.StreamJob();
+        final int[][] decodeBufHolder = new int[1][];
+        int batch = 0;
+        long batchStart = 0L;
         try {
             while (!closed.get()) {
+                immediateArr[0] = false;
                 byte[] body = displayCh.readMsg(hdr);
                 displayCh.dispatchMsg(hdr, body, new SpiceChannel.SubMsgHandler() {
                     @Override public void onSubMsg(int type, byte[] subBody) throws IOException {
+                        if (type == SpiceProto.MSG_DISPLAY_MARK
+                                || type == SpiceProto.MSG_DISPLAY_STREAM_DATA
+                                || type == SpiceProto.MSG_DISPLAY_STREAM_DATA_SIZED
+                                || type == SpiceProto.MSG_DISPLAY_SURFACE_CREATE) {
+                            immediateArr[0] = true;
+                        }
                         try {
                             int cw = 0;
                             int ch = 0;
-                            synchronized (display.lock) {
-                                display.handleMsg(type, subBody);
-                                DisplayState.Surface prim = display.primarySurface();
-                                if (prim != null) {
-                                    cw = prim.width;
-                                    ch = prim.height;
+                            if (type == SpiceProto.MSG_DISPLAY_STREAM_DATA
+                                    || type == SpiceProto.MSG_DISPLAY_STREAM_DATA_SIZED) {
+                                boolean sized = (type == SpiceProto.MSG_DISPLAY_STREAM_DATA_SIZED);
+                                boolean ready;
+                                synchronized (display.lock) {
+                                    ready = display.prepareStreamJob(subBody, sized, streamJob);
+                                }
+                                if (ready) {
+                                    int needPx = streamJob.w * streamJob.h;
+                                    int[] buf = decodeBufHolder[0];
+                                    if (buf == null || buf.length < needPx) {
+                                        buf = new int[needPx];
+                                        decodeBufHolder[0] = buf;
+                                    }
+                                    // Decode outside display.lock so render thread never stalls waiting on MediaCodec/JPEG
+                                    int res = display.decodeStreamJob(streamJob, subBody, buf);
+                                    synchronized (display.lock) {
+                                        display.commitStreamFrame(streamJob, buf, res);
+                                    }
+                                }
+                            } else {
+                                synchronized (display.lock) {
+                                    display.handleMsg(type, subBody);
+                                    DisplayState.Surface prim = display.primarySurface();
+                                    if (prim != null) {
+                                        cw = prim.width;
+                                        ch = prim.height;
+                                    }
                                 }
                             }
                             if (cw > 0 && ch > 0 && (cw != lastPrim[0] || ch != lastPrim[1])) {
@@ -1140,6 +1189,15 @@ final class SpiceSession implements Closeable {
                         }
                     }
                 });
+                long now = System.currentTimeMillis();
+                if (!immediateArr[0] && displayCh.hasBufferedInput() && batch < 16) {
+                    if (batch == 0) batchStart = now;
+                    if ((now - batchStart) < 8L) {
+                        batch++;
+                        continue;
+                    }
+                }
+                batch = 0;
                 SessionListener l = listener;
                 if (l != null) l.onFrameDirty();
             }
@@ -1435,6 +1493,16 @@ final class SpiceSession implements Closeable {
           .append(" fill=").append(st.drawFill)
           .append(" copyBits=").append(st.copyBits)
           .append(" stream=").append(st.streamFrames).append('\n');
+        if (st.streamFrames > 0L) {
+            sb.append("Stream codecs: MJPEG=").append(st.streamFramesByCodec[SpiceProto.VIDEO_CODEC_MJPEG])
+              .append(" H264=").append(st.streamFramesByCodec[SpiceProto.VIDEO_CODEC_H264])
+              .append(" VP9=").append(st.streamFramesByCodec[SpiceProto.VIDEO_CODEC_VP9])
+              .append(" VP8=").append(st.streamFramesByCodec[SpiceProto.VIDEO_CODEC_VP8])
+              .append(" H265=").append(st.streamFramesByCodec[SpiceProto.VIDEO_CODEC_H265])
+              .append('\n');
+        }
+        sb.append("Render: ").append(renderHwCanvas ? "HW" : "SW")
+          .append(" (").append(renderFps).append(" fps)\n");
         sb.append("Unhandled: ").append(st.unhandledMsgs)
           .append(" (last=").append(st.lastUnhandledType).append(")\n");
         sb.append("RX: ").append(rx / 1024L).append(" KB | TX: ").append(tx / 1024L).append(" KB");
@@ -1476,6 +1544,9 @@ final class SpiceSession implements Closeable {
         if (recordThread != null) recordThread.interrupt();
         if (webdavThread != null) webdavThread.interrupt();
         synchronized (display.lock) { display.destroy(); }
+        if (Build.VERSION.SDK_INT >= 11 && jpegCtx != null) {
+            JpegModern.destroy(jpegCtx);
+        }
         if (Build.VERSION.SDK_INT >= 16 && videoCtx != null) {
             MediaCodecModern.destroyAll(videoCtx);
         }

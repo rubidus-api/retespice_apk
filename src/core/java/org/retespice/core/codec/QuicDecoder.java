@@ -26,6 +26,9 @@ public final class QuicDecoder {
     private static final int TYPE_RGB32 = 4;
     private static final int TYPE_RGBA = 5;
 
+    private static final Family FAM_5 = new Family(5);
+    private static final Family FAM_8 = new Family(8);
+
     private static final int[] TABRAND = {
         0x02c57542, 0x35427717, 0x2f5a2153, 0x9244f155, 0x7bd26d07, 0x354c6052, 0x57329b28, 0x2993868e,
         0x6cd8808c, 0x147b46e0, 0x99db66af, 0xe32b4cac, 0x1b671264, 0x9d433486, 0x62a4c192, 0x06089a4b,
@@ -683,7 +686,7 @@ public final class QuicDecoder {
                 throw new CodecException(CodecException.UNSUPPORTED, "unsupported QUIC type: " + qtype);
         }
 
-        Family fam = new Family(bpc);
+        Family fam = (bpc == 5) ? FAM_5 : FAM_8;
         Chan[] chans = new Chan[nChannels];
         for (int c = 0; c < nChannels; c++) {
             chans[c] = new Chan(bpc, expectedW);

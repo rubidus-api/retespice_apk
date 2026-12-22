@@ -9,6 +9,7 @@ import android.media.MediaFormat;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Arrays;
 
 /**
  * Opus audio decoder bridge using Android MediaCodec (API 21+).
@@ -24,6 +25,8 @@ public final class OpusModern {
     private static final class Handle {
         MediaCodec codec;
         long ptsUs;
+        final MediaCodec.BufferInfo bufInfo = new MediaCodec.BufferInfo();
+        byte[] scratch;
 
         void release() {
             if (codec != null) {
@@ -31,6 +34,7 @@ public final class OpusModern {
                 try { codec.release(); } catch (Throwable ignored) {}
                 codec = null;
             }
+            scratch = null;
         }
     }
 
@@ -109,7 +113,45 @@ public final class OpusModern {
         if (codec == null) return null;
         synchronized (h) {
             try {
-                int inIdx = codec.dequeueInputBuffer(10000L);
+                MediaCodec.BufferInfo info = h.bufInfo;
+                ByteArrayOutputStream out = null;
+                byte[] single = null;
+                int singleLen = 0;
+                boolean got = false;
+
+                int inIdx = codec.dequeueInputBuffer(5000L);
+                if (inIdx < 0) {
+                    for (int drain = 0; drain < 4; drain++) {
+                        int outIdx = codec.dequeueOutputBuffer(info, 0L);
+                        if (outIdx == MediaCodec.INFO_TRY_AGAIN_LATER) break;
+                        if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) continue;
+                        if (outIdx >= 0) {
+                            ByteBuffer ob = codec.getOutputBuffer(outIdx);
+                            if (ob != null && info.size > 0) {
+                                if (h.scratch == null || h.scratch.length < info.size) {
+                                    h.scratch = new byte[info.size];
+                                }
+                                ob.position(info.offset);
+                                ob.limit(info.offset + info.size);
+                                ob.get(h.scratch, 0, info.size);
+                                if (!got) {
+                                    single = Arrays.copyOf(h.scratch, info.size);
+                                    singleLen = info.size;
+                                } else {
+                                    if (out == null) {
+                                        out = new ByteArrayOutputStream(singleLen + info.size);
+                                        out.write(single, 0, singleLen);
+                                        single = null;
+                                    }
+                                    out.write(h.scratch, 0, info.size);
+                                }
+                                got = true;
+                            }
+                            codec.releaseOutputBuffer(outIdx, false);
+                        }
+                    }
+                    inIdx = codec.dequeueInputBuffer(10000L);
+                }
                 if (inIdx >= 0) {
                     ByteBuffer inBuf = codec.getInputBuffer(inIdx);
                     if (inBuf == null || inBuf.capacity() < len) return null;
@@ -118,29 +160,38 @@ public final class OpusModern {
                     codec.queueInputBuffer(inIdx, 0, len, h.ptsUs, 0);
                     h.ptsUs += 20000L;
                 }
-                MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
-                ByteArrayOutputStream out = null;
-                byte[] scratch = null;
                 for (int tries = 0; tries < 6; tries++) {
-                    int outIdx = codec.dequeueOutputBuffer(info, tries == 0 ? 10000L : 1000L);
+                    long timeoutUs = got ? 0L : 8000L;
+                    int outIdx = codec.dequeueOutputBuffer(info, timeoutUs);
                     if (outIdx == MediaCodec.INFO_TRY_AGAIN_LATER) break;
                     if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) continue;
                     if (outIdx >= 0) {
                         ByteBuffer ob = codec.getOutputBuffer(outIdx);
                         if (ob != null && info.size > 0) {
-                            if (out == null) out = new ByteArrayOutputStream(info.size);
-                            if (scratch == null || scratch.length < info.size) {
-                                scratch = new byte[info.size];
+                            if (h.scratch == null || h.scratch.length < info.size) {
+                                h.scratch = new byte[info.size];
                             }
                             ob.position(info.offset);
                             ob.limit(info.offset + info.size);
-                            ob.get(scratch, 0, info.size);
-                            out.write(scratch, 0, info.size);
+                            ob.get(h.scratch, 0, info.size);
+                            if (!got) {
+                                single = Arrays.copyOf(h.scratch, info.size);
+                                singleLen = info.size;
+                            } else {
+                                if (out == null) {
+                                    out = new ByteArrayOutputStream(singleLen + info.size);
+                                    out.write(single, 0, singleLen);
+                                    single = null;
+                                }
+                                out.write(h.scratch, 0, info.size);
+                            }
+                            got = true;
                         }
                         codec.releaseOutputBuffer(outIdx, false);
                     }
                 }
-                return out == null ? new byte[0] : out.toByteArray();
+                if (!got) return new byte[0];
+                return out != null ? out.toByteArray() : single;
             } catch (Throwable ignored) {
                 return null;
             }

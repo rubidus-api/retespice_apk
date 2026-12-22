@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 package org.retespice.core.proto;
 
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
 import java.io.Closeable;
 import java.io.EOFException;
 import java.io.IOException;
@@ -97,6 +99,8 @@ public final class SpiceChannel implements Closeable {
     private final OutputStream out;
     private final int maxMsgBytes;
     private final Object writeLock = new Object();
+    private final byte[] rxHdrBuf = new byte[SpiceProto.FULL_HEADER_SIZE];
+    private final byte[] txHdrBuf = new byte[SpiceProto.FULL_HEADER_SIZE];
 
     private boolean miniHeader;
     private long txSerial;
@@ -120,6 +124,8 @@ public final class SpiceChannel implements Closeable {
         int ms = timeoutMs > 0 ? timeoutMs : 5000;
         sock.connect(new InetSocketAddress(host, port), ms);
         sock.setTcpNoDelay(true);
+        try { sock.setReceiveBufferSize(512 * 1024); } catch (IOException ignored) {}
+        try { sock.setSendBufferSize(128 * 1024); } catch (IOException ignored) {}
         sock.setSoTimeout(ms);
         final InputStream sin = sock.getInputStream();
         final OutputStream sout = sock.getOutputStream();
@@ -149,9 +155,19 @@ public final class SpiceChannel implements Closeable {
 
     public SpiceChannel(SpiceTransport transport, int maxMsgBytes) {
         this.transport = transport;
-        this.in = transport.in();
-        this.out = transport.out();
+        InputStream rawIn = transport.in();
+        OutputStream rawOut = transport.out();
+        this.in = (rawIn instanceof BufferedInputStream) ? rawIn : new BufferedInputStream(rawIn, 65536);
+        this.out = (rawOut instanceof BufferedOutputStream) ? rawOut : new BufferedOutputStream(rawOut, 16384);
         this.maxMsgBytes = maxMsgBytes > 0 ? maxMsgBytes : SpiceProto.DEFAULT_MAX_MSG_BYTES;
+    }
+
+    public boolean hasBufferedInput() {
+        try {
+            return in.available() > 0;
+        } catch (IOException ignored) {
+            return false;
+        }
     }
 
     public boolean isMiniHeader() { return miniHeader; }
@@ -453,7 +469,7 @@ public final class SpiceChannel implements Closeable {
         int bodyLen = body == null ? 0 : body.length;
         int hdrLen = miniHeader ? SpiceProto.MINI_HEADER_SIZE : SpiceProto.FULL_HEADER_SIZE;
         synchronized (writeLock) {
-            byte[] hdr = new byte[hdrLen];
+            byte[] hdr = txHdrBuf;
             if (miniHeader) {
                 SpiceProto.putU16LE(hdr, 0, type);
                 SpiceProto.putU32LE(hdr, 2, bodyLen & 0xFFFFFFFFL);
@@ -464,7 +480,7 @@ public final class SpiceChannel implements Closeable {
                 SpiceProto.putU32LE(hdr, 10, bodyLen & 0xFFFFFFFFL);
                 SpiceProto.putU32LE(hdr, 14, 0L);
             }
-            out.write(hdr);
+            out.write(hdr, 0, hdrLen);
             if (bodyLen > 0) {
                 out.write(body);
             }
@@ -476,7 +492,8 @@ public final class SpiceChannel implements Closeable {
 
     public byte[] readMsg(MsgHeader outHdr) throws IOException {
         int hdrLen = miniHeader ? SpiceProto.MINI_HEADER_SIZE : SpiceProto.FULL_HEADER_SIZE;
-        byte[] hdr = readExact(hdrLen);
+        readExactInto(rxHdrBuf, 0, hdrLen);
+        byte[] hdr = rxHdrBuf;
         long sizeU32;
         if (miniHeader) {
             outHdr.serial = 0;

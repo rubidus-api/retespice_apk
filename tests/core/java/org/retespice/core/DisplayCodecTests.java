@@ -37,6 +37,7 @@ final class DisplayCodecTests {
         testDisplaySurfaceLifecycleAndKeptPixels(c);
         testDisplayDrawOpsClipMaskAndCache(c);
         testDisplayMonitorsAndStreams(c);
+        testFastBlitFillAndScratchReuse(c);
         testLiveMockDisplaySession(c);
     }
 
@@ -1039,6 +1040,209 @@ final class DisplayCodecTests {
         c.checkEq("stream error counted", 1L, st.stats.streamErrorsByCodec[SpiceProto.VIDEO_CODEC_H264]);
 
         st.destroy();
+    }
+
+    private static void testFastBlitFillAndScratchReuse(Checker c) throws Exception {
+        DisplayBudget budget = new DisplayBudget(
+                16 * 1024 * 1024, 4 * 1024 * 1024, 4 * 1024 * 1024, 1024 * 1024, false);
+        DisplayState st = new DisplayState(budget);
+
+        // 16x16 primary surface
+        byte[] sc = new byte[20];
+        SpiceProto.putU32LE(sc, 4, 16);
+        SpiceProto.putU32LE(sc, 8, 16);
+        SpiceProto.putU32LE(sc, 12, SpiceProto.SURFACE_FMT_32_xRGB);
+        SpiceProto.putU32LE(sc, 16, SpiceProto.SURFACE_FLAG_PRIMARY);
+        st.handleMsg(SpiceProto.MSG_DISPLAY_SURFACE_CREATE, sc);
+        DisplayState.Surface prim = st.primarySurface();
+
+        // Fast fill: PUT, BLACKNESS, WHITENESS
+        byte[] fill = new byte[41];
+        putRect(fill, 4, 0, 0, 16, 16);
+        fill[20] = SpiceProto.CLIP_NONE;
+        fill[21] = SpiceProto.BRUSH_SOLID;
+        SpiceProto.putU32LE(fill, 22, 0x00112233);
+        SpiceProto.putU16LE(fill, 26, SpiceProto.ROPD_OP_PUT);
+        st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_FILL, fill);
+        c.checkEq("fast fill PUT corner", 0xFF112233, prim.pixels[0]);
+        c.checkEq("fast fill PUT end", 0xFF112233, prim.pixels[255]);
+
+        byte[] ropOnly = new byte[34];
+        putRect(ropOnly, 4, 1, 1, 3, 3);
+        ropOnly[20] = SpiceProto.CLIP_NONE;
+        st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_BLACKNESS, ropOnly);
+        c.checkEq("fast fill BLACKNESS inside", 0xFF000000, prim.pixels[1 * 16 + 1]);
+        c.checkEq("fast fill BLACKNESS outside", 0xFF112233, prim.pixels[0]);
+        putRect(ropOnly, 4, 4, 4, 6, 6);
+        st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_WHITENESS, ropOnly);
+        c.checkEq("fast fill WHITENESS inside", 0xFFFFFFFF, prim.pixels[4 * 16 + 4]);
+
+        // 1:1 RGBA DRAW_COPY forces alpha 0xFF (fast RGBA loop)
+        byte[] dcRgba = new byte[57 + 18 + 18 + 16];
+        putRect(dcRgba, 4, 0, 0, 2, 2);
+        dcRgba[20] = SpiceProto.CLIP_NONE;
+        SpiceProto.putU32LE(dcRgba, 21, 57);
+        putRect(dcRgba, 25, 0, 0, 2, 2);
+        SpiceProto.putU16LE(dcRgba, 41, SpiceProto.ROPD_OP_PUT);
+        SpiceProto.putU64LE(dcRgba, 57, 701L);
+        dcRgba[65] = SpiceProto.IMAGE_TYPE_BITMAP;
+        dcRgba[66] = SpiceProto.IMAGE_FLAG_CACHE_ME;
+        SpiceProto.putU32LE(dcRgba, 67, 2);
+        SpiceProto.putU32LE(dcRgba, 71, 2);
+        dcRgba[75] = SpiceProto.BITMAP_FMT_RGBA;
+        dcRgba[76] = SpiceProto.BITMAP_FLAG_TOP_DOWN;
+        SpiceProto.putU32LE(dcRgba, 77, 2);
+        SpiceProto.putU32LE(dcRgba, 81, 2);
+        SpiceProto.putU32LE(dcRgba, 85, 8);
+        SpiceProto.putU32LE(dcRgba, 93, 0x12445566);
+        SpiceProto.putU32LE(dcRgba, 97, 0x00AABBCC);
+        SpiceProto.putU32LE(dcRgba, 101, 0x80102030);
+        SpiceProto.putU32LE(dcRgba, 105, 0xFF998877);
+        st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_COPY, dcRgba);
+        c.checkEq("fast 1:1 RGBA forces alpha px0", 0xFF445566, prim.pixels[0]);
+        c.checkEq("fast 1:1 RGBA forces alpha px1", 0xFFAABBCC, prim.pixels[1]);
+        c.checkEq("fast 1:1 RGBA forces alpha row1", 0xFF102030, prim.pixels[16]);
+
+        // 1:1 opaque DRAW_COPY with multi-clip and non-zero srcArea offset
+        // DisplayBase(20 + 5 + 32 = 57), srcOff(4)+srcArea(16)+rop(2)+scale(1)+qmask(13)=36 -> 93
+        byte[] dcMulti = new byte[93 + 18 + 18 + 25 * 4];
+        putRect(dcMulti, 4, 8, 8, 12, 12);
+        dcMulti[20] = SpiceProto.CLIP_RECTS;
+        SpiceProto.putU32LE(dcMulti, 21, 2);
+        putRect(dcMulti, 25, 8, 8, 9, 10);  // row 8, cols 8..9
+        putRect(dcMulti, 41, 9, 10, 10, 12); // row 9, cols 10..11
+        SpiceProto.putU32LE(dcMulti, 57, 93);
+        putRect(dcMulti, 61, 1, 1, 5, 5);
+        SpiceProto.putU16LE(dcMulti, 77, SpiceProto.ROPD_OP_PUT);
+        dcMulti[93 + 8] = SpiceProto.IMAGE_TYPE_BITMAP;
+        SpiceProto.putU32LE(dcMulti, 93 + 10, 5);
+        SpiceProto.putU32LE(dcMulti, 93 + 14, 5);
+        dcMulti[111] = SpiceProto.BITMAP_FMT_32BIT;
+        dcMulti[112] = SpiceProto.BITMAP_FLAG_TOP_DOWN;
+        SpiceProto.putU32LE(dcMulti, 113, 5);
+        SpiceProto.putU32LE(dcMulti, 117, 5);
+        SpiceProto.putU32LE(dcMulti, 121, 20);
+        for (int i = 0; i < 25; i++) {
+            SpiceProto.putU32LE(dcMulti, 129 + i * 4, 0x00100000 + i);
+        }
+        st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_COPY, dcMulti);
+        c.checkEq("1:1 multi-clip offset clip0", 0xFF100006, prim.pixels[8 * 16 + 8]); // (1,1) -> idx 6
+        c.checkEq("1:1 multi-clip offset clip1", 0xFF10000D, prim.pixels[9 * 16 + 10]); // (3,2) -> idx 13
+        c.checkEq("1:1 multi-clip outside untouched", 0xFF112233, prim.pixels[8 * 16 + 10]);
+
+        // Self-overlap IMAGE_TYPE_SURFACE copy (src == dst): row 0..1, cols 0..1 -> row 0..1, cols 1..2
+        byte[] dcSelf = new byte[57 + 18 + 4];
+        putRect(dcSelf, 4, 0, 1, 2, 3);
+        dcSelf[20] = SpiceProto.CLIP_NONE;
+        SpiceProto.putU32LE(dcSelf, 21, 57);
+        putRect(dcSelf, 25, 0, 0, 2, 2);
+        SpiceProto.putU16LE(dcSelf, 41, SpiceProto.ROPD_OP_PUT);
+        dcSelf[57 + 8] = SpiceProto.IMAGE_TYPE_SURFACE;
+        SpiceProto.putU32LE(dcSelf, 57 + 18, 0);
+        st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_COPY, dcSelf);
+        c.checkEq("self-overlap px(1,0)", 0xFF445566, prim.pixels[1]);
+        c.checkEq("self-overlap px(2,0)", 0xFFAABBCC, prim.pixels[2]);
+
+        // Scaled DRAW_COPY fallback (2x2 -> 4x4)
+        byte[] dcScale = new byte[57 + 18 + 18 + 16];
+        putRect(dcScale, 4, 12, 12, 16, 16);
+        dcScale[20] = SpiceProto.CLIP_NONE;
+        SpiceProto.putU32LE(dcScale, 21, 57);
+        putRect(dcScale, 25, 0, 0, 2, 2);
+        SpiceProto.putU16LE(dcScale, 41, SpiceProto.ROPD_OP_PUT);
+        dcScale[57 + 8] = SpiceProto.IMAGE_TYPE_BITMAP;
+        SpiceProto.putU32LE(dcScale, 57 + 10, 2);
+        SpiceProto.putU32LE(dcScale, 57 + 14, 2);
+        dcScale[75] = SpiceProto.BITMAP_FMT_32BIT;
+        dcScale[76] = SpiceProto.BITMAP_FLAG_TOP_DOWN;
+        SpiceProto.putU32LE(dcScale, 77, 2);
+        SpiceProto.putU32LE(dcScale, 81, 2);
+        SpiceProto.putU32LE(dcScale, 85, 8);
+        SpiceProto.putU32LE(dcScale, 93, 0x00FF0000);
+        SpiceProto.putU32LE(dcScale, 97, 0x0000FF00);
+        SpiceProto.putU32LE(dcScale, 101, 0x000000FF);
+        SpiceProto.putU32LE(dcScale, 105, 0x00FFFF00);
+        st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_COPY, dcScale);
+        c.checkEq("scaled fallback top-left", 0xFFFF0000, prim.pixels[12 * 16 + 12]);
+        c.checkEq("scaled fallback top-right", 0xFF00FF00, prim.pixels[12 * 16 + 15]);
+        c.checkEq("scaled fallback bot-right", 0xFFFFFF00, prim.pixels[15 * 16 + 15]);
+
+        // Verify cached RGBA item wasn't clobbered by subsequent uncached DRAW_COPY (scratch reuse)
+        byte[] dcHit = new byte[57 + 18];
+        putRect(dcHit, 4, 14, 0, 16, 2); // rows 14..15, cols 0..1
+        dcHit[20] = SpiceProto.CLIP_NONE;
+        SpiceProto.putU32LE(dcHit, 21, 57);
+        putRect(dcHit, 25, 0, 0, 2, 2);
+        SpiceProto.putU16LE(dcHit, 41, SpiceProto.ROPD_OP_PUT);
+        SpiceProto.putU64LE(dcHit, 57, 701L);
+        dcHit[65] = SpiceProto.IMAGE_TYPE_FROM_CACHE;
+        st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_COPY, dcHit);
+        c.checkEq("cached item intact after scratch reuse", 0xFF445566, prim.pixels[14 * 16]);
+        c.checkEq("cached item intact row1", 0xFF998877, prim.pixels[15 * 16 + 1]);
+
+        st.destroy();
+
+        // Microbenchmark: 1920x1080 x 30 frames through DisplayState STREAM_DATA (opaque 1:1 arraycopy + scratch)
+        DisplayState bench = new DisplayState(DisplayBudget.forHeapMb(256));
+        final int bw = 1920;
+        final int bh = 1080;
+        bench.videoDecoder = new DisplayState.VideoDecoder() {
+            @Override public int decode(int id, int codec, byte[] data, int off, int len, int w, int h, int[] out) {
+                int v = 0xFF000000 | ((data[off] & 0xFF) << 16) | 0x004080;
+                Arrays.fill(out, 0, w * h, v);
+                return DisplayState.VIDEO_OK;
+            }
+            @Override public void destroyStream(int id) {}
+            @Override public void destroyAllStreams() {}
+        };
+        byte[] bsc = new byte[20];
+        SpiceProto.putU32LE(bsc, 4, bw);
+        SpiceProto.putU32LE(bsc, 8, bh);
+        SpiceProto.putU32LE(bsc, 12, SpiceProto.SURFACE_FMT_32_xRGB);
+        SpiceProto.putU32LE(bsc, 16, SpiceProto.SURFACE_FLAG_PRIMARY);
+        bench.handleMsg(SpiceProto.MSG_DISPLAY_SURFACE_CREATE, bsc);
+
+        byte[] bstc = new byte[51];
+        SpiceProto.putU32LE(bstc, 4, 1);
+        bstc[8] = SpiceProto.STREAM_FLAG_TOP_DOWN;
+        bstc[9] = SpiceProto.VIDEO_CODEC_H264;
+        SpiceProto.putU32LE(bstc, 18, bw);
+        SpiceProto.putU32LE(bstc, 22, bh);
+        SpiceProto.putU32LE(bstc, 26, bw);
+        SpiceProto.putU32LE(bstc, 30, bh);
+        putRect(bstc, 34, 0, 0, bw, bh);
+        bstc[50] = SpiceProto.CLIP_NONE;
+        bench.handleMsg(SpiceProto.MSG_DISPLAY_STREAM_CREATE, bstc);
+
+        byte[] bdata = new byte[13];
+        SpiceProto.putU32LE(bdata, 0, 1);
+        SpiceProto.putU32LE(bdata, 8, 1);
+        long t0 = System.nanoTime();
+        for (int f = 0; f < 30; f++) {
+            bdata[12] = (byte) f;
+            bench.handleMsg(SpiceProto.MSG_DISPLAY_STREAM_DATA, bdata);
+            bench.clearDirty();
+        }
+        long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;
+        System.out.println("Bench 1920x1080 x30 STREAM_DATA blit: " + elapsedMs + " ms");
+        c.checkEq("bench 30 frames delivered", 30L, bench.stats.streamFrames);
+        c.checkEq("bench last frame pixel", 0xFF1D4080, bench.primarySurface().pixels[0]);
+
+        // Split stream decode path (prepare -> decode outside lock -> commit)
+        bench.clearDirty();
+        bdata[12] = 0x55;
+        DisplayState.StreamJob job = new DisplayState.StreamJob();
+        boolean ready = bench.prepareStreamJob(bdata, false, job);
+        c.check("split stream prepare ready", ready);
+        int[] extBuf = new int[job.w * job.h];
+        int res = bench.decodeStreamJob(job, bdata, extBuf);
+        c.checkEq("split stream decode VIDEO_OK", DisplayState.VIDEO_OK, res);
+        bench.commitStreamFrame(job, extBuf, res);
+        c.checkEq("split stream frame count 31", 31L, bench.stats.streamFrames);
+        c.checkEq("split stream pixel", 0xFF554080, bench.primarySurface().pixels[0]);
+        c.check("split stream marks dirty", bench.isDirty());
+        c.check("split stream clears blank", !bench.isPrimaryBlank());
+        bench.destroy();
     }
 
     private static void testLiveMockDisplaySession(Checker c) throws Exception {

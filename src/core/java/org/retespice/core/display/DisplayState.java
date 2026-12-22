@@ -42,6 +42,22 @@ public final class DisplayState {
         void destroyAllStreams();
     }
 
+    public static final class StreamJob {
+        public int id;
+        public int surfaceId;
+        public int flags;
+        public int codecType;
+        public int w;
+        public int h;
+        public int areaW;
+        public int areaH;
+        public int dataOff;
+        public int dataLen;
+        public boolean useJpeg;
+        public Rect dest;
+        ClipList clip;
+    }
+
     public static final class Rect {
         public int top;
         public int left;
@@ -244,6 +260,11 @@ public final class DisplayState {
     private boolean primaryKept;
     private int primaryKeeps;
 
+    private int[] streamScratch;
+    private int[] imageScratch;
+    private int[] flipRowScratch;
+    private int[] sxMapScratch;
+
     public DisplayState() {
         this(DisplayBudget.forHeapMb(128));
     }
@@ -293,6 +314,10 @@ public final class DisplayState {
         surfaces.clear();
         keptPixels = null;
         keptW = keptH = keptFmt = 0;
+        streamScratch = null;
+        imageScratch = null;
+        flipRowScratch = null;
+        sxMapScratch = null;
         cache.clear();
         cacheTotalBytes = 0L;
         palCache.clear();
@@ -936,6 +961,10 @@ public final class DisplayState {
     }
 
     private DecodedImage decodeSpiceImage(byte[] msg, long imgOffL) throws CodecException {
+        return decodeSpiceImage(msg, imgOffL, false);
+    }
+
+    private DecodedImage decodeSpiceImage(byte[] msg, long imgOffL, boolean allowScratch) throws CodecException {
         if (imgOffL < 0L || imgOffL > msg.length || msg.length - imgOffL < 18L) {
             throw new CodecException(CodecException.INVALID_FORMAT, "image descriptor out of bounds");
         }
@@ -988,7 +1017,16 @@ public final class DisplayState {
         }
         int w = (int) wU;
         int h = (int) hU;
-        int[] pixels = new int[w * h];
+        int needPx = w * h;
+        int[] pixels;
+        if (allowScratch) {
+            if (imageScratch == null || imageScratch.length < needPx) {
+                imageScratch = new int[needPx];
+            }
+            pixels = imageScratch;
+        } else {
+            pixels = new int[needPx];
+        }
         boolean[] hasAlpha = new boolean[1];
 
         try {
@@ -1096,15 +1134,31 @@ public final class DisplayState {
         Rect baseR = box.intersect(surfR);
         if (baseR.isEmpty()) return;
 
+        boolean noMask = (mask == null || !mask.active);
+        int invFlags = SpiceProto.ROPD_INVERS_DEST | SpiceProto.ROPD_INVERS_SRC
+                | SpiceProto.ROPD_INVERS_BRUSH | SpiceProto.ROPD_INVERS_RES;
+        boolean fastFill = noMask && ((rop & invFlags) == 0)
+                && (rop == SpiceProto.ROPD_OP_PUT
+                    || rop == SpiceProto.ROPD_OP_BLACKNESS
+                    || rop == SpiceProto.ROPD_OP_WHITENESS);
+        int fillPx = fastFill ? applyRopPx(0, color, rop, srcIsBrush) : 0;
+
         int nClips = (clip != null && clip.hasClip) ? clip.rects.length : 1;
         for (int ci = 0; ci < nClips; ci++) {
             Rect cr = (clip != null && clip.hasClip) ? baseR.intersect(clip.rects[ci]) : baseR;
             if (cr.isEmpty()) continue;
-            for (int y = cr.top; y < cr.bottom; y++) {
-                int row = y * dst.width;
-                for (int x = cr.left; x < cr.right; x++) {
-                    if (!maskAllows(mask, box, x, y)) continue;
-                    dst.pixels[row + x] = applyRopPx(dst.pixels[row + x], color, rop, srcIsBrush);
+            if (fastFill) {
+                for (int y = cr.top; y < cr.bottom; y++) {
+                    int row = y * dst.width;
+                    Arrays.fill(dst.pixels, row + cr.left, row + cr.right, fillPx);
+                }
+            } else {
+                for (int y = cr.top; y < cr.bottom; y++) {
+                    int row = y * dst.width;
+                    for (int x = cr.left; x < cr.right; x++) {
+                        if (!maskAllows(mask, box, x, y)) continue;
+                        dst.pixels[row + x] = applyRopPx(dst.pixels[row + x], color, rop, srcIsBrush);
+                    }
                 }
             }
             markDirty(dst, cr);
@@ -1127,32 +1181,99 @@ public final class DisplayState {
         if (boxW <= 0L || boxH <= 0L || saW <= 0L || saH <= 0L) return;
 
         int[] srcView = (srcArgb == dst.pixels) ? srcArgb.clone() : srcArgb;
-        int keyRgb = transparentRgb & 0x00FFFFFF;
+        int[] dstPixels = dst.pixels;
+        int dstW = dst.width;
+        boolean noMask = (mask == null || !mask.active);
+        boolean oneToOne = (boxW == saW && boxH == saH);
         int nClips = (clip != null && clip.hasClip) ? clip.rects.length : 1;
+
+        if (!hasColorKey && !alphaBlend && rop == SpiceProto.ROPD_OP_PUT && noMask && oneToOne) {
+            for (int ci = 0; ci < nClips; ci++) {
+                Rect cr = (clip != null && clip.hasClip) ? baseR.intersect(clip.rects[ci]) : baseR;
+                if (cr.isEmpty()) continue;
+                int yStart = cr.top;
+                int yEnd = cr.bottom;
+                int xStart = cr.left;
+                int xEnd = cr.right;
+                int dyShift = srcArea.top - box.top;
+                int dxShift = srcArea.left - box.left;
+                if (yStart < box.top) yStart = box.top;
+                if (xStart < box.left) xStart = box.left;
+                if (yStart + dyShift < 0) yStart = -dyShift;
+                if (xStart + dxShift < 0) xStart = -dxShift;
+                if (yEnd + dyShift > srcH) yEnd = srcH - dyShift;
+                if (xEnd + dxShift > srcW) xEnd = srcW - dxShift;
+                int copyW = xEnd - xStart;
+                if (copyW <= 0 || yStart >= yEnd) continue;
+                if (!srcHasAlpha) {
+                    for (int y = yStart; y < yEnd; y++) {
+                        System.arraycopy(srcView, (y + dyShift) * srcW + (xStart + dxShift),
+                                dstPixels, y * dstW + xStart, copyW);
+                    }
+                } else {
+                    for (int y = yStart; y < yEnd; y++) {
+                        int sOff = (y + dyShift) * srcW + (xStart + dxShift);
+                        int dOff = y * dstW + xStart;
+                        for (int i = 0; i < copyW; i++) {
+                            dstPixels[dOff + i] = srcView[sOff + i] | 0xFF000000;
+                        }
+                    }
+                }
+                markDirty(dst, cr);
+            }
+            return;
+        }
+
+        int keyRgb = transparentRgb & 0x00FFFFFF;
         for (int ci = 0; ci < nClips; ci++) {
             Rect cr = (clip != null && clip.hasClip) ? baseR.intersect(clip.rects[ci]) : baseR;
             if (cr.isEmpty()) continue;
+            int cw = cr.right - cr.left;
+            int[] sxMap = null;
+            if (!oneToOne) {
+                if (sxMapScratch == null || sxMapScratch.length < cw) {
+                    sxMapScratch = new int[cw];
+                }
+                sxMap = sxMapScratch;
+                for (int i = 0; i < cw; i++) {
+                    long dx = (long) (cr.left + i) - box.left;
+                    if (dx < 0L) {
+                        sxMap[i] = -1;
+                    } else {
+                        long sx = srcArea.left + (dx * saW) / boxW;
+                        sxMap[i] = (sx < 0L || sx >= srcW) ? -1 : (int) sx;
+                    }
+                }
+            }
             for (int y = cr.top; y < cr.bottom; y++) {
                 long dy = (long) y - box.top;
                 if (dy < 0L) continue;
-                long sy = srcArea.top + (dy * saH) / boxH;
+                long sy = oneToOne ? (srcArea.top + dy) : (srcArea.top + (dy * saH) / boxH);
                 if (sy < 0L || sy >= srcH) continue;
-                int drow = y * dst.width;
+                int drow = y * dstW;
                 int srow = ((int) sy) * srcW;
 
-                for (int x = cr.left; x < cr.right; x++) {
-                    if (!maskAllows(mask, box, x, y)) continue;
-                    long dx = (long) x - box.left;
-                    if (dx < 0L) continue;
-                    long sx = srcArea.left + (dx * saW) / boxW;
-                    if (sx < 0L || sx >= srcW) continue;
-                    int spx = srcView[srow + (int) sx];
+                for (int i = 0; i < cw; i++) {
+                    int x = cr.left + i;
+                    if (!noMask && !maskAllows(mask, box, x, y)) continue;
+                    int sx;
+                    if (oneToOne) {
+                        long dx = (long) x - box.left;
+                        if (dx < 0L) continue;
+                        long sxL = srcArea.left + dx;
+                        if (sxL < 0L || sxL >= srcW) continue;
+                        sx = (int) sxL;
+                    } else {
+                        sx = sxMap[i];
+                        if (sx < 0) continue;
+                    }
+                    int spx = srcView[srow + sx];
 
                     if (hasColorKey) {
                         if ((spx & 0x00FFFFFF) == keyRgb) continue;
-                        dst.pixels[drow + x] = spx | 0xFF000000;
+                        dstPixels[drow + x] = spx | 0xFF000000;
                     } else if (alphaBlend) {
-                        int dpx = dst.pixels[drow + x];
+                        int dpx = dstPixels[drow + x];
                         int sa = (spx >>> 24) & 0xFF;
                         int sr = (spx >>> 16) & 0xFF;
                         int sg = (spx >>> 8) & 0xFF;
@@ -1176,11 +1297,11 @@ public final class DisplayState {
                             outB = (sb * globalAlpha + db * inv) / 255;
                             outA = destHasAlpha ? Math.min(255, globalAlpha + (da * inv) / 255) : 0xFF;
                         }
-                        dst.pixels[drow + x] = (outA << 24) | (outR << 16) | (outG << 8) | outB;
+                        dstPixels[drow + x] = (outA << 24) | (outR << 16) | (outG << 8) | outB;
                     } else if (rop == SpiceProto.ROPD_OP_PUT) {
-                        dst.pixels[drow + x] = spx | 0xFF000000;
+                        dstPixels[drow + x] = spx | 0xFF000000;
                     } else {
-                        dst.pixels[drow + x] = applyRopPx(dst.pixels[drow + x], spx, rop, false);
+                        dstPixels[drow + x] = applyRopPx(dstPixels[drow + x], spx, rop, false);
                     }
                 }
             }
@@ -1212,7 +1333,7 @@ public final class DisplayState {
         DecodedImage src;
         try {
             mask = decodeQMask(msg, qmask, dst.pixels);
-            src = decodeSpiceImage(msg, srcOff);
+            src = decodeSpiceImage(msg, srcOff, !mask.active);
         } catch (CodecException ex) {
             if (ex.code == CodecException.UNSUPPORTED) {
                 stats.unhandledMsgs++;
@@ -1221,7 +1342,7 @@ public final class DisplayState {
             throw ex;
         }
         blitClipped(dst, base.box, base.clip, mask, src.pixels, src.w, src.h, srcArea,
-                rop, false, false, false, 255, false, 0);
+                rop, false, src.hasAlpha, false, 255, false, 0);
     }
 
     private void handleDrawOpaque(byte[] msg) throws CodecException {
@@ -1335,7 +1456,7 @@ public final class DisplayState {
         int imgType = msg[(int) srcOff + 8] & 0xFF;
         DecodedImage src;
         try {
-            src = decodeSpiceImage(msg, srcOff);
+            src = decodeSpiceImage(msg, srcOff, true);
         } catch (CodecException ex) {
             if (ex.code == CodecException.UNSUPPORTED) {
                 stats.unhandledMsgs++;
@@ -1372,7 +1493,7 @@ public final class DisplayState {
         }
         DecodedImage src;
         try {
-            src = decodeSpiceImage(msg, srcOff);
+            src = decodeSpiceImage(msg, srcOff, true);
         } catch (CodecException ex) {
             if (ex.code == CodecException.UNSUPPORTED) {
                 stats.unhandledMsgs++;
@@ -1596,6 +1717,38 @@ public final class DisplayState {
     }
 
     private void handleStreamData(byte[] msg, boolean sized) throws CodecException {
+        StreamJob job = new StreamJob();
+        if (!prepareStreamJobInternal(msg, sized, job)) {
+            return;
+        }
+        int needPx = job.w * job.h;
+        if (streamScratch == null || streamScratch.length < needPx) {
+            streamScratch = new int[needPx];
+        }
+        int res = decodeStreamJob(job, msg, streamScratch);
+        commitStreamFrame(job, streamScratch, res);
+    }
+
+    /**
+     * Parses and validates a STREAM_DATA or STREAM_DATA_SIZED message under display.lock,
+     * populating out so decodeStreamJob can execute outside the lock without stalling rendering.
+     */
+    public boolean prepareStreamJob(byte[] msg, boolean sized, StreamJob out) throws CodecException {
+        byte[] data = msg != null ? msg : new byte[0];
+        stats.lastErrorImgType = 0xFF;
+        stats.msgsTotal++;
+        try {
+            return prepareStreamJobInternal(data, sized, out);
+        } catch (CodecException ex) {
+            stats.lastErrorMsgType = sized
+                    ? SpiceProto.MSG_DISPLAY_STREAM_DATA_SIZED
+                    : SpiceProto.MSG_DISPLAY_STREAM_DATA;
+            stats.lastErrorCode = ex.code;
+            throw ex;
+        }
+    }
+
+    private boolean prepareStreamJobInternal(byte[] msg, boolean sized, StreamJob out) throws CodecException {
         int hdrLen = sized ? 36 : 12;
         if (msg.length < hdrLen) {
             throw new CodecException(CodecException.INVALID_FORMAT, "STREAM_DATA too short");
@@ -1623,50 +1776,81 @@ public final class DisplayState {
                 break;
             }
         }
-        if (vs == null) return;
+        if (vs == null) return false;
         if (!sized) {
             w = vs.streamWidth;
             h = vs.streamHeight;
             dest = vs.dest;
         }
         Surface dst = findSurface(vs.surfaceId);
-        if (dst == null || w <= 0 || h <= 0) return;
+        if (dst == null || w <= 0 || h <= 0) return false;
 
         int ci = (vs.codecType >= 0 && vs.codecType < 8) ? vs.codecType : 0;
         boolean useJpeg = (vs.codecType == SpiceProto.VIDEO_CODEC_MJPEG && jpegDecoder != null);
         if (videoDecoder == null && !useJpeg) {
             stats.unhandledMsgs++;
             stats.streamErrorsByCodec[ci]++;
-            return;
+            return false;
         }
 
         long pxBytes = ((long) w) * ((long) h) * 4L;
         if (w > (Integer.MAX_VALUE / 4) || pxBytes > budget.maxSurfaceBytes) {
             throw new CodecException(CodecException.OVERFLOW, "stream frame exceeds budget");
         }
-        int[] frame = new int[w * h];
-        int res;
-        if (useJpeg) {
-            res = jpegDecoder.decode(msg, hdrLen, (int) dataSize, w, h, frame) ? VIDEO_OK : VIDEO_ERR;
-        } else {
-            res = videoDecoder.decode(id, vs.codecType, msg, hdrLen, (int) dataSize, w, h, frame);
-        }
 
+        int areaW = w;
+        int areaH = h;
+        if (!sized) {
+            if (vs.srcWidth > 0 && vs.srcWidth <= w) areaW = vs.srcWidth;
+            if (vs.srcHeight > 0 && vs.srcHeight <= h) areaH = vs.srcHeight;
+        }
+        out.id = id;
+        out.surfaceId = vs.surfaceId;
+        out.flags = vs.flags;
+        out.codecType = vs.codecType;
+        out.w = w;
+        out.h = h;
+        out.areaW = areaW;
+        out.areaH = areaH;
+        out.dataOff = hdrLen;
+        out.dataLen = (int) dataSize;
+        out.useJpeg = useJpeg;
+        out.dest = dest;
+        out.clip = vs.clip;
+        return true;
+    }
+
+    /**
+     * Decodes a prepared stream frame into outArgb without mutating DisplayState fields.
+     * Safe to invoke outside display.lock.
+     */
+    public int decodeStreamJob(StreamJob job, byte[] msg, int[] outArgb) {
+        if (job.useJpeg) {
+            JpegDecoder jd = jpegDecoder;
+            if (jd == null) return VIDEO_ERR;
+            return jd.decode(msg, job.dataOff, job.dataLen, job.w, job.h, outArgb) ? VIDEO_OK : VIDEO_ERR;
+        }
+        VideoDecoder vd = videoDecoder;
+        if (vd == null) return VIDEO_ERR;
+        return vd.decode(job.id, job.codecType, msg, job.dataOff, job.dataLen, job.w, job.h, outArgb);
+    }
+
+    /** Commits a decoded stream frame onto its target surface. Must be called under display.lock. */
+    public void commitStreamFrame(StreamJob job, int[] frame, int res) {
+        int ci = (job.codecType >= 0 && job.codecType < 8) ? job.codecType : 0;
         if (res == VIDEO_OK) {
-            if ((vs.flags & SpiceProto.STREAM_FLAG_TOP_DOWN) == 0 && h > 1) {
-                flipArrayTopDown(frame, w, h);
+            Surface dst = findSurface(job.surfaceId);
+            if (dst == null) return;
+            if ((job.flags & SpiceProto.STREAM_FLAG_TOP_DOWN) == 0 && job.h > 1) {
+                flipArrayTopDown(frame, job.w, job.h);
             }
-            int areaW = w;
-            int areaH = h;
-            if (!sized) {
-                if (vs.srcWidth > 0 && vs.srcWidth <= w) areaW = vs.srcWidth;
-                if (vs.srcHeight > 0 && vs.srcHeight <= h) areaH = vs.srcHeight;
-            }
-            Rect srcArea = new Rect(0, 0, areaH, areaW);
-            blitClipped(dst, dest, vs.clip, null, frame, w, h, srcArea,
+            Rect srcArea = new Rect(0, 0, job.areaH, job.areaW);
+            blitClipped(dst, job.dest, job.clip, null, frame, job.w, job.h, srcArea,
                     SpiceProto.ROPD_OP_PUT, false, false, false, 255, false, 0);
             stats.streamFrames++;
             stats.streamFramesByCodec[ci]++;
+            primaryDraws++;
+            everDrawn = true;
         } else if (res != VIDEO_AGAIN) {
             stats.unhandledMsgs++;
             stats.streamErrorsByCodec[ci]++;
@@ -1684,16 +1868,17 @@ public final class DisplayState {
         }
     }
 
-    private static void flipArrayTopDown(int[] argb, int w, int h) {
+    private void flipArrayTopDown(int[] argb, int w, int h) {
+        if (flipRowScratch == null || flipRowScratch.length < w) {
+            flipRowScratch = new int[w];
+        }
         int half = h / 2;
         for (int y = 0; y < half; y++) {
             int top = y * w;
             int bot = (h - 1 - y) * w;
-            for (int x = 0; x < w; x++) {
-                int tmp = argb[top + x];
-                argb[top + x] = argb[bot + x];
-                argb[bot + x] = tmp;
-            }
+            System.arraycopy(argb, top, flipRowScratch, 0, w);
+            System.arraycopy(argb, bot, argb, top, w);
+            System.arraycopy(flipRowScratch, 0, argb, bot, w);
         }
     }
 }
