@@ -86,6 +86,16 @@ public final class VideoNegotiator {
         return Verdict.SERVER_GST;
     }
 
+    /** One instance per stream generation. Waiting for output is not a failure. */
+    public static final class Health {
+        private int consecutive;
+        public void record(int result) {
+            if (result == 0) consecutive = 0;
+            else if (result < 0 && consecutive < Integer.MAX_VALUE) consecutive++;
+        }
+        public int errors() { return consecutive; }
+    }
+
     public static boolean shouldDrop(int codec, long errorCount, long frameCount, int threshold) {
         if (codec <= 0 || codec == SpiceProto.VIDEO_CODEC_MJPEG || codec > SpiceProto.VIDEO_CODEC_H265) {
             return false;

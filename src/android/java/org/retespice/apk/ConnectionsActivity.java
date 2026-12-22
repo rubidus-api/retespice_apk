@@ -1314,6 +1314,17 @@ public class ConnectionsActivity extends Activity {
             }
         });
 
+        final String[] kbChoices = new String[] { "auto", "direct" };
+        final int[] kbIdx = new int[] { "direct".equals(settings.keyboardMode) ? 1 : 0 };
+        final Button btnKbMode = UiTheme.makeButton(
+                this, pal, getString(R.string.btn_kb_mode_fmt, kbChoices[kbIdx[0]]), 0);
+        btnKbMode.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                kbIdx[0] = (kbIdx[0] + 1) % kbChoices.length;
+                btnKbMode.setText(getString(R.string.btn_kb_mode_fmt, kbChoices[kbIdx[0]]));
+            }
+        });
+
         final CheckBox chkFileXfer = new CheckBox(this);
         chkFileXfer.setText(R.string.chk_file_xfer_enabled);
         chkFileXfer.setTextColor(pal.fg);
@@ -1338,6 +1349,7 @@ public class ConnectionsActivity extends Activity {
 
         box.addView(btnTheme, matchWrap(0, UiTheme.dp(this, 6)));
         box.addView(btnComp, matchWrap(0, UiTheme.dp(this, 6)));
+        box.addView(btnKbMode, matchWrap(0, UiTheme.dp(this, 6)));
         box.addView(chkTlsDef, matchWrap(0, UiTheme.dp(this, 4)));
         box.addView(chkCrosshair, matchWrap(0, UiTheme.dp(this, 4)));
         box.addView(chkFileXfer, matchWrap(0, UiTheme.dp(this, 4)));
@@ -1378,6 +1390,7 @@ public class ConnectionsActivity extends Activity {
                     @Override public void onClick(DialogInterface d, int w) {
                         settings.themeMode = chosenTheme[0];
                         settings.preferredCompression = compChoices[compIdx[0]];
+                        settings.keyboardMode = kbChoices[kbIdx[0]];
                         settings.defaultTls = chkTlsDef.isChecked();
                         settings.localCrosshairCursor = chkCrosshair.isChecked();
                         settings.fileXferEnabled = chkFileXfer.isChecked();

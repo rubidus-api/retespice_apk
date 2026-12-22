@@ -33,6 +33,7 @@ final class ViewerMenuOverlay extends FrameLayout {
     interface Actions {
         void onClose();
         void onToggleKeyboard();
+        void onToggleKeyboardMode();
         void onToggleInputMode();
         void onToggleLocalCrosshair();
         void onEnterZoomMode();
@@ -116,6 +117,14 @@ final class ViewerMenuOverlay extends FrameLayout {
                 act.getString(R.string.menu_cad), 0, new Runnable() { @Override public void run() { actions.onCtrlAltDel(); } },
                 act.getString(R.string.menu_pan_btn_fmt, session.settings.panButtonVisible), 0,
                 new Runnable() { @Override public void run() { actions.onCyclePanButton(); } });
+        boolean directKb = "direct".equals(session.settings.keyboardMode);
+        Button bKbMode = UiTheme.makeButton(act, pal,
+                act.getString(directKb ? R.string.menu_kb_direct : R.string.menu_kb_auto),
+                directKb ? 1 : 0);
+        bKbMode.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) { actions.onToggleKeyboardMode(); }
+        });
+        secQuick.addView(bKbMode, matchWrap(0, UiTheme.dp(act, 4)));
         Button bQuickKeys = UiTheme.makeButton(act, pal,
                 act.getString(R.string.menu_quick_keys_fmt,
                         act.getString(quickKeysVisible ? R.string.menu_on : R.string.menu_off)), 0);

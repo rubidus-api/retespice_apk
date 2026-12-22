@@ -29,6 +29,7 @@ final class VdAgentVideoTests {
         testSanitizeFilename(c);
         testFileXferCodecs(c);
         testVideoNegotiator(c);
+        VideoPipelineTests.run(c);
         testMockVdAgentAndVideoLoopback(c);
     }
 

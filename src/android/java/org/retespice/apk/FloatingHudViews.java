@@ -424,6 +424,7 @@ final class FloatingHudViews {
         final boolean[] sticky = new boolean[3]; // ctrl, alt, win
         addTapKey(ctx, bar, pal, "Esc", XtScancode.ESC, session);
         addTapKey(ctx, bar, pal, "Tab", XtScancode.TAB, session);
+        addTapKey(ctx, bar, pal, "\uD55C/\uC601", XtScancode.RALT, session);
         addStickyKey(ctx, bar, pal, "Ctrl", XtScancode.LCTRL, sticky, 0, session);
         addStickyKey(ctx, bar, pal, "Alt", XtScancode.LALT, sticky, 1, session);
         addStickyKey(ctx, bar, pal, "Win", XtScancode.LWIN, sticky, 2, session);

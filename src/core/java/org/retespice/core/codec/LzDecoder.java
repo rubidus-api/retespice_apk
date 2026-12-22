@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 package org.retespice.core.codec;
 
+import java.util.Arrays;
 import java.util.zip.DataFormatException;
 import java.util.zip.Inflater;
 
@@ -31,16 +32,15 @@ public final class LzDecoder {
     private LzDecoder() {}
 
     static void flipTopDown(int[] argb, int w, int h) {
-        if (h <= 1) return;
+        if (h <= 1 || w <= 0) return;
         int half = h / 2;
+        int[] row = new int[w];
         for (int y = 0; y < half; y++) {
             int top = y * w;
             int bot = (h - 1 - y) * w;
-            for (int x = 0; x < w; x++) {
-                int tmp = argb[top + x];
-                argb[top + x] = argb[bot + x];
-                argb[bot + x] = tmp;
-            }
+            System.arraycopy(argb, top, row, 0, w);
+            System.arraycopy(argb, bot, argb, top, w);
+            System.arraycopy(row, 0, argb, bot, w);
         }
     }
 
@@ -339,8 +339,14 @@ public final class LzDecoder {
                 }
                 int ofsI = (int) ofs;
                 int lenI = (int) matchLen;
-                for (int i = 0; i < lenI; i++) {
-                    outArgb[pxOut + i] = outArgb[pxOut + i - ofsI];
+                if (ofsI == 1) {
+                    Arrays.fill(outArgb, pxOut, pxOut + lenI, outArgb[pxOut - 1]);
+                } else if (ofsI >= lenI) {
+                    System.arraycopy(outArgb, pxOut - ofsI, outArgb, pxOut, lenI);
+                } else {
+                    for (int i = 0; i < lenI; i++) {
+                        outArgb[pxOut + i] = outArgb[pxOut + i - ofsI];
+                    }
                 }
                 pxOut += lenI;
             }
@@ -469,6 +475,10 @@ public final class LzDecoder {
                             int a = outArgb[pxOut + i - ofsI] & 0xFF000000;
                             outArgb[pxOut + i] = (outArgb[pxOut + i] & 0x00FFFFFF) | a;
                         }
+                    } else if (ofsI == 1) {
+                        Arrays.fill(outArgb, pxOut, pxOut + lenI, outArgb[pxOut - 1]);
+                    } else if (ofsI >= lenI) {
+                        System.arraycopy(outArgb, pxOut - ofsI, outArgb, pxOut, lenI);
                     } else {
                         for (int i = 0; i < lenI; i++) {
                             outArgb[pxOut + i] = outArgb[pxOut + i - ofsI];
@@ -559,8 +569,14 @@ public final class LzDecoder {
                 }
                 int ofsI = (int) ofs;
                 int lenI = (int) matchLen;
-                for (int i = 0; i < lenI; i++) {
-                    outBytes[out + i] = outBytes[out + i - ofsI];
+                if (ofsI == 1) {
+                    Arrays.fill(outBytes, out, out + lenI, outBytes[out - 1]);
+                } else if (ofsI >= lenI) {
+                    System.arraycopy(outBytes, out - ofsI, outBytes, out, lenI);
+                } else {
+                    for (int i = 0; i < lenI; i++) {
+                        outBytes[out + i] = outBytes[out + i - ofsI];
+                    }
                 }
                 out += lenI;
             }

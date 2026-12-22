@@ -92,7 +92,7 @@ public final class TestRunner {
     }
 
     private static void testVersion() {
-        checkEq("Version.displayTitle", "ReteSpice 0.1.5", Version.displayTitle());
+        checkEq("Version.displayTitle", "ReteSpice 0.1.6", Version.displayTitle());
     }
 
     private static void testThemeMode() {
@@ -410,6 +410,18 @@ public final class TestRunner {
         crossParsed.settings.localCrosshairCursor = false;
         String crossOff = ConfigStore.updateInPlace(crossSaved, crossParsed.profiles, crossParsed.settings, null);
         check("saved local_crosshair_cursor=0", crossOff.indexOf("local_crosshair_cursor=0") >= 0);
+
+        // keyboard_mode & preferred_compression defaults + INI round-trip
+        GlobalSettings defKb = new GlobalSettings();
+        checkEq("default keyboardMode auto", "auto", defKb.keyboardMode);
+        checkEq("default preferredCompression lz", "lz", defKb.preferredCompression);
+        String kbIni = "[settings]\nkeyboard_mode=direct\n";
+        ConfigStore.ParseResult kbParsed = ConfigStore.parseKeep(kbIni);
+        checkEq("parse keyboard_mode=direct", "direct", kbParsed.settings.keyboardMode);
+        String kbSaved = ConfigStore.updateInPlace(kbIni, kbParsed.profiles, kbParsed.settings, null);
+        check("saved keyboard_mode=direct", kbSaved.indexOf("keyboard_mode=direct") >= 0);
+        checkEq("keyboard_mode save idempotent", kbSaved,
+                ConfigStore.updateInPlace(kbSaved, kbParsed.profiles, kbParsed.settings, null));
     }
 
     private static void testLogRing() {

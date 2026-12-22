@@ -4,6 +4,7 @@ package org.retespice.apk;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.os.Build;
+import android.os.Process;
 
 import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
@@ -33,6 +34,9 @@ import org.retespice.core.input.XtScancode;
 import org.retespice.core.proto.SpiceChannel;
 import org.retespice.core.proto.SpiceProto;
 import org.retespice.core.video.VideoNegotiator;
+import org.retespice.core.video.VideoQueue;
+import org.retespice.core.video.VideoTimings;
+import org.retespice.core.video.VideoMemory;
 import org.retespice.core.webdav.WebDavServer;
 
 /**
@@ -50,6 +54,7 @@ final class SpiceSession implements Closeable {
 
     static final class StreamOverlaySnapshot {
         Bitmap bitmap;
+        long sequence, receivedNanos;
         int streamId;
         int surfaceId;
         int flags;
@@ -171,10 +176,26 @@ final class SpiceSession implements Closeable {
     volatile int renderFps;
     volatile boolean renderHwCanvas;
 
+    private final VideoQueue videoQueue;
+    final VideoTimings videoTimings = new VideoTimings();
+    private long overlaySequence, overlayReceivedNanos;
+    final VideoMemory videoMemory;
+    private long jpegBytes;
+    private int[] videoScratch;
+    private int videoUsers;
+    private boolean videoReleased;
+    private Thread videoDecThread;
+
+    /* Synchronized vdagent Unicode clipboard-paste state */
+    private final Object unicodePasteLock = new Object();
+    private int unicodePasteSeq;
+    private int unicodePasteServedSeq;
+
     /* Triple-buffered zero-copy video stream overlay */
     private final Object streamOverlayLock = new Object();
     private final boolean streamOverlayEnabled;
     private final Bitmap[] overlayPool = new Bitmap[3];
+    private final long[] slotBytes = new long[overlayPool.length];
     private int overlayFrontIdx = -1;
     private int overlayRenderIdx = -1;
     private boolean overlayClosed;
@@ -189,7 +210,7 @@ final class SpiceSession implements Closeable {
     private int overlayAreaH;
     private DisplayState.Rect overlayDest;
     private DisplayState.Rect[] overlayClipRects;
-    private int[] overlayFlushScratch;
+
 
     /* vdagent state */
     private final Object agentLock = new Object();
@@ -260,6 +281,9 @@ final class SpiceSession implements Closeable {
         this.settings = settings;
         this.logRing = logRing;
         this.budget = budget;
+        long heap = Runtime.getRuntime().maxMemory();
+        this.videoQueue = new VideoQueue((int) Math.min(heap / 8, budget.maxSurfaceBytes));
+        this.videoMemory = new VideoMemory(heap / 2);
         this.display = new DisplayState(budget);
         this.streamOverlayEnabled = (Build.VERSION.SDK_INT >= 11 && !budget.preferRgb565);
         if (Build.VERSION.SDK_INT >= 11) {
@@ -268,7 +292,20 @@ final class SpiceSession implements Closeable {
             this.display.jpegDecoder = new DisplayState.JpegDecoder() {
                 @Override
                 public boolean decode(byte[] data, int off, int len, int expectedW, int expectedH, int[] outArgb) {
-                    return JpegModern.decode(jctx, data, off, len, expectedW, expectedH, outArgb);
+                    long bytes = 4L * expectedW * expectedH;
+                    if (!videoMemory.reserve(2 * bytes)) return false;
+                    boolean retained = false;
+                    try {
+                        if (!JpegModern.decode(jctx, data, off, len, expectedW, expectedH, outArgb)) return false;
+                        if (JpegModern.retainedBytes(jctx) == bytes) {
+                            videoMemory.release(jpegBytes);
+                            jpegBytes = bytes;
+                            retained = true;
+                        }
+                        return true;
+                    } finally {
+                        videoMemory.release(retained ? bytes : 2 * bytes);
+                    }
                 }
             };
         } else {
@@ -350,7 +387,7 @@ final class SpiceSession implements Closeable {
     boolean acquireStreamOverlay(StreamOverlaySnapshot out) {
         if (!streamOverlayEnabled || out == null) return false;
         synchronized (streamOverlayLock) {
-            if (overlayClosed || !overlayActive || overlayFrontIdx < 0) {
+            if (overlayClosed || overlayRenderIdx >= 0 || !overlayActive || overlayFrontIdx < 0) {
                 return false;
             }
             Bitmap bmp = overlayPool[overlayFrontIdx];
@@ -359,6 +396,8 @@ final class SpiceSession implements Closeable {
             }
             overlayRenderIdx = overlayFrontIdx;
             out.bitmap = bmp;
+            out.sequence = overlaySequence;
+            out.receivedNanos = overlayReceivedNanos;
             out.streamId = overlayStreamId;
             out.surfaceId = overlaySurfaceId;
             out.flags = overlayFlags;
@@ -376,7 +415,7 @@ final class SpiceSession implements Closeable {
     void releaseStreamOverlay() {
         synchronized (streamOverlayLock) {
             overlayRenderIdx = -1;
-            if (overlayClosed) {
+            if (videoReleased) {
                 recycleOverlayPoolLocked();
             }
         }
@@ -390,6 +429,8 @@ final class SpiceSession implements Closeable {
                     if (!b.isRecycled()) b.recycle();
                 } catch (Throwable ignored) {}
                 overlayPool[i] = null;
+                videoMemory.release(slotBytes[i]);
+                slotBytes[i] = 0;
             }
         }
         overlayFrontIdx = -1;
@@ -410,7 +451,8 @@ final class SpiceSession implements Closeable {
         return -1;
     }
 
-    private void flushStreamOverlayToSurface() {
+    // Only the MJPEG consumer or the display producer after awaitIdle can write.
+    private void flushStreamOverlayToSurface() throws IOException {
         Bitmap bmp;
         int sId, flags, w, h, areaW, areaH;
         DisplayState.Rect dest;
@@ -439,17 +481,15 @@ final class SpiceSession implements Closeable {
             overlayClipRects = null;
         }
         int need = w * h;
-        if (need <= 0 || dest == null) return;
-        if (overlayFlushScratch == null || overlayFlushScratch.length < need) {
-            overlayFlushScratch = new int[need];
-        }
+        if (need <= 0 || dest == null || !DisplayState.visibleClip(clipRects)) return;
+        int[] pixels = scratch(need);
         try {
-            bmp.getPixels(overlayFlushScratch, 0, w, 0, 0, w, h);
-        } catch (Throwable ignored) {
-            return;
+            bmp.getPixels(pixels, 0, w, 0, 0, w, h);
+        } catch (RuntimeException ex) {
+            throw new IOException("video readback failed");
         }
         synchronized (display.lock) {
-            display.blitRawStreamOverlay(sId, flags, w, h, areaW, areaH, dest, clipRects, overlayFlushScratch);
+            display.blitRawStreamOverlay(sId, flags, w, h, areaW, areaH, dest, clipRects, pixels);
         }
     }
 
@@ -497,9 +537,8 @@ final class SpiceSession implements Closeable {
         mainThread = spawnDaemon("retespice-main", new Runnable() {
             @Override public void run() { runMainLoop(); }
         });
-        displayThread = spawnDaemon("retespice-display", new Runnable() {
-            @Override public void run() { runDisplayLoop(); }
-        });
+        if (streamOverlayEnabled) videoDecThread = startVideoThread(true);
+        displayThread = startVideoThread(false);
         if (inputsCh != null) {
             inputsThread = spawnDaemon("retespice-inputs", new Runnable() {
                 @Override public void run() { runInputsLoop(); }
@@ -540,6 +579,51 @@ final class SpiceSession implements Closeable {
                 logRing.append("[WebDAV] init failed: " + ex.getMessage());
             }
         }
+    }
+
+    private Thread startVideoThread(final boolean decoder) {
+        synchronized (streamOverlayLock) {
+            if (overlayClosed) return null;
+            videoUsers++;
+        }
+        boolean launched = false;
+        try {
+            Thread t = spawnDaemon(decoder ? "retespice-video-dec" : "retespice-display", new Runnable() {
+                @Override public void run() {
+                    try {
+                        if (decoder) runVideoDecLoop();
+                        else runDisplayLoop();
+                    } finally {
+                        videoQueue.close();
+                        finishVideoUser();
+                    }
+                }
+            });
+            launched = true;
+            return t;
+        } finally {
+            if (!launched) finishVideoUser();
+        }
+    }
+
+    private void finishVideoUser() {
+        synchronized (streamOverlayLock) { videoUsers--; }
+        releaseVideoIfIdle();
+    }
+
+    private void releaseVideoIfIdle() {
+        synchronized (streamOverlayLock) {
+            if (!overlayClosed || videoUsers != 0 || videoReleased) return;
+            videoReleased = true;
+            if (videoScratch != null) videoMemory.release(4L * videoScratch.length);
+            videoScratch = null;
+            videoMemory.release(jpegBytes);
+            jpegBytes = 0;
+            if (overlayRenderIdx < 0) recycleOverlayPoolLocked();
+        }
+        // DisplayState also owns the MediaCodec context.
+        synchronized (display.lock) { display.destroy(); }
+        if (Build.VERSION.SDK_INT >= 11 && jpegCtx != null) JpegModern.destroy(jpegCtx);
     }
 
     private Thread spawnDaemon(String name, Runnable r) {
@@ -651,9 +735,12 @@ final class SpiceSession implements Closeable {
                 try {
                     for (int i = 0; i < count; i++) {
                         int mask = tracker.buttonsMask();
-                        InputsState.sendMousePress(inputsCh, btn, mask | InputTracker.buttonToMask(btn));
-                        InputsState.sendMouseRelease(inputsCh, btn, mask);
+                        inputsCh.writeMsgBuffered(SpiceProto.MSGC_INPUTS_MOUSE_PRESS,
+                                InputsState.encodeMouseButton(btn, mask | InputTracker.buttonToMask(btn)));
+                        inputsCh.writeMsgBuffered(SpiceProto.MSGC_INPUTS_MOUSE_RELEASE,
+                                InputsState.encodeMouseButton(btn, mask));
                     }
+                    inputsCh.flushTx();
                 } catch (IOException ex) {
                     markInputsBroken(ex);
                 }
@@ -679,13 +766,97 @@ final class SpiceSession implements Closeable {
         });
     }
 
+    void sendKeyRepeatDown(final int xtMake) {
+        if (xtMake == 0) return;
+        enqueueInput(new Runnable() {
+            @Override public void run() {
+                try {
+                    if (!tracker.isKeyDown(xtMake)) {
+                        tracker.onKey(xtMake, true);
+                    }
+                    InputsState.sendKeyDown(inputsCh, xtMake);
+                } catch (IOException ex) {
+                    markInputsBroken(ex);
+                }
+            }
+        });
+    }
+
+    void sendKeyWithModifiers(
+            final int xtMake, final boolean down,
+            final boolean needCtrl, final boolean needAlt,
+            final boolean needShift, final boolean needMeta) {
+        if (xtMake == 0) return;
+        enqueueInput(new Runnable() {
+            @Override public void run() {
+                try {
+                    if (down) {
+                        if (needCtrl) { tracker.onKey(XtScancode.LCTRL, true); InputsState.sendKeyDownBuffered(inputsCh, XtScancode.LCTRL); }
+                        if (needAlt) { tracker.onKey(XtScancode.LALT, true); InputsState.sendKeyDownBuffered(inputsCh, XtScancode.LALT); }
+                        if (needShift) { tracker.onKey(XtScancode.LSHIFT, true); InputsState.sendKeyDownBuffered(inputsCh, XtScancode.LSHIFT); }
+                        if (needMeta) { tracker.onKey(XtScancode.LWIN, true); InputsState.sendKeyDownBuffered(inputsCh, XtScancode.LWIN); }
+                        tracker.onKey(xtMake, true);
+                        InputsState.sendKeyDownBuffered(inputsCh, xtMake);
+                    } else {
+                        tracker.onKey(xtMake, false);
+                        InputsState.sendKeyUpBuffered(inputsCh, xtMake);
+                        if (needMeta) { tracker.onKey(XtScancode.LWIN, false); InputsState.sendKeyUpBuffered(inputsCh, XtScancode.LWIN); }
+                        if (needShift) { tracker.onKey(XtScancode.LSHIFT, false); InputsState.sendKeyUpBuffered(inputsCh, XtScancode.LSHIFT); }
+                        if (needAlt) { tracker.onKey(XtScancode.LALT, false); InputsState.sendKeyUpBuffered(inputsCh, XtScancode.LALT); }
+                        if (needCtrl) { tracker.onKey(XtScancode.LCTRL, false); InputsState.sendKeyUpBuffered(inputsCh, XtScancode.LCTRL); }
+                    }
+                    inputsCh.flushTx();
+                } catch (IOException ex) {
+                    markInputsBroken(ex);
+                }
+            }
+        });
+    }
+
     void sendKeyTap(final int xtMake) {
         if (xtMake == 0) return;
         enqueueInput(new Runnable() {
             @Override public void run() {
                 try {
-                    InputsState.sendKeyDown(inputsCh, xtMake);
-                    InputsState.sendKeyUp(inputsCh, xtMake);
+                    InputsState.sendKeyDownBuffered(inputsCh, xtMake);
+                    InputsState.sendKeyUpBuffered(inputsCh, xtMake);
+                    inputsCh.flushTx();
+                } catch (IOException ex) {
+                    markInputsBroken(ex);
+                }
+            }
+        });
+    }
+
+    void sendBackspaces(final int count) {
+        final int n = Math.min(64, Math.max(0, count));
+        if (n == 0) return;
+        enqueueInput(new Runnable() {
+            @Override public void run() {
+                try {
+                    for (int i = 0; i < n; i++) {
+                        InputsState.sendKeyDownBuffered(inputsCh, XtScancode.BACKSPACE);
+                        InputsState.sendKeyUpBuffered(inputsCh, XtScancode.BACKSPACE);
+                    }
+                    inputsCh.flushTx();
+                } catch (IOException ex) {
+                    markInputsBroken(ex);
+                }
+            }
+        });
+    }
+
+    void sendForwardDeletes(final int count) {
+        final int n = Math.min(64, Math.max(0, count));
+        if (n == 0) return;
+        enqueueInput(new Runnable() {
+            @Override public void run() {
+                try {
+                    for (int i = 0; i < n; i++) {
+                        InputsState.sendKeyDownBuffered(inputsCh, XtScancode.DELETE);
+                        InputsState.sendKeyUpBuffered(inputsCh, XtScancode.DELETE);
+                    }
+                    inputsCh.flushTx();
                 } catch (IOException ex) {
                     markInputsBroken(ex);
                 }
@@ -698,16 +869,98 @@ final class SpiceSession implements Closeable {
         enqueueInput(new Runnable() {
             @Override public void run() {
                 try {
-                    for (int i = 0; i < text.length(); i++) {
-                        int packed = XtScancode.asciiToKey(text.charAt(i));
-                        if (packed == 0) continue;
-                        boolean shift = (packed & XtScancode.SHIFT_FLAG) != 0;
-                        int make = packed & ~XtScancode.SHIFT_FLAG;
-                        if (shift) InputsState.sendKeyDown(inputsCh, XtScancode.LSHIFT);
-                        InputsState.sendKeyDown(inputsCh, make);
-                        InputsState.sendKeyUp(inputsCh, make);
-                        if (shift) InputsState.sendKeyUp(inputsCh, XtScancode.LSHIFT);
+                    sendAsciiTextNow(text);
+                } catch (IOException ex) {
+                    markInputsBroken(ex);
+                }
+            }
+        });
+    }
+
+    private void sendAsciiTextNow(String text) throws IOException {
+        boolean any = false;
+        for (int i = 0; i < text.length(); i++) {
+            int packed = XtScancode.asciiToKey(text.charAt(i));
+            if (packed == 0) continue;
+            boolean shift = (packed & XtScancode.SHIFT_FLAG) != 0;
+            int make = packed & ~XtScancode.SHIFT_FLAG;
+            if (shift) InputsState.sendKeyDownBuffered(inputsCh, XtScancode.LSHIFT);
+            InputsState.sendKeyDownBuffered(inputsCh, make);
+            InputsState.sendKeyUpBuffered(inputsCh, make);
+            if (shift) InputsState.sendKeyUpBuffered(inputsCh, XtScancode.LSHIFT);
+            any = true;
+        }
+        if (any) {
+            inputsCh.flushTx();
+        }
+    }
+
+    boolean canUnicodeClipboardPaste() {
+        String mode = settings.clipboardMode;
+        return agentConnected && !"off".equals(mode) && !"guest_to_host".equals(mode);
+    }
+
+    void sendHangulAs2Beolsik(String text) {
+        String ascii = XtScancode.hangulTo2BeolsikAscii(text);
+        if (ascii.length() > 0) sendAsciiText(ascii);
+    }
+
+    void sendUnicodeTextViaClipboard(final String text) {
+        if (text == null || text.length() == 0) return;
+        if (!canUnicodeClipboardPaste()) {
+            sendHangulAs2Beolsik(text);
+            return;
+        }
+        enqueueInput(new Runnable() {
+            @Override public void run() {
+                int mySeq;
+                synchronized (unicodePasteLock) {
+                    mySeq = ++unicodePasteSeq;
+                    unicodePasteServedSeq = 0;
+                }
+                if (!pushHostClipboardText(text)) {
+                    try {
+                        String fallback = XtScancode.hangulTo2BeolsikAscii(text);
+                        if (fallback.length() > 0) sendAsciiTextNow(fallback);
+                    } catch (IOException ex) {
+                        markInputsBroken(ex);
                     }
+                    return;
+                }
+                boolean served = false;
+                long deadline = System.currentTimeMillis() + 250L;
+                synchronized (unicodePasteLock) {
+                    while (!closed.get() && unicodePasteServedSeq != mySeq) {
+                        long rem = deadline - System.currentTimeMillis();
+                        if (rem <= 0L) break;
+                        try {
+                            unicodePasteLock.wait(rem);
+                        } catch (InterruptedException ignored) {
+                            return;
+                        }
+                    }
+                    served = (unicodePasteServedSeq == mySeq);
+                }
+                if (!served || closed.get()) {
+                    try {
+                        String fallback = XtScancode.hangulTo2BeolsikAscii(text);
+                        if (fallback.length() > 0) sendAsciiTextNow(fallback);
+                    } catch (IOException ex) {
+                        markInputsBroken(ex);
+                    }
+                    return;
+                }
+                try {
+                    Thread.sleep(15L);
+                } catch (InterruptedException ignored) {
+                    return;
+                }
+                try {
+                    InputsState.sendKeyDownBuffered(inputsCh, XtScancode.LCTRL);
+                    InputsState.sendKeyDownBuffered(inputsCh, 0x2F /* V */);
+                    InputsState.sendKeyUpBuffered(inputsCh, 0x2F /* V */);
+                    InputsState.sendKeyUpBuffered(inputsCh, XtScancode.LCTRL);
+                    inputsCh.flushTx();
                 } catch (IOException ex) {
                     markInputsBroken(ex);
                 }
@@ -1018,6 +1271,14 @@ final class SpiceSession implements Closeable {
                     byte[] bytes = norm.getBytes(UTF8);
                     enqueueAgentMessage(VdAgent.CLIPBOARD,
                             VdAgent.encodeClipboardData(hasSel, req.selection, VdAgent.CLIPBOARD_UTF8_TEXT, bytes));
+                    enqueueAgentTask(new Runnable() {
+                        @Override public void run() {
+                            synchronized (unicodePasteLock) {
+                                unicodePasteServedSeq = unicodePasteSeq;
+                                unicodePasteLock.notifyAll();
+                            }
+                        }
+                    });
                 }
                 break;
             }
@@ -1169,6 +1430,7 @@ final class SpiceSession implements Closeable {
     }
 
     private void runInputTxLoop() {
+        try { Process.setThreadPriority(-2); } catch (Throwable ignored) {}
         int[] posTmp = new int[3];
         int[] motTmp = new int[2];
         try {
@@ -1185,7 +1447,7 @@ final class SpiceSession implements Closeable {
                         if (motionCoalescer.hasPending()) {
                             long now = System.currentTimeMillis();
                             boolean canMove = (inputs.motionsInFlight < InputsState.MOTION_ACK_LIMIT)
-                                    || ((now - lastMotionSentMs) > 600L);
+                                    || ((now - lastMotionSentMs) > 150L);
                             if (canMove) {
                                 if (motionCoalescer.takePosition(posTmp)) {
                                     sendPos = true;
@@ -1196,7 +1458,7 @@ final class SpiceSession implements Closeable {
                                     break;
                                 }
                             }
-                            inputLock.wait(100L);
+                            inputLock.wait(20L);
                         } else {
                             inputLock.wait();
                         }
@@ -1318,16 +1580,7 @@ final class SpiceSession implements Closeable {
         }
     }
 
-    private void checkVideoNegotiation() {
-        int codec;
-        long errs;
-        long frames;
-        synchronized (display.lock) {
-            codec = display.stats.lastStreamCodec;
-            if (codec <= 0 || codec >= display.stats.streamErrorsByCodec.length) return;
-            errs = display.stats.streamErrorsByCodec[codec];
-            frames = display.stats.streamFramesByCodec[codec];
-        }
+    private void checkVideoNegotiation(int codec, int errs) {
         if (codec != lastJudgedStreamCodec) {
             lastJudgedStreamCodec = codec;
             VideoNegotiator.Verdict v = VideoNegotiator.judgeStream(codec, videoPreferredFirst);
@@ -1335,14 +1588,14 @@ final class SpiceSession implements Closeable {
             logRing.append("[Video] Stream codec=" + VideoNegotiator.codecName(codec)
                     + " -> " + VideoNegotiator.verdictText(v));
         }
-        if (VideoNegotiator.shouldDrop(codec, errs, frames, VideoNegotiator.AUTO_DROP_THRESHOLD)) {
+        if (VideoNegotiator.shouldDrop(codec, errs, 0, VideoNegotiator.AUTO_DROP_THRESHOLD)) {
             int cbit = VideoNegotiator.bit(codec);
             if ((videoDroppedMask & cbit) == 0) {
                 videoDroppedMask |= cbit;
                 byte[] nextOrder = VideoNegotiator.preferenceOrder(videoDecMask, videoDroppedMask);
                 videoPreferredFirst = nextOrder.length > 0 ? (nextOrder[0] & 0xFF) : SpiceProto.VIDEO_CODEC_MJPEG;
                 logRing.append("[Video] Dropping failing codec " + VideoNegotiator.codecName(codec)
-                        + " (errs=" + errs + ", frames=0); next=" + VideoNegotiator.codecName(videoPreferredFirst));
+                        + " (consecutive errors=" + errs + "); next=" + VideoNegotiator.codecName(videoPreferredFirst));
                 if ((displayCh.channelCaps() & (1L << SpiceProto.DISPLAY_CAP_PREF_VIDEO_CODEC_TYPE)) != 0L) {
                     try {
                         displayCh.sendPreferredVideoCodecs(nextOrder);
@@ -1354,161 +1607,182 @@ final class SpiceSession implements Closeable {
         }
     }
 
+    // Decode and readback are serialized by the queue barrier.
+    private int[] scratch(int pixels) throws IOException {
+        if (videoScratch != null && videoScratch.length >= pixels) return videoScratch;
+        long bytes = 4L * pixels;
+        if (!videoMemory.reserve(bytes)) throw new IOException("video scratch budget exhausted");
+        try {
+            int[] replacement = new int[pixels];
+            if (videoScratch != null) videoMemory.release(4L * videoScratch.length);
+            videoScratch = replacement;
+            return replacement;
+        } catch (OutOfMemoryError oom) {
+            videoMemory.release(bytes);
+            throw new IOException("video frame allocation failed");
+        }
+    }
+
+    private void flushIfChanged(DisplayState.StreamJob job) throws IOException {
+        boolean flush;
+        synchronized (streamOverlayLock) {
+            DisplayState.Rect a = overlayDest, b = job.dest;
+            flush = overlayActive && (overlayStreamId != job.id || a == null ||
+                    a.left != b.left || a.right != b.right || a.top != b.top || a.bottom != b.bottom);
+        }
+        if (flush) flushStreamOverlayToSurface();
+    }
+
+    private void publishOverlay(int idx, Bitmap bitmap, DisplayState.StreamJob job, boolean reserved) {
+        synchronized (streamOverlayLock) {
+            Bitmap old = overlayPool[idx];
+            if (old != bitmap && old != null && !old.isRecycled()) old.recycle();
+            if (reserved) videoMemory.release(slotBytes[idx]);
+            slotBytes[idx] = 4L * job.w * job.h;
+            overlayPool[idx] = bitmap;
+            if (overlayClosed) return;
+            overlayFrontIdx = idx;
+            overlaySequence++;
+            overlayReceivedNanos = job.receivedNanos;
+            overlayActive = true;
+            overlayStreamId = job.id;
+            overlaySurfaceId = job.surfaceId;
+            overlayFlags = job.flags;
+            overlayCodec = job.codecType;
+            overlayW = job.w;
+            overlayH = job.h;
+            overlayAreaW = job.areaW;
+            overlayAreaH = job.areaH;
+            overlayDest = job.dest;
+            overlayClipRects = job.overlayClips();
+        }
+        synchronized (display.lock) { display.recordStreamFrameDrawn(job.codecType); }
+    }
+
+    private void runVideoDecLoop() {
+        try { Process.setThreadPriority(-2); } catch (RuntimeException ignored) {}
+        try {
+            while (!closed.get()) {
+                VideoQueue.Frame f = videoQueue.take();
+                if (f == null) break;
+                try {
+                    DisplayState.StreamJob job = f.job;
+                    flushIfChanged(job);
+                    int idx = pickFreeOverlaySlot();
+                    if (idx < 0) throw new IOException("no free video slot");
+                    long bytes = 4L * job.w * job.h;
+                    // Include a temporary bitmap for a padded frame or failed inBitmap reuse.
+                    if (!videoMemory.reserve(2 * bytes)) throw new IOException("JPEG budget exhausted");
+                    Bitmap decoded = null;
+                    try {
+                        decoded = JpegModern.decodeToBitmap(f.body, job.dataOff, job.dataLen,
+                                job.w, job.h, overlayPool[idx], budget.preferRgb565);
+                        if (decoded == null) {
+                            synchronized (display.lock) { display.recordStreamFrameError(job.codecType); }
+                        } else {
+                            publishOverlay(idx, decoded, job, true);
+                        }
+                    } finally {
+                        videoMemory.release(decoded == null ? 2 * bytes : bytes);
+                    }
+                    SessionListener l = listener;
+                    if (l != null && !closed.get()) l.onFrameDirty();
+                } finally {
+                    videoQueue.done();
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Exception e) {
+            if (!closed.get()) {
+                notifyDisconnected("Video worker: " + e.getMessage());
+                close();
+            }
+        }
+    }
+
+    private void decodeVideo(DisplayState.StreamJob job, byte[] body) throws IOException {
+        videoQueue.awaitIdle();
+        if (streamOverlayEnabled) flushIfChanged(job);
+        int count = job.w * job.h;
+        int[] buf = scratch(count);
+        int result = display.decodeStreamJob(job, body, buf);
+        job.health.record(result);
+        if (!streamOverlayEnabled) {
+            synchronized (display.lock) { display.commitStreamFrame(job, buf, result); }
+        } else if (result == DisplayState.VIDEO_OK) {
+            int idx = pickFreeOverlaySlot();
+            if (idx < 0) throw new IOException("no free video slot");
+            Bitmap old = overlayPool[idx];
+            Bitmap target = old;
+            long bytes = 4L * count;
+            boolean replace = old == null || old.isRecycled() || old.getWidth() != job.w
+                    || old.getHeight() != job.h || old.getConfig() != Bitmap.Config.ARGB_8888;
+            if (replace && !videoMemory.reserve(bytes)) throw new IOException("bitmap budget exhausted");
+            boolean published = false;
+            try {
+                if (replace) {
+                    target = Bitmap.createBitmap(job.w, job.h, Bitmap.Config.ARGB_8888);
+                    if (Build.VERSION.SDK_INT >= 12) SurfaceModern.setHasAlphaFalse(target);
+                }
+                target.setPixels(buf, 0, job.w, 0, 0, job.w, job.h);
+                publishOverlay(idx, target, job, replace);
+                published = true;
+            } catch (OutOfMemoryError oom) {
+                throw new IOException("video bitmap allocation failed");
+            } finally {
+                if (replace && !published) {
+                    if (target != old && target != null) target.recycle();
+                    videoMemory.release(bytes);
+                }
+            }
+        } else if (result == DisplayState.VIDEO_ERR) {
+            synchronized (display.lock) { display.recordStreamFrameError(job.codecType); }
+        }
+        if (result == DisplayState.VIDEO_ERR) logVideoDecodeError(job.codecType);
+        checkVideoNegotiation(job.codecType, job.health.errors());
+    }
+
     private void runDisplayLoop() {
+        try { Process.setThreadPriority(-2); } catch (Throwable ignored) {}
         SpiceChannel.MsgHeader hdr = new SpiceChannel.MsgHeader();
         final int[] lastPrim = new int[2];
         final boolean[] immediateArr = new boolean[1];
-        final DisplayState.StreamJob streamJob = new DisplayState.StreamJob();
-        final int[][] decodeBufHolder = new int[1][];
+        final boolean[] needsRender = new boolean[1];
         int batch = 0;
         long batchStart = 0L;
         try {
             while (!closed.get()) {
                 immediateArr[0] = false;
                 byte[] body = displayCh.readMsg(hdr);
+                final long receivedNanos = System.nanoTime();
                 displayCh.dispatchMsg(hdr, body, new SpiceChannel.SubMsgHandler() {
                     @Override public void onSubMsg(int type, byte[] subBody) throws IOException {
-                        if (type == SpiceProto.MSG_DISPLAY_MARK
-                                || type == SpiceProto.MSG_DISPLAY_STREAM_DATA
-                                || type == SpiceProto.MSG_DISPLAY_STREAM_DATA_SIZED
-                                || type == SpiceProto.MSG_DISPLAY_SURFACE_CREATE) {
-                            immediateArr[0] = true;
+                        boolean data = type == SpiceProto.MSG_DISPLAY_STREAM_DATA
+                                || type == SpiceProto.MSG_DISPLAY_STREAM_DATA_SIZED;
+                        if (!data) {
+                            videoQueue.awaitIdle();
+                            needsRender[0] = true;
                         }
+                        if (type == SpiceProto.MSG_DISPLAY_MARK || type == SpiceProto.MSG_DISPLAY_SURFACE_CREATE)
+                            immediateArr[0] = true;
                         try {
                             int cw = 0;
                             int ch = 0;
-                            if (type == SpiceProto.MSG_DISPLAY_STREAM_DATA
-                                    || type == SpiceProto.MSG_DISPLAY_STREAM_DATA_SIZED) {
-                                boolean sized = (type == SpiceProto.MSG_DISPLAY_STREAM_DATA_SIZED);
+                            if (data) {
+                                DisplayState.StreamJob job = new DisplayState.StreamJob();
+                                boolean sized = type == SpiceProto.MSG_DISPLAY_STREAM_DATA_SIZED;
                                 boolean ready;
                                 synchronized (display.lock) {
-                                    ready = display.prepareStreamJob(subBody, sized, streamJob);
+                                    ready = display.prepareStreamJob(subBody, sized, job);
                                 }
                                 if (ready) {
-                                    if (streamOverlayEnabled) {
-                                        boolean needFlushPrev;
-                                        synchronized (streamOverlayLock) {
-                                            needFlushPrev = overlayActive && overlayStreamId != streamJob.id;
-                                        }
-                                        if (needFlushPrev) {
-                                            flushStreamOverlayToSurface();
-                                        }
-                                        int writeIdx = pickFreeOverlaySlot();
-                                        if (writeIdx >= 0) {
-                                            if (streamJob.useJpeg) {
-                                                Bitmap prevBmp;
-                                                synchronized (streamOverlayLock) {
-                                                    prevBmp = overlayPool[writeIdx];
-                                                }
-                                                Bitmap decoded = JpegModern.decodeToBitmap(
-                                                        subBody, streamJob.dataOff, streamJob.dataLen,
-                                                        streamJob.w, streamJob.h, prevBmp, budget.preferRgb565);
-                                                if (decoded != null) {
-                                                    DisplayState.Rect[] clipCopy;
-                                                    synchronized (display.lock) {
-                                                        clipCopy = display.copyJobClipRects(streamJob);
-                                                        display.recordStreamFrameDrawn(streamJob.codecType);
-                                                    }
-                                                    synchronized (streamOverlayLock) {
-                                                        if (decoded != prevBmp && prevBmp != null && !prevBmp.isRecycled()) {
-                                                            try { prevBmp.recycle(); } catch (Throwable ignored) {}
-                                                        }
-                                                        if (overlayClosed) {
-                                                            try { decoded.recycle(); } catch (Throwable ignored) {}
-                                                            overlayPool[writeIdx] = null;
-                                                        } else {
-                                                            overlayPool[writeIdx] = decoded;
-                                                            overlayFrontIdx = writeIdx;
-                                                            overlayActive = true;
-                                                            overlayStreamId = streamJob.id;
-                                                            overlaySurfaceId = streamJob.surfaceId;
-                                                            overlayFlags = streamJob.flags;
-                                                            overlayCodec = streamJob.codecType;
-                                                            overlayW = streamJob.w;
-                                                            overlayH = streamJob.h;
-                                                            overlayAreaW = streamJob.areaW;
-                                                            overlayAreaH = streamJob.areaH;
-                                                            overlayDest = streamJob.dest;
-                                                            overlayClipRects = clipCopy;
-                                                        }
-                                                    }
-                                                } else {
-                                                    synchronized (display.lock) {
-                                                        display.recordStreamFrameError(streamJob.codecType);
-                                                    }
-                                                }
-                                            } else {
-                                                int needPx = streamJob.w * streamJob.h;
-                                                int[] buf = decodeBufHolder[0];
-                                                if (buf == null || buf.length < needPx) {
-                                                    buf = new int[needPx];
-                                                    decodeBufHolder[0] = buf;
-                                                }
-                                                int res = display.decodeStreamJob(streamJob, subBody, buf);
-                                                if (res == DisplayState.VIDEO_OK) {
-                                                    Bitmap target;
-                                                    synchronized (streamOverlayLock) {
-                                                        target = overlayPool[writeIdx];
-                                                    }
-                                                    if (target == null || target.isRecycled()
-                                                            || target.getWidth() != streamJob.w
-                                                            || target.getHeight() != streamJob.h
-                                                            || target.getConfig() != Bitmap.Config.ARGB_8888) {
-                                                        if (target != null && !target.isRecycled()) {
-                                                            try { target.recycle(); } catch (Throwable ignored) {}
-                                                        }
-                                                        target = Bitmap.createBitmap(
-                                                                streamJob.w, streamJob.h, Bitmap.Config.ARGB_8888);
-                                                    }
-                                                    target.setPixels(buf, 0, streamJob.w, 0, 0, streamJob.w, streamJob.h);
-                                                    DisplayState.Rect[] clipCopy;
-                                                    synchronized (display.lock) {
-                                                        clipCopy = display.copyJobClipRects(streamJob);
-                                                        display.recordStreamFrameDrawn(streamJob.codecType);
-                                                    }
-                                                    synchronized (streamOverlayLock) {
-                                                        if (overlayClosed) {
-                                                            try { target.recycle(); } catch (Throwable ignored) {}
-                                                            overlayPool[writeIdx] = null;
-                                                        } else {
-                                                            overlayPool[writeIdx] = target;
-                                                            overlayFrontIdx = writeIdx;
-                                                            overlayActive = true;
-                                                            overlayStreamId = streamJob.id;
-                                                            overlaySurfaceId = streamJob.surfaceId;
-                                                            overlayFlags = streamJob.flags;
-                                                            overlayCodec = streamJob.codecType;
-                                                            overlayW = streamJob.w;
-                                                            overlayH = streamJob.h;
-                                                            overlayAreaW = streamJob.areaW;
-                                                            overlayAreaH = streamJob.areaH;
-                                                            overlayDest = streamJob.dest;
-                                                            overlayClipRects = clipCopy;
-                                                        }
-                                                    }
-                                                } else if (res != DisplayState.VIDEO_AGAIN) {
-                                                    synchronized (display.lock) {
-                                                        display.recordStreamFrameError(streamJob.codecType);
-                                                    }
-                                                    logVideoDecodeError(streamJob.codecType);
-                                                }
-                                            }
-                                        }
+                                    if (streamOverlayEnabled && job.useJpeg) {
+                                        job.receivedNanos = receivedNanos;
+                                        videoQueue.put(job, subBody);
                                     } else {
-                                        int needPx = streamJob.w * streamJob.h;
-                                        int[] buf = decodeBufHolder[0];
-                                        if (buf == null || buf.length < needPx) {
-                                            buf = new int[needPx];
-                                            decodeBufHolder[0] = buf;
-                                        }
-                                        // Decode outside display.lock so render thread never stalls waiting on MediaCodec/JPEG
-                                        int res = display.decodeStreamJob(streamJob, subBody, buf);
-                                        synchronized (display.lock) {
-                                            display.commitStreamFrame(streamJob, buf, res);
-                                        }
-                                        if (res == DisplayState.VIDEO_ERR) {
-                                            logVideoDecodeError(streamJob.codecType);
-                                        }
+                                        decodeVideo(job, subBody);
+                                        immediateArr[0] = needsRender[0] = true;
                                     }
                                 }
                             } else {
@@ -1527,7 +1801,9 @@ final class SpiceSession implements Closeable {
                                                 if (SpiceProto.getI32LE(subBody, 0) == overlayStreamId) {
                                                     needFlush = true;
                                                 }
-                                            } else if (DisplayState.messageIntersectsRect(
+                                            } else if (type == SpiceProto.MSG_DISPLAY_STREAM_CREATE
+                                                    || DisplayState.mayReadSurface(type, subBody)
+                                                    || DisplayState.messageIntersectsRect(
                                                     type, subBody, overlaySurfaceId, overlayDest)) {
                                                 needFlush = true;
                                             }
@@ -1536,8 +1812,8 @@ final class SpiceSession implements Closeable {
                                     if (needFlush) {
                                         flushStreamOverlayToSurface();
                                     }
+                                    display.handleMsgAsyncDecode(type, subBody);
                                     synchronized (display.lock) {
-                                        display.handleMsg(type, subBody);
                                         DisplayState.Surface prim = display.primarySurface();
                                         if (prim != null) {
                                             cw = prim.width;
@@ -1556,8 +1832,8 @@ final class SpiceSession implements Closeable {
                                         }
                                     }
                                 } else {
+                                    display.handleMsgAsyncDecode(type, subBody);
                                     synchronized (display.lock) {
-                                        display.handleMsg(type, subBody);
                                         DisplayState.Surface prim = display.primarySurface();
                                         if (prim != null) {
                                             cw = prim.width;
@@ -1596,10 +1872,8 @@ final class SpiceSession implements Closeable {
                                     }
                                 }
                             }
-                            if (type == SpiceProto.MSG_DISPLAY_STREAM_CREATE
-                                    || type == SpiceProto.MSG_DISPLAY_STREAM_DATA
-                                    || type == SpiceProto.MSG_DISPLAY_STREAM_DATA_SIZED) {
-                                checkVideoNegotiation();
+                            if (type == SpiceProto.MSG_DISPLAY_STREAM_CREATE) {
+                                checkVideoNegotiation(display.stats.lastStreamCodec, 0);
                             }
                         } catch (CodecException ex) {
                             int imgType;
@@ -1618,21 +1892,24 @@ final class SpiceSession implements Closeable {
                         }
                     }
                 });
-                long now = System.currentTimeMillis();
-                if (!immediateArr[0] && displayCh.hasBufferedInput() && batch < 16) {
+                long now = android.os.SystemClock.uptimeMillis();
+                if (!immediateArr[0] && displayCh.hasBufferedInput() && batch < 32) {
                     if (batch == 0) batchStart = now;
-                    if ((now - batchStart) < 8L) {
+                    if ((now - batchStart) < 12L) {
                         batch++;
                         continue;
                     }
                 }
                 batch = 0;
+                if (!needsRender[0]) continue;
+                needsRender[0] = false;
                 SessionListener l = listener;
                 if (l != null) l.onFrameDirty();
             }
         } catch (Exception ex) {
             if (!closed.get()) {
                 notifyDisconnected("Display channel: " + ex.getMessage());
+                close();
             }
         }
     }
@@ -1959,7 +2236,13 @@ final class SpiceSession implements Closeable {
               .append('\n');
         }
         sb.append("Render: ").append(renderHwCanvas ? "HW" : "SW")
-          .append(" (").append(renderFps).append(" fps)\n");
+          .append(" (").append(renderFps).append(" fps)");
+        long mjpegDroppedFrames = videoQueue.dropped();
+        if (mjpegDroppedFrames > 0L) {
+            sb.append(" dropped=").append(mjpegDroppedFrames);
+        }
+        sb.append('\n');
+        sb.append(videoTimings.summary());
         sb.append("Unhandled: ").append(st.unhandledMsgs)
           .append(" (last=").append(st.lastUnhandledType).append(")\n");
         sb.append("RX: ").append(rx / 1024L).append(" KB | TX: ").append(tx / 1024L).append(" KB");
@@ -1971,7 +2254,12 @@ final class SpiceSession implements Closeable {
 
     @Override
     public void close() {
-        if (!closed.compareAndSet(false, true)) return;
+        synchronized (streamOverlayLock) {
+            if (!closed.compareAndSet(false, true)) return;
+            overlayClosed = true;
+            overlayActive = false;
+        }
+        videoQueue.close();
         synchronized (agentLock) {
             agentConnected = false;
             agentTxChunks.clear();
@@ -1986,8 +2274,12 @@ final class SpiceSession implements Closeable {
             motionCoalescer.clear();
             inputLock.notifyAll();
         }
+        synchronized (unicodePasteLock) {
+            unicodePasteLock.notifyAll();
+        }
         if (inputTxThread != null) inputTxThread.interrupt();
         if (agentTxThread != null) agentTxThread.interrupt();
+        if (videoDecThread != null) videoDecThread.interrupt();
         playbackEngine.close();
         recordEngine.close();
         if (webDavServer != null) webDavServer.closeAll();
@@ -2005,20 +2297,7 @@ final class SpiceSession implements Closeable {
         if (playbackThread != null) playbackThread.interrupt();
         if (recordThread != null) recordThread.interrupt();
         if (webdavThread != null) webdavThread.interrupt();
-        synchronized (display.lock) { display.destroy(); }
-        synchronized (streamOverlayLock) {
-            overlayClosed = true;
-            overlayActive = false;
-            if (overlayRenderIdx < 0) {
-                recycleOverlayPoolLocked();
-            }
-        }
-        if (Build.VERSION.SDK_INT >= 11 && jpegCtx != null) {
-            JpegModern.destroy(jpegCtx);
-        }
-        if (Build.VERSION.SDK_INT >= 16 && videoCtx != null) {
-            MediaCodecModern.destroyAll(videoCtx);
-        }
+        releaseVideoIfIdle();
         synchronized (cursor.lock) { cursor.reset(); }
         clearActive(this);
         logRing.append("Session closed (" + profile.name + ")");
@@ -2030,13 +2309,23 @@ final class SpiceSession implements Closeable {
         }
     }
 
-    private static final class AndroidJpegDecoder implements DisplayState.JpegDecoder {
+    private final class AndroidJpegDecoder implements DisplayState.JpegDecoder {
         @Override
         public boolean decode(byte[] data, int off, int len, int expectedW, int expectedH, int[] outArgb) {
             Bitmap bm = null;
             Bitmap scaled = null;
+            long peak = 8L * expectedW * expectedH;
+            if (!videoMemory.reserve(peak)) return false;
             try {
                 BitmapFactory.Options opts = new BitmapFactory.Options();
+                if (off < 0 || len <= 0 || off > data.length - len || expectedW <= 0 || expectedH <= 0
+                        || (long) expectedW * expectedH > outArgb.length) return false;
+                opts.inJustDecodeBounds = true;
+                BitmapFactory.decodeByteArray(data, off, len, opts);
+                if (!"image/jpeg".equals(opts.outMimeType) || opts.outWidth <= 0 || opts.outHeight <= 0
+                        || opts.outWidth > expectedW || opts.outHeight > expectedH
+                        || expectedW - opts.outWidth >= 16 || expectedH - opts.outHeight >= 16) return false;
+                opts.inJustDecodeBounds = false;
                 opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
                 bm = BitmapFactory.decodeByteArray(data, off, len, opts);
                 if (bm == null) return false;
@@ -2047,9 +2336,10 @@ final class SpiceSession implements Closeable {
                 }
                 src.getPixels(outArgb, 0, expectedW, 0, 0, expectedW, expectedH);
                 return true;
-            } catch (Throwable t) {
+            } catch (RuntimeException | OutOfMemoryError t) {
                 return false;
             } finally {
+                videoMemory.release(peak);
                 if (scaled != null && scaled != bm) scaled.recycle();
                 if (bm != null) bm.recycle();
             }

@@ -72,6 +72,17 @@ public final class InputTracker {
         }
     }
 
+    public synchronized boolean isKeyDown(int makeScancode) {
+        if (makeScancode == 0 || XtScancode.isMakeOnly(makeScancode)) return false;
+        if (makeScancode == XtScancode.PAUSE) return pauseDown;
+        boolean isExt = (makeScancode & 0xFF) == 0xE0;
+        int code = isExt ? ((makeScancode >>> 8) & 0xFF) : (makeScancode & 0xFF);
+        if (!isExt && (makeScancode & ~0xFF) != 0) return false;
+        if (isExt && ((makeScancode & ~0xFFFF) != 0 || code == 0)) return false;
+        long[] arr = isExt ? extBits : normalBits;
+        return (arr[code >>> 6] & (1L << (code & 63))) != 0L;
+    }
+
     public synchronized void onMouseButton(int button, boolean down) {
         int mask = buttonToMask(button);
         if (mask == 0) return;

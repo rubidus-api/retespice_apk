@@ -466,7 +466,7 @@ public final class SpiceChannel implements Closeable {
         return false;
     }
 
-    public void writeMsg(int type, byte[] body) throws IOException {
+    public void writeMsgBuffered(int type, byte[] body) throws IOException {
         int bodyLen = body == null ? 0 : body.length;
         int hdrLen = miniHeader ? SpiceProto.MINI_HEADER_SIZE : SpiceProto.FULL_HEADER_SIZE;
         synchronized (writeLock) {
@@ -485,9 +485,21 @@ public final class SpiceChannel implements Closeable {
             if (bodyLen > 0) {
                 out.write(body);
             }
-            out.flush();
             txBytes += hdrLen + bodyLen;
             txMsgs++;
+        }
+    }
+
+    public void flushTx() throws IOException {
+        synchronized (writeLock) {
+            out.flush();
+        }
+    }
+
+    public void writeMsg(int type, byte[] body) throws IOException {
+        synchronized (writeLock) {
+            writeMsgBuffered(type, body);
+            out.flush();
         }
     }
 

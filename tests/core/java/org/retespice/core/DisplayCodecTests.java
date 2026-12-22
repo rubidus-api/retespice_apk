@@ -1295,6 +1295,88 @@ final class DisplayCodecTests {
         c.checkEq("overlay blit raw px3", 0xFFAABBCC, ds.primarySurface().pixels[2 * 8 + 3]);
         c.checkEq("overlay blit raw no double-count", 1L, ds.stats.streamFrames);
         ds.destroy();
+
+        // Multi-rect dirty tracking keeps disjoint rects separate, merges nearby, and collapses >16
+        DisplayState dm = new DisplayState(DisplayBudget.forHeapMb(64));
+        byte[] sc2 = new byte[20];
+        SpiceProto.putI32LE(sc2, 0, 0);
+        SpiceProto.putU32LE(sc2, 4, 200);
+        SpiceProto.putU32LE(sc2, 8, 200);
+        SpiceProto.putI32LE(sc2, 12, SpiceProto.SURFACE_FMT_32_xRGB);
+        SpiceProto.putI32LE(sc2, 16, SpiceProto.SURFACE_FLAG_PRIMARY);
+        dm.handleMsgAsyncDecode(SpiceProto.MSG_DISPLAY_SURFACE_CREATE, sc2);
+        dm.clearDirty();
+
+        byte[] fillTL = buildSolidFill(0, 0, 0, 10, 10, 0xFF111111);
+        byte[] fillBR = buildSolidFill(0, 180, 180, 190, 190, 0xFF222222);
+        dm.handleMsgAsyncDecode(SpiceProto.MSG_DISPLAY_DRAW_FILL, fillTL);
+        dm.handleMsgAsyncDecode(SpiceProto.MSG_DISPLAY_DRAW_FILL, fillBR);
+        DisplayState.Rect[] outRects = new DisplayState.Rect[DisplayState.MAX_DIRTY_RECTS];
+        int nd = dm.drainDirtyRects(outRects);
+        c.checkEq("dirty disjoint count", 2, nd);
+        c.check("dirty rect 0 TL", outRects[0].left == 0 && outRects[0].right == 10 && outRects[0].top == 0);
+        c.check("dirty rect 1 BR", outRects[1].left == 180 && outRects[1].right == 190 && outRects[1].top == 180);
+
+        // Collapse when >16 disjoint rects
+        for (int i = 0; i < 18; i++) {
+            int y = i * 22;
+            if (y + 2 <= 200) {
+                dm.handleMsgAsyncDecode(SpiceProto.MSG_DISPLAY_DRAW_FILL, buildSolidFill(0, 0, y, 2, y + 2, 0xFF333333));
+            }
+        }
+        for (int i = 0; i < 18; i++) {
+            int x = i * 22;
+            if (x + 2 <= 200) {
+                dm.handleMsgAsyncDecode(SpiceProto.MSG_DISPLAY_DRAW_FILL, buildSolidFill(0, x, 100, x + 2, 102, 0xFF444444));
+            }
+        }
+        int ndCollapse = dm.drainDirtyRects(outRects);
+        c.check("dirty collapse <= MAX_DIRTY_RECTS", ndCollapse >= 1 && ndCollapse <= DisplayState.MAX_DIRTY_RECTS);
+
+        // Async decode pixel parity for DRAW_FILL + LZ_RGB (ofs==1 solid run & ofs>=len copy)
+        dm.handleMsgAsyncDecode(SpiceProto.MSG_DISPLAY_DRAW_FILL, buildSolidFill(0, 4, 4, 12, 12, 0xFFABCDEF));
+        c.checkEq("async DRAW_FILL px", 0xFFABCDEF, dm.primarySurface().pixels[6 * 200 + 6]);
+        dm.destroy();
+
+        // LzDecoder fast-path round-trip (solid run ofs==1 + non-overlapping copy ofs>=len)
+        byte[] lzFast = new byte[4 + 28 + 13];
+        SpiceProto.putU32LE(lzFast, 0, 28 + 13);
+        SpiceProto.putU32LE(lzFast, 4, 0x4C5A2020);
+        putU32BE(lzFast, 8, 0x00010001);
+        putU32BE(lzFast, 12, 8); // RGB32
+        putU32BE(lzFast, 16, 8); // w=8
+        putU32BE(lzFast, 20, 1); // h=1
+        putU32BE(lzFast, 24, 32);
+        putU32BE(lzFast, 28, 1); // top-down
+        // literal 2 px: (0x11,0x22,0x33) and (0x44,0x55,0x66)
+        lzFast[32] = 1; // run=2
+        lzFast[33] = 0x33; lzFast[34] = 0x22; lzFast[35] = 0x11;
+        lzFast[36] = 0x66; lzFast[37] = 0x55; lzFast[38] = 0x44;
+        // match len=4, ofs=1 (repeat px1) -> ctrl=(4<<5)|0=0x80, ofsLow=0
+        lzFast[39] = (byte) 0x80; lzFast[40] = 0x00;
+        // match len=2, ofs=6 (copy px0, px1) -> ctrl=(2<<5)|0=0x40, ofsLow=5
+        lzFast[41] = 0x40; lzFast[42] = 0x05;
+        int[] lzOut = new int[8];
+        LzDecoder.decodeLz(SpiceProto.IMAGE_TYPE_LZ_RGB, 1L, lzFast, 0, 8, 1, null, null, lzOut, null);
+        c.checkEq("LZ fast ofs=1 px2", 0xFF445566, lzOut[2]);
+        c.checkEq("LZ fast ofs=1 px5", 0xFF445566, lzOut[5]);
+        c.checkEq("LZ fast copy px6", 0xFF112233, lzOut[6]);
+        c.checkEq("LZ fast copy px7", 0xFF445566, lzOut[7]);
+    }
+
+    private static byte[] buildSolidFill(int surfId, int l, int t, int r, int b, int color) {
+        byte[] m = new byte[20 + 1 + 1 + 4 + 2 + 13];
+        SpiceProto.putI32LE(m, 0, surfId);
+        SpiceProto.putI32LE(m, 4, t);
+        SpiceProto.putI32LE(m, 8, l);
+        SpiceProto.putI32LE(m, 12, b);
+        SpiceProto.putI32LE(m, 16, r);
+        m[20] = SpiceProto.CLIP_NONE;
+        m[21] = SpiceProto.BRUSH_SOLID;
+        SpiceProto.putI32LE(m, 22, color);
+        SpiceProto.putU16LE(m, 26, SpiceProto.ROPD_OP_PUT);
+        // QMask empty (13 zero bytes)
+        return m;
     }
 
     private static void testLiveMockDisplaySession(Checker c) throws Exception {

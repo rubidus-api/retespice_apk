@@ -40,6 +40,12 @@ The Floating Box has two direct-touch cells: **`[≡]`** (full-screen menu) and 
 - **Physical Mouse**: Supports wheel, middle/right buttons, and pointer capture (`requestPointerCapture`) on API 26+ (Android 8.0+).
 - **Hardware Keyboard**: Translates keys to XT Set 1 scancodes, including Korean **Hangul (`한/영`)** and **Hanja (`한자`)** keys.
 
+## Keyboard modes and video diagnostics
+
+Open the viewer menu and tap **KB** to switch modes. **Auto** accepts composed text. When the guest agent and clipboard policy allow it, committed Unicode text goes through the guest clipboard and may replace its contents. **Direct Keys** requests raw key events. For Korean input without clipboard paste, select the two-set layout in the guest and use the **한/영** quick key.
+
+In Session Info, MJPEG p50, p95 and p99 show the median and upper percentiles of time from receiving a frame to submitting it to Canvas. The values exclude network transit and panel refresh. The dropped count tracks pending frames replaced by newer ones. New settings default to `lz` compression.
+
 ## Independent Margins for Phones, Tablets, and Samsung DeX
 
 Samsung DeX and external monitors can pop up top caption bars and bottom taskbars that overlap remote guest panels. ReteSpice lets you configure **three independent, composable options** separately for each form factor (`phone_portrait`, `phone_landscape`, `tablet`, and `dex_external`):

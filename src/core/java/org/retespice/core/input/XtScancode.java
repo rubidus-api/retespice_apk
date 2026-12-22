@@ -50,6 +50,105 @@ public final class XtScancode {
         return makeScancode == 0xF2 || makeScancode == 0xF1;
     }
 
+    public static boolean isModifierXt(int xtMake) {
+        switch (xtMake) {
+            case LCTRL:
+            case RCTRL:
+            case LSHIFT:
+            case RSHIFT:
+            case LALT:
+            case RALT:
+            case LWIN:
+            case RWIN:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /**
+     * Maps Linux evdev scancodes (reported by Android physical keyboards and ReteKey Remote
+     * Desktop Mode RawKey/InputConnectionEditorBridge) directly to XT Set 1 make codes.
+     */
+    public static int evdevScanCodeToXt(int scanCode) {
+        if (scanCode >= 1 && scanCode <= 88) {
+            return scanCode;
+        }
+        switch (scanCode) {
+            case 96: return 0x1CE0;   // KEY_KPENTER
+            case 97: return RCTRL;    // KEY_RIGHTCTRL (ReteKey Hanja)
+            case 98: return 0x35E0;   // KEY_KPSLASH
+            case 99: return PRINTSCR; // KEY_SYSRQ
+            case 100: return RALT;    // KEY_RIGHTALT (ReteKey Hangul)
+            case 102: return HOME;    // KEY_HOME
+            case 103: return UP;      // KEY_UP
+            case 104: return PAGE_UP; // KEY_PAGEUP
+            case 105: return LEFT;    // KEY_LEFT
+            case 106: return RIGHT;   // KEY_RIGHT
+            case 107: return END;     // KEY_END
+            case 108: return DOWN;    // KEY_DOWN
+            case 109: return PAGE_DOWN; // KEY_PAGEDOWN
+            case 110: return INSERT;  // KEY_INSERT
+            case 111: return DELETE;  // KEY_DELETE
+            case 119: return PAUSE;   // KEY_PAUSE
+            case 122: return RALT;    // KEY_HANGEUL
+            case 123: return RCTRL;   // KEY_HANJA
+            case 125: return LWIN;    // KEY_LEFTMETA
+            case 126: return RWIN;    // KEY_RIGHTMETA
+            case 127: return MENU;    // KEY_COMPOSE
+            default: return 0;
+        }
+    }
+
+    private static final String[] CHO_2B = {
+        "r", "R", "s", "e", "E", "f", "a", "q", "Q", "t",
+        "T", "d", "w", "W", "c", "z", "x", "v", "g"
+    };
+    private static final String[] JUNG_2B = {
+        "k", "o", "i", "O", "j", "p", "u", "P", "h", "hk",
+        "ho", "hl", "y", "n", "nj", "np", "nl", "b", "m", "ml", "l"
+    };
+    private static final String[] JONG_2B = {
+        "", "r", "R", "rt", "s", "sw", "sg", "e", "f", "fr",
+        "fa", "fq", "ft", "fx", "fv", "fg", "a", "q", "qt", "t",
+        "T", "d", "w", "c", "z", "x", "v", "g"
+    };
+    private static final String[] COMPAT_JAMO_2B = {
+        /* 3131..314E (30 consonants) */
+        "r", "R", "rt", "s", "sw", "sg", "e", "E", "f", "fr",
+        "fa", "fq", "ft", "fx", "fv", "fg", "a", "q", "Q", "qt",
+        "t", "T", "d", "w", "W", "c", "z", "x", "v", "g",
+        /* 314F..3163 (21 vowels) */
+        "k", "o", "i", "O", "j", "p", "u", "P", "h", "hk",
+        "ho", "hl", "y", "n", "nj", "np", "nl", "b", "m", "ml", "l"
+    };
+
+    /**
+     * Pure-Java KS X 5002 2-Beolsik decomposer converting Hangul syllables and compatibility
+     * jamo to US ASCII keystrokes (preserving supported ASCII, ignoring unmapped characters).
+     */
+    public static String hangulTo2BeolsikAscii(String text) {
+        if (text == null || text.length() == 0) return "";
+        StringBuilder sb = new StringBuilder(text.length() * 2);
+        for (int i = 0; i < text.length(); i++) {
+            char ch = text.charAt(i);
+            if (ch >= 0xAC00 && ch <= 0xD7A3) {
+                int idx = ch - 0xAC00;
+                int cho = idx / 588;
+                int jung = (idx % 588) / 28;
+                int jong = idx % 28;
+                sb.append(CHO_2B[cho]);
+                sb.append(JUNG_2B[jung]);
+                if (jong > 0) sb.append(JONG_2B[jong]);
+            } else if (ch >= 0x3131 && ch <= 0x3163) {
+                sb.append(COMPAT_JAMO_2B[ch - 0x3131]);
+            } else if (asciiToKey(ch) != 0) {
+                sb.append(ch);
+            }
+        }
+        return sb.toString();
+    }
+
     public static int makeToBreak(int makeScancode) {
         if (makeScancode == 0) return 0;
         if ((makeScancode & 0xFF) == 0xE0) {

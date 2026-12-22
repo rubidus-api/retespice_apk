@@ -6,6 +6,7 @@ import java.util.Arrays;
 
 import org.retespice.core.codec.CodecException;
 import org.retespice.core.cursor.CursorState;
+import org.retespice.core.input.ImeTextBridge;
 import org.retespice.core.input.InputTracker;
 import org.retespice.core.input.InputsState;
 import org.retespice.core.input.XtScancode;
@@ -26,6 +27,7 @@ final class InputCursorTests {
         testCursorAllFormatsAndCache(c);
         testViewportLayoutAndSnap(c);
         testCursorLargeCacheAndInputPacing(c);
+        testEvdevHangulAndImeTextBridge(c);
         testFourChannelMockSession(c);
     }
 
@@ -352,6 +354,115 @@ final class InputCursorTests {
                         SpiceProto.MOUSE_BUTTON_MASK_LEFT
                                 | SpiceProto.MOUSE_BUTTON_MASK_RIGHT
                                 | SpiceProto.MOUSE_BUTTON_MASK_MIDDLE));
+    }
+
+    private static void testEvdevHangulAndImeTextBridge(DisplayCodecTests.Checker c) {
+        // evdev scancodes -> XT Set 1 (physical keyboards & ReteKey Remote Desktop Mode)
+        c.checkEq("evdev ESC", XtScancode.ESC, XtScancode.evdevScanCodeToXt(1));
+        c.checkEq("evdev A", 0x1E, XtScancode.evdevScanCodeToXt(30));
+        c.checkEq("evdev F12", 0x58, XtScancode.evdevScanCodeToXt(88));
+        c.checkEq("evdev LCTRL", XtScancode.LCTRL, XtScancode.evdevScanCodeToXt(29));
+        c.checkEq("evdev LSHIFT", XtScancode.LSHIFT, XtScancode.evdevScanCodeToXt(42));
+        c.checkEq("evdev LALT", XtScancode.LALT, XtScancode.evdevScanCodeToXt(56));
+        c.checkEq("evdev RCTRL (ReteKey Hanja)", XtScancode.RCTRL, XtScancode.evdevScanCodeToXt(97));
+        c.checkEq("evdev RALT (ReteKey Hangul)", XtScancode.RALT, XtScancode.evdevScanCodeToXt(100));
+        c.checkEq("evdev HANGEUL", XtScancode.RALT, XtScancode.evdevScanCodeToXt(122));
+        c.checkEq("evdev HANJA", XtScancode.RCTRL, XtScancode.evdevScanCodeToXt(123));
+        c.checkEq("evdev UP", XtScancode.UP, XtScancode.evdevScanCodeToXt(103));
+        c.checkEq("evdev DOWN", XtScancode.DOWN, XtScancode.evdevScanCodeToXt(108));
+        c.checkEq("evdev LEFT", XtScancode.LEFT, XtScancode.evdevScanCodeToXt(105));
+        c.checkEq("evdev RIGHT", XtScancode.RIGHT, XtScancode.evdevScanCodeToXt(106));
+        c.checkEq("evdev DELETE", XtScancode.DELETE, XtScancode.evdevScanCodeToXt(111));
+        c.checkEq("evdev LWIN", XtScancode.LWIN, XtScancode.evdevScanCodeToXt(125));
+        c.checkEq("evdev MENU", XtScancode.MENU, XtScancode.evdevScanCodeToXt(127));
+        c.checkEq("evdev PAUSE", XtScancode.PAUSE, XtScancode.evdevScanCodeToXt(119));
+        c.checkEq("evdev unknown 0", 0, XtScancode.evdevScanCodeToXt(0));
+        c.check("isModifierXt LCTRL", XtScancode.isModifierXt(XtScancode.LCTRL));
+        c.check("isModifierXt RALT", XtScancode.isModifierXt(XtScancode.RALT));
+        c.check("isModifierXt not A", !XtScancode.isModifierXt(0x1E));
+
+        // 2-Beolsik Hangul decomposition
+        c.checkEq("2B 한글", "gksrmf", XtScancode.hangulTo2BeolsikAscii("\uD55C\uAE00"));
+        c.checkEq("2B 쌍", "Tkd", XtScancode.hangulTo2BeolsikAscii("\uC30D"));
+        c.checkEq("2B 과", "rhk", XtScancode.hangulTo2BeolsikAscii("\uACFC"));
+        c.checkEq("2B 닭", "ekfr", XtScancode.hangulTo2BeolsikAscii("\uB2ED"));
+        c.checkEq("2B compat ㄱㅏ", "rk", XtScancode.hangulTo2BeolsikAscii("\u3131\u314F"));
+        c.checkEq("2B mixed 안녕 hi", "dkssud hi", XtScancode.hangulTo2BeolsikAscii("\uC548\uB155 hi"));
+
+        // InputTracker.isKeyDown
+        InputTracker tr = new InputTracker();
+        tr.onKey(0x1E, true);
+        tr.onKey(XtScancode.RALT, true);
+        tr.onKey(XtScancode.PAUSE, true);
+        c.check("tracker isKeyDown A", tr.isKeyDown(0x1E));
+        c.check("tracker isKeyDown RALT", tr.isKeyDown(XtScancode.RALT));
+        c.check("tracker isKeyDown PAUSE", tr.isKeyDown(XtScancode.PAUSE));
+        c.check("tracker not down LCTRL", !tr.isKeyDown(XtScancode.LCTRL));
+        tr.onKey(XtScancode.RALT, false);
+        c.check("tracker RALT released", !tr.isKeyDown(XtScancode.RALT));
+
+        // ImeTextBridge state machine tests
+        final StringBuilder log = new StringBuilder();
+        final String[] preview = new String[] { "" };
+        ImeTextBridge bridge = new ImeTextBridge(new ImeTextBridge.Sink() {
+            @Override public void sendAscii(String ascii) { log.append("A[").append(ascii).append(']'); }
+            @Override public void sendNonAscii(String text) { log.append("U[").append(text).append(']'); }
+            @Override public void sendBackspaces(int count) { log.append("BS(").append(count).append(')'); }
+            @Override public void sendForwardDeletes(int count) { log.append("DEL(").append(count).append(')'); }
+            @Override public void sendEnter() { log.append("ENT"); }
+            @Override public void onComposingPreviewChanged(String p) { preview[0] = p; }
+        });
+
+        // 1. Live ASCII composition minimal diff
+        bridge.onSetComposingText("h");
+        bridge.onSetComposingText("he");
+        bridge.onSetComposingText("hel");
+        bridge.onCommitText("hello ");
+        c.checkEq("IME live ASCII diff", "A[h]A[e]A[l]A[lo ]", log.toString());
+        log.setLength(0);
+
+        // 2. ASCII autocorrect: teh -> the (2 backspaces + "he")
+        bridge.onSetComposingText("teh");
+        bridge.onCommitText("the");
+        c.checkEq("IME ASCII autocorrect", "A[teh]BS(2)A[he]", log.toString());
+        log.setLength(0);
+
+        // 3. Korean composing -> commit -> finishComposing (no dropped last syllable)
+        bridge.onSetComposingText("\u3147");
+        bridge.onSetComposingText("\uC544");
+        bridge.onSetComposingText("\uC548");
+        c.checkEq("IME preview 안", "\uC548", preview[0]);
+        bridge.onCommitText("\uC548");
+        c.checkEq("IME preview cleared after commit", "", preview[0]);
+        bridge.onSetComposingText("\u3134");
+        bridge.onSetComposingText("\uB155");
+        bridge.onFinishComposingText();
+        c.checkEq("IME Korean compose+finish", "U[\uC548]U[\uB155]", log.toString());
+        log.setLength(0);
+
+        // 4. Mixed commit preserves exact order
+        bridge.onCommitText("\uC548\uB155 world\n");
+        c.checkEq("IME mixed order", "U[\uC548\uB155]A[ world\n]", log.toString());
+        log.setLength(0);
+
+        // 5. deleteSurrounding on empty buffer vs non-ASCII composing
+        bridge.onDeleteSurrounding(1, 0);
+        c.checkEq("IME delete empty -> BS(1)", "BS(1)", log.toString());
+        log.setLength(0);
+        bridge.onSetComposingText("\uC548");
+        bridge.onDeleteSurrounding(1, 0);
+        c.checkEq("IME delete composing no remote BS", "", log.toString());
+        c.checkEq("IME delete composing cleared preview", "", preview[0]);
+
+        // 6. Raw backspace consumes non-ASCII composing locally, passes through when empty
+        bridge.onSetComposingText("\uC548");
+        c.check("IME raw BS consumes composing", bridge.onRawBackspaceDown());
+        c.check("IME raw BS empty passes through", !bridge.onRawBackspaceDown());
+
+        // 7. EditorAction flushes composing then sends Enter
+        bridge.onSetComposingText("\uC548");
+        bridge.onEditorAction();
+        c.checkEq("IME action flush+enter", "U[\uC548]ENT", log.toString());
     }
 
     private static void testFourChannelMockSession(DisplayCodecTests.Checker c) throws Exception {

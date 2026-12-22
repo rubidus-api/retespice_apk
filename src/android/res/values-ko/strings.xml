@@ -73,6 +73,9 @@
     <string name="dlg_settings_title">전역 설정</string>
     <string name="btn_theme_fmt">테마: %1$s</string>
     <string name="btn_pref_comp_fmt">압축 방식: %1$s</string>
+    <string name="btn_kb_mode_fmt">키보드 방식: %1$s</string>
+    <string name="menu_kb_auto">키보드: 자동 (IME+직접)</string>
+    <string name="menu_kb_direct">키보드: 직접 키 전송</string>
     <string name="chk_file_xfer_enabled">vdagent 파일 전송 허용</string>
     <string name="btn_dl_policy_fmt">수신 파일 처리: %1$s</string>
     <string name="chk_default_tls">새 프로필 기본값: Verify TLS</string>

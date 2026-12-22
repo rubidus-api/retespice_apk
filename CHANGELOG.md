@@ -6,6 +6,22 @@ This project follows Keep a Changelog.
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-12-22
+
+### Added
+
+- Switch between Auto and Direct Keys keyboard modes. Use the 한/영 quick key for Korean input and the guest agent for Unicode paste when permitted.
+
+### Fixed
+
+- Preserve MJPEG clipping and draw order across stream changes, and defer bitmap cleanup until decoding and rendering finish.
+- Check JPEG dimensions and video memory limits, recover stalled video decoders, and respect cropped YUV output.
+
+### Changed
+
+- Coalesce pending MJPEG frames per stream, reuse video buffers, upload changed display regions and batch input writes. New settings use LZ compression by default.
+- Session diagnostics show MJPEG submission latency and exclude failed Canvas posts from FPS.
+
 ## [0.1.5] - 2026-12-22
 
 ### Added

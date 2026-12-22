@@ -73,6 +73,9 @@
     <string name="dlg_settings_title">Global Settings</string>
     <string name="btn_theme_fmt">Theme: %1$s</string>
     <string name="btn_pref_comp_fmt">Compression: %1$s</string>
+    <string name="btn_kb_mode_fmt">Keyboard: %1$s</string>
+    <string name="menu_kb_auto">KB: Auto (IME+Raw)</string>
+    <string name="menu_kb_direct">KB: Direct Keys</string>
     <string name="chk_file_xfer_enabled">Enable vdagent file transfer</string>
     <string name="btn_dl_policy_fmt">Incoming files: %1$s</string>
     <string name="chk_default_tls">Default for new profiles: Verify TLS</string>

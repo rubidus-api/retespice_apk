@@ -13,6 +13,7 @@ import org.retespice.core.codec.LzDecoder;
 import org.retespice.core.codec.PaletteCache;
 import org.retespice.core.codec.QuicDecoder;
 import org.retespice.core.proto.SpiceProto;
+import org.retespice.core.video.VideoNegotiator;
 
 /**
  * Pure-Java SPICE Display channel state machine, surfaces, LRU pixmap cache,
@@ -27,6 +28,7 @@ public final class DisplayState {
     public static final int MAX_STREAMS = 32;
     public static final int MAX_CLIP_RECTS = 4096;
     public static final int MAX_HEADS = 4;
+    public static final int MAX_DIRTY_RECTS = 16;
 
     public static final int VIDEO_OK = 0;
     public static final int VIDEO_AGAIN = 1;
@@ -54,8 +56,18 @@ public final class DisplayState {
         public int dataOff;
         public int dataLen;
         public boolean useJpeg;
+        public long receivedNanos;
         public Rect dest;
         ClipList clip;
+        public VideoNegotiator.Health health;
+        // Clip lists are replaced, never edited. Consumers only read this snapshot.
+        public Rect[] overlayClips() {
+            return clip == null || !clip.hasClip ? null : clip.rects;
+        }
+    }
+
+    public static boolean visibleClip(Rect[] clips) {
+        return clips == null || clips.length != 0;
     }
 
     public static final class Rect {
@@ -215,6 +227,7 @@ public final class DisplayState {
     }
 
     private static final class VideoStream {
+        VideoNegotiator.Health health;
         boolean active;
         int id;
         int surfaceId;
@@ -234,6 +247,9 @@ public final class DisplayState {
     private final LinkedHashMap<Integer, Surface> surfaces = new LinkedHashMap<Integer, Surface>(16);
     private final LinkedHashMap<Long, PixmapEntry> cache = new LinkedHashMap<Long, PixmapEntry>(128, 0.75f, true);
     private long cacheTotalBytes;
+    private volatile int cacheCountSnap;
+    private volatile long cacheBytesSnap;
+    private volatile int glzCountSnap;
     private final PaletteCache palCache = new PaletteCache();
     private final GlzDict glzDict;
     private final VideoStream[] streams = new VideoStream[MAX_STREAMS];
@@ -246,6 +262,8 @@ public final class DisplayState {
     private int primaryGeneration;
     private boolean dirtyValid;
     private final Rect dirtyRect = new Rect();
+    private final Rect[] dirtyRects = new Rect[MAX_DIRTY_RECTS];
+    private int dirtyCount;
     private boolean marked;
     private int headCount;
     private int maxHeads;
@@ -278,6 +296,9 @@ public final class DisplayState {
         for (int i = 0; i < MAX_HEADS; i++) {
             heads[i] = new Head();
         }
+        for (int i = 0; i < MAX_DIRTY_RECTS; i++) {
+            dirtyRects[i] = new Rect();
+        }
     }
 
     public DisplayBudget budget() { return budget; }
@@ -290,13 +311,43 @@ public final class DisplayState {
     public Rect dirtyRect() { return new Rect(dirtyRect.top, dirtyRect.left, dirtyRect.bottom, dirtyRect.right); }
     public boolean isPrimaryKept() { return primaryKept; }
     public int primaryKeeps() { return primaryKeeps; }
-    public long cacheBytes() { return cacheTotalBytes; }
-    public int cacheCount() { return cache.size(); }
-    public int glzCount() { return glzDict.size(); }
+    public long cacheBytes() { return cacheBytesSnap; }
+    public int cacheCount() { return cacheCountSnap; }
+    public int glzCount() { return glzCountSnap; }
     public int surfaceCount() { return surfaces.size(); }
+
+    public int drainDirtyRects(Rect[] out) {
+        if (!dirtyValid || dirtyCount <= 0 || out == null || out.length == 0) {
+            clearDirty();
+            return 0;
+        }
+        int n = dirtyCount;
+        if (n > out.length) {
+            Rect dst = out[0];
+            if (dst == null) { dst = new Rect(); out[0] = dst; }
+            dst.top = dirtyRect.top;
+            dst.left = dirtyRect.left;
+            dst.bottom = dirtyRect.bottom;
+            dst.right = dirtyRect.right;
+            clearDirty();
+            return 1;
+        }
+        for (int i = 0; i < n; i++) {
+            Rect src = dirtyRects[i];
+            Rect dst = out[i];
+            if (dst == null) { dst = new Rect(); out[i] = dst; }
+            dst.top = src.top;
+            dst.left = src.left;
+            dst.bottom = src.bottom;
+            dst.right = src.right;
+        }
+        clearDirty();
+        return n;
+    }
 
     public void clearDirty() {
         dirtyValid = false;
+        dirtyCount = 0;
         dirtyRect.top = 0;
         dirtyRect.left = 0;
         dirtyRect.bottom = 0;
@@ -320,8 +371,11 @@ public final class DisplayState {
         sxMapScratch = null;
         cache.clear();
         cacheTotalBytes = 0L;
+        cacheCountSnap = 0;
+        cacheBytesSnap = 0L;
         palCache.clear();
         glzDict.reset();
+        glzCountSnap = 0;
         clearDirty();
         marked = false;
         primaryDraws = 0L;
@@ -427,11 +481,48 @@ public final class DisplayState {
             dirtyRect.left = r.left;
             dirtyRect.bottom = r.bottom;
             dirtyRect.right = r.right;
+            Rect slot = dirtyRects[0];
+            slot.top = r.top;
+            slot.left = r.left;
+            slot.bottom = r.bottom;
+            slot.right = r.right;
+            dirtyCount = 1;
         } else {
             if (r.top < dirtyRect.top) dirtyRect.top = r.top;
             if (r.left < dirtyRect.left) dirtyRect.left = r.left;
             if (r.bottom > dirtyRect.bottom) dirtyRect.bottom = r.bottom;
             if (r.right > dirtyRect.right) dirtyRect.right = r.right;
+
+            boolean merged = false;
+            int pad = 16;
+            for (int i = 0; i < dirtyCount; i++) {
+                Rect d = dirtyRects[i];
+                if (r.left <= d.right + pad && r.right >= d.left - pad
+                        && r.top <= d.bottom + pad && r.bottom >= d.top - pad) {
+                    if (r.top < d.top) d.top = r.top;
+                    if (r.left < d.left) d.left = r.left;
+                    if (r.bottom > d.bottom) d.bottom = r.bottom;
+                    if (r.right > d.right) d.right = r.right;
+                    merged = true;
+                    break;
+                }
+            }
+            if (!merged) {
+                if (dirtyCount < MAX_DIRTY_RECTS) {
+                    Rect slot = dirtyRects[dirtyCount++];
+                    slot.top = r.top;
+                    slot.left = r.left;
+                    slot.bottom = r.bottom;
+                    slot.right = r.right;
+                } else {
+                    Rect slot = dirtyRects[0];
+                    slot.top = dirtyRect.top;
+                    slot.left = dirtyRect.left;
+                    slot.bottom = dirtyRect.bottom;
+                    slot.right = dirtyRect.right;
+                    dirtyCount = 1;
+                }
+            }
         }
     }
 
@@ -448,6 +539,7 @@ public final class DisplayState {
         if (wasPrimary) {
             primaryGeneration++;
             dirtyValid = false;
+            dirtyCount = 0;
             marked = false;
             primaryDraws = 0L;
         }
@@ -526,22 +618,429 @@ public final class DisplayState {
         System.arraycopy(argb, 0, copy, 0, argb.length);
         cache.put(key, new PixmapEntry(id, w, h, copy, hasAlpha));
         cacheTotalBytes += bytes;
+        cacheCountSnap = cache.size();
+        cacheBytesSnap = cacheTotalBytes;
     }
 
     private void cacheRemove(long id) {
         PixmapEntry prev = cache.remove(Long.valueOf(id));
         if (prev != null) {
             cacheTotalBytes -= prev.bytes;
+            cacheCountSnap = cache.size();
+            cacheBytesSnap = cacheTotalBytes;
         }
     }
 
     private void cacheClear() {
         cache.clear();
         cacheTotalBytes = 0L;
+        cacheCountSnap = 0;
+        cacheBytesSnap = 0L;
     }
 
     public void handleMsg(int msgType, byte[] msg) throws CodecException {
         handleMsgDepth(msgType, msg != null ? msg : new byte[0], 0);
+    }
+
+    /**
+     * Single-writer display-thread entrypoint that decodes heavy draw images (QUIC/GLZ/LZ/JPEG/BITMAP)
+     * outside DisplayState.lock and acquires DisplayState.lock only for the fast blit/state commit.
+     */
+    public void handleMsgAsyncDecode(int msgType, byte[] msg) throws CodecException {
+        handleMsgAsyncDecodeDepth(msgType, msg != null ? msg : new byte[0], 0);
+    }
+
+    private void handleMsgAsyncDecodeDepth(int msgType, byte[] msg, int depth) throws CodecException {
+        if (msgType == SpiceProto.MSG_LIST) {
+            if (depth > 0) {
+                throw new CodecException(CodecException.INVALID_FORMAT, "nested MSG_LIST rejected");
+            }
+            if (msg.length < 2) {
+                throw new CodecException(CodecException.INVALID_FORMAT, "MSG_LIST too short");
+            }
+            int count = SpiceProto.getU16LE(msg, 0);
+            if (count > 256) {
+                throw new CodecException(CodecException.INVALID_FORMAT, "MSG_LIST count too large");
+            }
+            int minOff = 2 + count * 4;
+            if (msg.length < minOff) {
+                throw new CodecException(CodecException.INVALID_FORMAT, "MSG_LIST offsets truncated");
+            }
+            synchronized (this.lock) {
+                stats.lastErrorImgType = 0xFF;
+                stats.msgsTotal++;
+            }
+            for (int i = 0; i < count; i++) {
+                long offU = SpiceProto.getU32LE(msg, 2 + i * 4);
+                if (offU < minOff || offU + 6 > msg.length) {
+                    throw new CodecException(CodecException.INVALID_FORMAT, "MSG_LIST invalid sub offset");
+                }
+                int off = (int) offU;
+                int subType = SpiceProto.getU16LE(msg, off);
+                long subSizeU = SpiceProto.getU32LE(msg, off + 2);
+                long subEnd = offU + 6 + subSizeU;
+                if (subEnd > msg.length) {
+                    throw new CodecException(CodecException.INVALID_FORMAT, "MSG_LIST sub body truncated");
+                }
+                byte[] subBody = subSizeU > 0
+                        ? Arrays.copyOfRange(msg, off + 6, (int) subEnd)
+                        : new byte[0];
+                minOff = (int) subEnd;
+                handleMsgAsyncDecodeDepth(subType, subBody, 1);
+            }
+            return;
+        }
+
+        if (msgType == SpiceProto.MSG_DISPLAY_DRAW_COPY
+                || msgType == SpiceProto.MSG_DISPLAY_DRAW_BLEND
+                || msgType == SpiceProto.MSG_DISPLAY_DRAW_ALPHA_BLEND
+                || msgType == SpiceProto.MSG_DISPLAY_DRAW_TRANSPARENT
+                || msgType == SpiceProto.MSG_DISPLAY_DRAW_OPAQUE
+                || msgType == SpiceProto.MSG_DISPLAY_DRAW_FILL) {
+            if (depth == 0) {
+                synchronized (this.lock) { stats.lastErrorImgType = 0xFF; }
+            }
+            synchronized (this.lock) { stats.msgsTotal++; }
+            try {
+                handleHeavyDrawAsync(msgType, msg);
+                synchronized (this.lock) {
+                    primaryDraws++;
+                    everDrawn = true;
+                }
+            } catch (CodecException ex) {
+                synchronized (this.lock) {
+                    stats.lastErrorMsgType = msgType;
+                    stats.lastErrorCode = ex.code;
+                }
+                throw ex;
+            }
+            return;
+        }
+
+        synchronized (this.lock) {
+            handleMsgDepth(msgType, msg, depth);
+        }
+    }
+
+    private void handleHeavyDrawAsync(int msgType, byte[] msg) throws CodecException {
+        int[] pos = new int[1];
+        DisplayBase base = parseDisplayBase(msg, pos);
+        Surface dstCheck;
+        synchronized (this.lock) {
+            dstCheck = findSurface(base.surfaceId);
+        }
+        if (dstCheck == null) {
+            throw new CodecException(CodecException.NOT_FOUND, "target surface missing: " + base.surfaceId);
+        }
+
+        switch (msgType) {
+            case SpiceProto.MSG_DISPLAY_DRAW_COPY:
+            case SpiceProto.MSG_DISPLAY_DRAW_BLEND: {
+                if (msg.length - pos[0] < 23) {
+                    throw new CodecException(CodecException.INVALID_FORMAT, "DRAW_COPY truncated");
+                }
+                long srcOff = SpiceProto.getU32LE(msg, pos[0]);
+                pos[0] += 4;
+                Rect srcArea = readRect(msg, pos[0]);
+                pos[0] += 16;
+                int rop = SpiceProto.getU16LE(msg, pos[0]);
+                pos[0] += 3;
+                QMask qmask = parseQMask(msg, pos);
+                if (srcOff == 0L) {
+                    throw new CodecException(CodecException.INVALID_FORMAT, "DRAW_COPY null src_bitmap");
+                }
+                DecodedMask mask;
+                DecodedImage src;
+                try {
+                    mask = decodeQMaskAsync(msg, qmask, dstCheck.pixels);
+                    src = decodeSpiceImageAsync(msg, srcOff, !mask.active);
+                } catch (CodecException ex) {
+                    if (ex.code == CodecException.UNSUPPORTED) {
+                        synchronized (this.lock) { stats.unhandledMsgs++; }
+                        return;
+                    }
+                    throw ex;
+                }
+                synchronized (this.lock) {
+                    Surface dst = findSurface(base.surfaceId);
+                    if (dst != null) {
+                        blitClipped(dst, base.box, base.clip, mask, src.pixels, src.w, src.h, srcArea,
+                                rop, false, src.hasAlpha, false, 255, false, 0);
+                    }
+                    if (msgType == SpiceProto.MSG_DISPLAY_DRAW_COPY) stats.drawCopy++;
+                }
+                break;
+            }
+            case SpiceProto.MSG_DISPLAY_DRAW_ALPHA_BLEND: {
+                if (msg.length - pos[0] < 22) {
+                    throw new CodecException(CodecException.INVALID_FORMAT, "DRAW_ALPHA_BLEND truncated");
+                }
+                int alphaFlags = msg[pos[0]] & 0xFF;
+                int alpha = msg[pos[0] + 1] & 0xFF;
+                long srcOff = SpiceProto.getU32LE(msg, pos[0] + 2);
+                Rect srcArea = readRect(msg, pos[0] + 6);
+                if (srcOff == 0L || srcOff + 18L > msg.length) {
+                    throw new CodecException(CodecException.INVALID_FORMAT, "DRAW_ALPHA_BLEND bad src_bitmap");
+                }
+                int imgType = msg[(int) srcOff + 8] & 0xFF;
+                DecodedImage src;
+                try {
+                    src = decodeSpiceImageAsync(msg, srcOff, true);
+                } catch (CodecException ex) {
+                    if (ex.code == CodecException.UNSUPPORTED) {
+                        synchronized (this.lock) { stats.unhandledMsgs++; }
+                        return;
+                    }
+                    throw ex;
+                }
+                if (alpha > 0) {
+                    synchronized (this.lock) {
+                        Surface dst = findSurface(base.surfaceId);
+                        if (dst != null) {
+                            boolean srcHasAlpha = (imgType == SpiceProto.IMAGE_TYPE_SURFACE)
+                                    ? ((alphaFlags & SpiceProto.ALPHA_FLAG_SRC_SURFACE_HAS_ALPHA) != 0)
+                                    : src.hasAlpha;
+                            boolean destHasAlpha = ((alphaFlags & SpiceProto.ALPHA_FLAG_DEST_HAS_ALPHA) != 0)
+                                    && (dst.format == SpiceProto.SURFACE_FMT_32_ARGB);
+                            blitClipped(dst, base.box, base.clip, null, src.pixels, src.w, src.h, srcArea,
+                                    0, true, srcHasAlpha, destHasAlpha, alpha, false, 0);
+                        }
+                    }
+                }
+                break;
+            }
+            case SpiceProto.MSG_DISPLAY_DRAW_TRANSPARENT: {
+                if (msg.length - pos[0] < 28) {
+                    throw new CodecException(CodecException.INVALID_FORMAT, "DRAW_TRANSPARENT truncated");
+                }
+                long srcOff = SpiceProto.getU32LE(msg, pos[0]);
+                Rect srcArea = readRect(msg, pos[0] + 4);
+                int trueColor = SpiceProto.getI32LE(msg, pos[0] + 24);
+                if (srcOff == 0L) {
+                    throw new CodecException(CodecException.INVALID_FORMAT, "DRAW_TRANSPARENT null src_bitmap");
+                }
+                DecodedImage src;
+                try {
+                    src = decodeSpiceImageAsync(msg, srcOff, true);
+                } catch (CodecException ex) {
+                    if (ex.code == CodecException.UNSUPPORTED) {
+                        synchronized (this.lock) { stats.unhandledMsgs++; }
+                        return;
+                    }
+                    throw ex;
+                }
+                synchronized (this.lock) {
+                    Surface dst = findSurface(base.surfaceId);
+                    if (dst != null) {
+                        blitClipped(dst, base.box, base.clip, null, src.pixels, src.w, src.h, srcArea,
+                                SpiceProto.ROPD_OP_PUT, false, false, false, 255, true, trueColor);
+                    }
+                }
+                break;
+            }
+            case SpiceProto.MSG_DISPLAY_DRAW_OPAQUE: {
+                if (msg.length - pos[0] < 20) {
+                    throw new CodecException(CodecException.INVALID_FORMAT, "DRAW_OPAQUE truncated");
+                }
+                long srcOff = SpiceProto.getU32LE(msg, pos[0]);
+                pos[0] += 4;
+                Rect srcArea = readRect(msg, pos[0]);
+                pos[0] += 16;
+                Brush brush = parseBrush(msg, pos);
+                if (msg.length - pos[0] < 3) {
+                    throw new CodecException(CodecException.INVALID_FORMAT, "DRAW_OPAQUE rop truncated");
+                }
+                int rop = SpiceProto.getU16LE(msg, pos[0]);
+                pos[0] += 3;
+                QMask qmask = parseQMask(msg, pos);
+                if (srcOff == 0L) {
+                    throw new CodecException(CodecException.INVALID_FORMAT, "DRAW_OPAQUE null src_bitmap");
+                }
+                DecodedMask mask;
+                DecodedImage src;
+                DecodedImage pat = null;
+                try {
+                    mask = decodeQMaskAsync(msg, qmask, dstCheck.pixels);
+                    src = decodeSpiceImageAsync(msg, srcOff, false);
+                    if (brush.type == SpiceProto.BRUSH_PATTERN && brush.patOff != 0L) {
+                        pat = decodeSpiceImageAsync(msg, brush.patOff, false);
+                    }
+                } catch (CodecException ex) {
+                    if (ex.code == CodecException.UNSUPPORTED) {
+                        synchronized (this.lock) { stats.unhandledMsgs++; }
+                        return;
+                    }
+                    throw ex;
+                }
+                synchronized (this.lock) {
+                    Surface dst = findSurface(base.surfaceId);
+                    if (dst != null) {
+                        applyDrawOpaque(dst, base, srcArea, brush, rop, mask, src, pat);
+                    }
+                    stats.drawCopy++;
+                }
+                break;
+            }
+            case SpiceProto.MSG_DISPLAY_DRAW_FILL: {
+                Brush brush = parseBrush(msg, pos);
+                if (msg.length - pos[0] < 2) {
+                    throw new CodecException(CodecException.INVALID_FORMAT, "DRAW_FILL rop truncated");
+                }
+                int rop = SpiceProto.getU16LE(msg, pos[0]);
+                pos[0] += 2;
+                QMask qmask = parseQMask(msg, pos);
+                DecodedMask mask;
+                DecodedImage pat = null;
+                try {
+                    mask = decodeQMaskAsync(msg, qmask, dstCheck.pixels);
+                    if (brush.type == SpiceProto.BRUSH_PATTERN && brush.patOff != 0L) {
+                        pat = decodeSpiceImageAsync(msg, brush.patOff, false);
+                    }
+                } catch (CodecException ex) {
+                    if (ex.code == CodecException.UNSUPPORTED) {
+                        synchronized (this.lock) { stats.unhandledMsgs++; }
+                        return;
+                    }
+                    throw ex;
+                }
+                synchronized (this.lock) {
+                    Surface dst = findSurface(base.surfaceId);
+                    if (dst != null) {
+                        applyDrawFill(dst, base, brush, rop, mask, pat);
+                    }
+                    stats.drawFill++;
+                }
+                break;
+            }
+            default:
+                break;
+        }
+    }
+
+    private DecodedMask decodeQMaskAsync(byte[] msg, QMask qm, int[] dstPixels) throws CodecException {
+        DecodedMask out = new DecodedMask();
+        if (qm == null || qm.bitmapOff == 0L) return out;
+        DecodedImage img = decodeSpiceImageAsync(msg, qm.bitmapOff, false);
+        int[] mpx = (img.pixels == dstPixels) ? img.pixels.clone() : img.pixels;
+        out.active = true;
+        out.invers = (qm.flags & SpiceProto.MASK_FLAG_INVERS) != 0;
+        out.posX = qm.posX;
+        out.posY = qm.posY;
+        out.pixels = mpx;
+        out.w = img.w;
+        out.h = img.h;
+        return out;
+    }
+
+    private DecodedImage decodeSpiceImageAsync(byte[] msg, long imgOffL, boolean allowScratch) throws CodecException {
+        if (imgOffL >= 0L && imgOffL <= msg.length && msg.length - imgOffL >= 22L) {
+            int imgOff = (int) imgOffL;
+            int imgType = msg[imgOff + 8] & 0xFF;
+            if (imgType == SpiceProto.IMAGE_TYPE_SURFACE) {
+                int sid = SpiceProto.getI32LE(msg, imgOff + 18);
+                Surface s;
+                synchronized (this.lock) {
+                    s = findSurface(sid);
+                }
+                if (s == null || s.pixels == null) {
+                    throw new CodecException(CodecException.NOT_FOUND, "source surface not found: " + sid);
+                }
+                DecodedImage di = new DecodedImage();
+                di.pixels = s.pixels;
+                di.w = s.width;
+                di.h = s.height;
+                di.hasAlpha = (s.format == SpiceProto.SURFACE_FMT_32_ARGB);
+                return di;
+            }
+        }
+        DecodedImage di = decodeSpiceImage(msg, imgOffL, allowScratch);
+        glzCountSnap = glzDict.size();
+        return di;
+    }
+
+    private void applyDrawOpaque(
+            Surface dst, DisplayBase base, Rect srcArea, Brush brush, int rop,
+            DecodedMask mask, DecodedImage src, DecodedImage pat) {
+        int[] srcView = (src.pixels == dst.pixels) ? src.pixels.clone() : src.pixels;
+        int[] patView = (pat != null && pat.pixels == dst.pixels) ? pat.pixels.clone() : (pat != null ? pat.pixels : null);
+
+        long boxW = (long) base.box.right - base.box.left;
+        long boxH = (long) base.box.bottom - base.box.top;
+        long saW = (long) srcArea.right - srcArea.left;
+        long saH = (long) srcArea.bottom - srcArea.top;
+        if (boxW <= 0L || boxH <= 0L || saW <= 0L || saH <= 0L || src.w <= 0 || src.h <= 0) {
+            return;
+        }
+        Rect surfR = new Rect(0, 0, dst.height, dst.width);
+        Rect baseR = base.box.intersect(surfR);
+        int nClips = base.clip.hasClip ? base.clip.rects.length : 1;
+        for (int ci = 0; ci < nClips; ci++) {
+            Rect cr = base.clip.hasClip ? baseR.intersect(base.clip.rects[ci]) : baseR;
+            if (cr.isEmpty()) continue;
+            for (int y = cr.top; y < cr.bottom; y++) {
+                long dy = (long) y - base.box.top;
+                if (dy < 0L) continue;
+                long sy = srcArea.top + (dy * saH) / boxH;
+                if (sy < 0L || sy >= src.h) continue;
+                int drow = y * dst.width;
+                int srow = ((int) sy) * src.w;
+                int prow = 0;
+                if (patView != null && pat.w > 0 && pat.h > 0) {
+                    long pyS = ((long) y - brush.patY) % pat.h;
+                    if (pyS < 0L) pyS += pat.h;
+                    prow = ((int) pyS) * pat.w;
+                }
+                for (int x = cr.left; x < cr.right; x++) {
+                    if (!maskAllows(mask, base.box, x, y)) continue;
+                    long dx = (long) x - base.box.left;
+                    if (dx < 0L) continue;
+                    long sx = srcArea.left + (dx * saW) / boxW;
+                    if (sx < 0L || sx >= src.w) continue;
+                    int spx = srcView[srow + (int) sx];
+                    int bpx = 0;
+                    if (brush.type == SpiceProto.BRUSH_SOLID) {
+                        bpx = brush.color;
+                    } else if (patView != null) {
+                        long pxS = ((long) x - brush.patX) % pat.w;
+                        if (pxS < 0L) pxS += pat.w;
+                        bpx = patView[prow + (int) pxS];
+                    }
+                    dst.pixels[drow + x] = applyOpaqueRopPx(spx, bpx, rop);
+                }
+            }
+            markDirty(dst, cr);
+        }
+    }
+
+    private void applyDrawFill(
+            Surface dst, DisplayBase base, Brush brush, int rop, DecodedMask mask, DecodedImage pat) {
+        if (brush.type == SpiceProto.BRUSH_SOLID || brush.type == SpiceProto.BRUSH_NONE) {
+            int col = (brush.type == SpiceProto.BRUSH_SOLID) ? brush.color : 0;
+            fillRectClipped(dst, base.box, base.clip, mask, col, rop, true);
+        } else if (brush.type == SpiceProto.BRUSH_PATTERN && pat != null && pat.w > 0 && pat.h > 0) {
+            int[] patView = (pat.pixels == dst.pixels) ? pat.pixels.clone() : pat.pixels;
+            Rect surfR = new Rect(0, 0, dst.height, dst.width);
+            Rect baseR = base.box.intersect(surfR);
+            int nClips = base.clip.hasClip ? base.clip.rects.length : 1;
+            for (int ci = 0; ci < nClips; ci++) {
+                Rect cr = base.clip.hasClip ? baseR.intersect(base.clip.rects[ci]) : baseR;
+                if (cr.isEmpty()) continue;
+                for (int y = cr.top; y < cr.bottom; y++) {
+                    long pyS = ((long) y - brush.patY) % pat.h;
+                    if (pyS < 0L) pyS += pat.h;
+                    int drow = y * dst.width;
+                    int prow = ((int) pyS) * pat.w;
+                    for (int x = cr.left; x < cr.right; x++) {
+                        if (!maskAllows(mask, base.box, x, y)) continue;
+                        long pxS = ((long) x - brush.patX) % pat.w;
+                        if (pxS < 0L) pxS += pat.w;
+                        int c = patView[prow + (int) pxS];
+                        dst.pixels[drow + x] = applyRopPx(dst.pixels[drow + x], c, rop, true);
+                    }
+                }
+                markDirty(dst, cr);
+            }
+        }
     }
 
     private void handleMsgDepth(int msgType, byte[] msg, int depth) throws CodecException {
@@ -735,6 +1234,7 @@ public final class DisplayState {
         cacheClear();
         palCache.clear();
         glzDict.reset();
+        glzCountSnap = 0;
         for (int i = 0; i < MAX_STREAMS; i++) {
             streams[i].active = false;
             streams[i].clip = null;
@@ -1118,6 +1618,7 @@ public final class DisplayState {
         if ((imgFlags & (SpiceProto.IMAGE_FLAG_CACHE_ME | SpiceProto.IMAGE_FLAG_CACHE_REPLACE_ME)) != 0) {
             cachePut(imgId, w, h, pixels, hasAlpha[0]);
         }
+        glzCountSnap = glzDict.size();
 
         DecodedImage di = new DecodedImage();
         di.pixels = pixels;
@@ -1684,6 +2185,7 @@ public final class DisplayState {
         if (slot == null) {
             throw new CodecException(CodecException.OUT_OF_BOUNDS, "max video streams reached");
         }
+        slot.health = new VideoNegotiator.Health();
         slot.active = true;
         slot.id = id;
         slot.surfaceId = surfaceId;
@@ -1817,6 +2319,7 @@ public final class DisplayState {
         out.useJpeg = useJpeg;
         out.dest = dest;
         out.clip = vs.clip;
+        out.health = vs.health;
         return true;
     }
 
@@ -1876,6 +2379,17 @@ public final class DisplayState {
             copy[i] = new Rect(r.top, r.left, r.bottom, r.right);
         }
         return copy;
+    }
+
+    /** An image or mask may reference the overlay even if the destination is elsewhere. */
+    public static boolean mayReadSurface(int type, byte[] msg) {
+        if (type == SpiceProto.MSG_DISPLAY_DRAW_COMPOSITE) return true;
+        if (type < SpiceProto.MSG_DISPLAY_DRAW_FILL || type > SpiceProto.MSG_DISPLAY_DRAW_ALPHA_BLEND)
+            return false;
+        // Common solid fill: 20-byte base, no clip, solid brush, ROP, empty QMask.
+        return type != SpiceProto.MSG_DISPLAY_DRAW_FILL || msg.length < 41
+                || msg[20] != SpiceProto.CLIP_NONE || msg[21] != SpiceProto.BRUSH_SOLID
+                || SpiceProto.getU32LE(msg, 37) != 0L;
     }
 
     /**

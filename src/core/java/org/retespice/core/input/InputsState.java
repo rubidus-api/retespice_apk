@@ -12,7 +12,7 @@ import org.retespice.core.proto.SpiceProto;
  */
 public final class InputsState {
 
-    public static final int MOTION_ACK_LIMIT = 8;
+    public static final int MOTION_ACK_LIMIT = 24;
 
     public boolean initialized;
     public int serverModifiers;
@@ -160,9 +160,19 @@ public final class InputsState {
         ch.writeMsg(SpiceProto.MSGC_INPUTS_KEY_DOWN, encodeKeyDown(makeScancode));
     }
 
+    public static void sendKeyDownBuffered(SpiceChannel ch, int makeScancode) throws IOException {
+        if (ch == null || makeScancode == 0) return;
+        ch.writeMsgBuffered(SpiceProto.MSGC_INPUTS_KEY_DOWN, encodeKeyDown(makeScancode));
+    }
+
     public static void sendKeyUp(SpiceChannel ch, int makeScancode) throws IOException {
         if (ch == null || makeScancode == 0 || XtScancode.isMakeOnly(makeScancode)) return;
         ch.writeMsg(SpiceProto.MSGC_INPUTS_KEY_UP, encodeKeyUp(makeScancode));
+    }
+
+    public static void sendKeyUpBuffered(SpiceChannel ch, int makeScancode) throws IOException {
+        if (ch == null || makeScancode == 0 || XtScancode.isMakeOnly(makeScancode)) return;
+        ch.writeMsgBuffered(SpiceProto.MSGC_INPUTS_KEY_UP, encodeKeyUp(makeScancode));
     }
 
     public static void sendKeyModifiers(SpiceChannel ch, int modifiers) throws IOException {
@@ -195,10 +205,11 @@ public final class InputsState {
         if (ch == null) return;
         int[] seq = { XtScancode.LCTRL, XtScancode.LALT, XtScancode.DELETE };
         for (int i = 0; i < seq.length; i++) {
-            sendKeyDown(ch, seq[i]);
+            sendKeyDownBuffered(ch, seq[i]);
         }
         for (int i = seq.length - 1; i >= 0; i--) {
-            sendKeyUp(ch, seq[i]);
+            sendKeyUpBuffered(ch, seq[i]);
         }
+        ch.flushTx();
     }
 }

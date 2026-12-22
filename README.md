@@ -1,4 +1,4 @@
-[한국어](README.ko.md) | **English** · [Pages](https://rubidus-api.github.io/retespice_apk/) · [Releases](https://github.com/rubidus-api/retespice_apk/releases) · [APK v0.1.5](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.5/retespice-0.1.5.apk) · [Manual](https://rubidus-api.github.io/retespice_apk/en/manual/) · [PDF(en)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.5/retespice-manual-0.1.5-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.5/retespice-manual-0.1.5-ko.pdf)
+[한국어](README.ko.md) | **English** · [Pages](https://rubidus-api.github.io/retespice_apk/) · [Releases](https://github.com/rubidus-api/retespice_apk/releases) · [APK v0.1.6](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.6/retespice-0.1.6.apk) · [Manual](https://rubidus-api.github.io/retespice_apk/en/manual/) · [PDF(en)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.6/retespice-manual-0.1.6-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.6/retespice-manual-0.1.6-ko.pdf)
 
 # ReteSpice
 
@@ -12,7 +12,7 @@ A lightweight, pure-Java SPICE client for Android under the MIT license, inspire
 
 ## Status
 
-`v0.1.5` released — 2-cell Floating Box (`[≡ | ⌨]`) with non-shrinking soft keyboard + centered Pan (`[✥]`) + floating/transparent keyboard support, opt-in MonPeek-style local crosshair cursor (`+`), triple-buffered zero-copy GPU `StreamOverlay` video presentation + 3-tier `MediaCodecModern` fallback & capability logs, initial black-screen fix, and long-session mouse/cursor stability (`CursorState` 2048 slots, `pixmapCachePixels`, `MOUSE_MOTION_ACK` coalescing, `MSG_MAIN_MOUSE_MODE` 4B/8B dedup, TCP `SO_KEEPALIVE`; 607 passing core tests). Builds on `v0.1.4` video/display optimization, `v0.1.3` custom/fixed guest resolution, `v0.1.2` live QEMU/Windows 11 GLZ fixes, pure-Java SPICE v2.2 core, verified TLS 1.3/1.2, neutral `document` palette, chili pepper (`#9B1B30`) + Android 13 monochrome icons, independent Samsung DeX guard margins, `vdagent`, Audio, WebDAV, and API 10 (Android 2.3.3), API 19 (Android 4.4), API 29 (Android 10), and API 33 (Android 13) emulator verification.
+ReteSpice `v0.1.6` improves MJPEG playback and decoder recovery, reports frame submission latency, and adds Auto and Direct Keys modes for remote keyboards and Korean text input.
 
 ## Features
 
@@ -43,7 +43,7 @@ Requires JDK and Android SDK command-line tools only (no Gradle, no AndroidX, no
 sh scripts/test.sh                 # Pure-Java unit, codec, loopback & soak tests
 sh scripts/build.sh                # Two-pass javac, api-check (minSdk 9 / Android 2.3), single-dex debug APK
 sh scripts/build.sh --unsigned     # Deterministic unsigned APK for reproducibility verification
-sh scripts/emulator.sh <avd-name> dist/retespice-0.1.5-debug.apk
+sh scripts/emulator.sh <avd-name> dist/retespice-0.1.6-debug.apk
 ```
 
 ## Guest Setup

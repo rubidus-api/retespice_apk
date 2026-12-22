@@ -1,4 +1,4 @@
-**한국어** | [English](README.md) · [Pages](https://rubidus-api.github.io/retespice_apk/ko/) · [Releases](https://github.com/rubidus-api/retespice_apk/releases) · [APK v0.1.5](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.5/retespice-0.1.5.apk) · [매뉴얼](https://rubidus-api.github.io/retespice_apk/ko/manual/) · [PDF(ko)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.5/retespice-manual-0.1.5-ko.pdf) · [PDF(en)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.5/retespice-manual-0.1.5-en.pdf)
+**한국어** | [English](README.md) · [Pages](https://rubidus-api.github.io/retespice_apk/ko/) · [Releases](https://github.com/rubidus-api/retespice_apk/releases) · [APK v0.1.6](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.6/retespice-0.1.6.apk) · [매뉴얼](https://rubidus-api.github.io/retespice_apk/ko/manual/) · [PDF(ko)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.6/retespice-manual-0.1.6-ko.pdf) · [PDF(en)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.6/retespice-manual-0.1.6-en.pdf)
 
 # ReteSpice
 
@@ -12,7 +12,7 @@ RubraSpice를 참고하여 만든 MIT 라이선스의 경량 순수 Java Android
 
 ## 상태
 
-`v0.1.5` 배포 — 2칸 플로팅 박스(`[≡ | ⌨]`), 비축소 소프트 키보드 + 중앙 이동 버튼(`[✥]`) + 플로팅/투명 키보드 지원, MonPeek 스타일 로컬 십자 커서(`+`) 옵션, 트리플 버퍼 제로카피 GPU `StreamOverlay` 비디오 출력 + 3단계 `MediaCodecModern` 폴백·서버 기능 로그, 접속 직후 검은 화면 수정, 장시간 마우스/커서 안정화(`CursorState` 2048 슬롯, `pixmapCachePixels`, `MOUSE_MOTION_ACK` 코얼레싱, `MSG_MAIN_MOUSE_MODE` 4B/8B 중복 제거, TCP `SO_KEEPALIVE`; 코어 테스트 607건 통과). `v0.1.4` 동영상·디스플레이 최적화, `v0.1.3` 사용자 지정·고정 게스트 해상도, `v0.1.2` 실서버 QEMU/Windows 11 GLZ 수정, 순수 Java SPICE v2.2 코어, 기본 TLS 1.3/1.2 검증, 뉴트럴 `document` 팔레트, chili pepper(`#9B1B30`) + Android 13 모노크롬 아이콘, 독립 삼성 DeX 여백 가드, `vdagent`, 오디오, WebDAV, API 10 (Android 2.3.3), API 19 (Android 4.4), API 29 (Android 10), API 33 (Android 13) 에뮬레이터 검증을 포함합니다.
+ReteSpice `v0.1.6`은 MJPEG 재생과 디코더 오류 복구를 개선하고 화면 제출 지연 시간을 표시합니다. 원격 키보드와 한글 입력에 맞춰 자동 모드와 직접 키 전송 모드를 선택할 수 있습니다.
 
 ## 주요 기능
 
@@ -43,7 +43,7 @@ JDK 및 Android SDK CLI 도구만으로 빌드합니다(Gradle, AndroidX, GMS, N
 sh scripts/test.sh                 # 순수 Java 단위·코덱·루프백·소크 테스트
 sh scripts/build.sh                # 2-pass javac, api-check (minSdk 9 / Android 2.3), 단일 dex 디버그 APK
 sh scripts/build.sh --unsigned     # 재현성 검증용 미서명 APK 빌드
-sh scripts/emulator.sh <avd-name> dist/retespice-0.1.5-debug.apk
+sh scripts/emulator.sh <avd-name> dist/retespice-0.1.6-debug.apk
 ```
 
 ## 게스트 설정 안내

@@ -3,6 +3,7 @@ package org.retespice.apk;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.res.Configuration;
@@ -18,9 +19,9 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Process;
-import android.text.Editable;
-import android.text.TextWatcher;
+import android.text.InputType;
 import android.util.DisplayMetrics;
+import android.util.SparseIntArray;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -32,8 +33,10 @@ import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.view.WindowManager;
+import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
-import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
@@ -47,6 +50,7 @@ import org.retespice.core.ViewportMath;
 import org.retespice.core.config.GlobalSettings;
 import org.retespice.core.cursor.CursorState;
 import org.retespice.core.display.DisplayState;
+import org.retespice.core.input.ImeTextBridge;
 import org.retespice.core.input.XtScancode;
 import org.retespice.core.proto.SpiceProto;
 
@@ -66,19 +70,25 @@ public class ViewerActivity extends Activity implements
     private static final int REQ_UPLOAD_FILE = 3001;
     private static final int MAX_UPLOAD_BYTES = 16 * 1024 * 1024;
 
+    private static final int SYN_MOD_CTRL = 1;
+    private static final int SYN_MOD_ALT = 2;
+    private static final int SYN_MOD_SHIFT = 4;
+    private static final int SYN_MOD_META = 8;
+
     private SpiceSession session;
     private FrameLayout root;
-    private SurfaceView surfaceView;
+    private SpiceSurfaceView surfaceView;
     private SurfaceHolder surfaceHolder;
     private TextView statusBanner;
+    private TextView composingChip;
     private FloatingHudViews.FloatingBoxView floatingBox;
     private FloatingHudViews.PanButtonView panButton;
     private LinearLayout zoomHud;
     private TextView[] zoomPctHolder = new TextView[1];
     private HorizontalScrollView quickKeysScroll;
     private ViewerMenuOverlay menuOverlay;
-    private EditText imeBridge;
-    private boolean imeGuard;
+    private ImeTextBridge imeBridgeCore;
+    private final SparseIntArray syntheticModsByXt = new SparseIntArray();
     private boolean marginPreviewActive;
 
     private AppPalette pal;
@@ -90,6 +100,7 @@ public class ViewerActivity extends Activity implements
     private final Paint cursorPaint = new Paint();
 
     private Bitmap backBitmap;
+    private long backBytes;
     private Bitmap cursorBitmap;
     private long cursorBitmapGen = -1;
     private int backW;
@@ -141,6 +152,7 @@ public class ViewerActivity extends Activity implements
 
     private final int[] headSurfIdTmp = new int[1];
     private final DisplayState.Rect headRectTmp = new DisplayState.Rect();
+    private final DisplayState.Rect[] dirtyRectsTmp = new DisplayState.Rect[DisplayState.MAX_DIRTY_RECTS];
     private final Rect srcRectTmp = new Rect();
     private final Rect dstRectTmp = new Rect();
     private final Rect streamSrcTmp = new Rect();
@@ -313,6 +325,8 @@ public class ViewerActivity extends Activity implements
             if (backBitmap != null) {
                 try { backBitmap.recycle(); } catch (Throwable ignored) {}
                 backBitmap = null;
+                session.videoMemory.release(backBytes);
+                backBytes = 0;
             }
             if (cursorBitmap != null) {
                 try { cursorBitmap.recycle(); } catch (Throwable ignored) {}
@@ -355,6 +369,8 @@ public class ViewerActivity extends Activity implements
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (!hasFocus && session != null) {
+            if (imeBridgeCore != null) imeBridgeCore.reset();
+            syntheticModsByXt.clear();
             session.releaseAllInputs();
         } else if (hasFocus && session != null) {
             applyImmersiveForCurrentFormFactor();
@@ -366,6 +382,8 @@ public class ViewerActivity extends Activity implements
 
     @Override
     protected void onPause() {
+        if (imeBridgeCore != null) imeBridgeCore.reset();
+        syntheticModsByXt.clear();
         if (session != null) session.releaseAllInputs();
         super.onPause();
     }
@@ -415,12 +433,149 @@ public class ViewerActivity extends Activity implements
                 new ViewportMath.BarGuardConfig(fl.autoInsets, fl.immersive, extra));
     }
 
+    private final class SpiceInputConnection extends BaseInputConnection {
+        SpiceInputConnection(View targetView) {
+            super(targetView, false);
+        }
+
+        @Override
+        public boolean commitText(CharSequence text, int newCursorPosition) {
+            if (menuOverlay != null || zoomMode || imeBridgeCore == null) return true;
+            imeBridgeCore.onCommitText(text);
+            return true;
+        }
+
+        @Override
+        public boolean setComposingText(CharSequence text, int newCursorPosition) {
+            if (menuOverlay != null || zoomMode || imeBridgeCore == null) return true;
+            imeBridgeCore.onSetComposingText(text);
+            return true;
+        }
+
+        @Override
+        public boolean finishComposingText() {
+            if (imeBridgeCore != null) imeBridgeCore.onFinishComposingText();
+            return true;
+        }
+
+        @Override
+        public boolean deleteSurroundingText(int beforeLength, int afterLength) {
+            if (menuOverlay != null || zoomMode || imeBridgeCore == null) return true;
+            imeBridgeCore.onDeleteSurrounding(beforeLength, afterLength);
+            return true;
+        }
+
+        /** API 24+; intentionally omits @Override because floor compiles against android-19. */
+        public boolean deleteSurroundingTextInCodePoints(int beforeLength, int afterLength) {
+            if (menuOverlay != null || zoomMode || imeBridgeCore == null) return true;
+            imeBridgeCore.onDeleteSurrounding(beforeLength, afterLength);
+            return true;
+        }
+
+        @Override
+        public boolean performEditorAction(int editorAction) {
+            if (menuOverlay != null || zoomMode || imeBridgeCore == null) return true;
+            imeBridgeCore.onEditorAction();
+            return true;
+        }
+
+        @Override
+        public boolean sendKeyEvent(KeyEvent event) {
+            return handleKeyEvent(event);
+        }
+
+        @Override
+        public CharSequence getTextBeforeCursor(int n, int flags) {
+            return "";
+        }
+
+        @Override
+        public CharSequence getTextAfterCursor(int n, int flags) {
+            return "";
+        }
+
+        @Override
+        public CharSequence getSelectedText(int flags) {
+            return null;
+        }
+    }
+
+    private final class SpiceSurfaceView extends SurfaceView {
+        SpiceSurfaceView(Context ctx) {
+            super(ctx);
+        }
+
+        @Override
+        public boolean onCheckIsTextEditor() {
+            return true;
+        }
+
+        @Override
+        public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
+            boolean direct = session != null && "direct".equals(session.settings.keyboardMode);
+            if (direct) {
+                outAttrs.inputType = InputType.TYPE_NULL;
+            } else {
+                outAttrs.inputType = InputType.TYPE_CLASS_TEXT
+                        | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                        | InputType.TYPE_TEXT_FLAG_MULTI_LINE;
+            }
+            outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                    | 0x02000000 /* IME_FLAG_NO_FULLSCREEN */
+                    | EditorInfo.IME_FLAG_NO_ENTER_ACTION
+                    | EditorInfo.IME_ACTION_NONE;
+            outAttrs.initialSelStart = -1;
+            outAttrs.initialSelEnd = -1;
+            return new SpiceInputConnection(this);
+        }
+    }
+
     private void buildUi() {
+        for (int i = 0; i < dirtyRectsTmp.length; i++) {
+            dirtyRectsTmp[i] = new DisplayState.Rect();
+        }
+        imeBridgeCore = new ImeTextBridge(new ImeTextBridge.Sink() {
+            @Override public void sendAscii(String ascii) {
+                if (session != null) session.sendAsciiText(ascii);
+            }
+            @Override public void sendNonAscii(String text) {
+                if (session == null || text == null || text.length() == 0) return;
+                if (!"direct".equals(session.settings.keyboardMode) && session.canUnicodeClipboardPaste()) {
+                    session.sendUnicodeTextViaClipboard(text);
+                } else {
+                    session.sendHangulAs2Beolsik(text);
+                }
+            }
+            @Override public void sendBackspaces(int count) {
+                if (session != null) session.sendBackspaces(count);
+            }
+            @Override public void sendForwardDeletes(int count) {
+                if (session != null) session.sendForwardDeletes(count);
+            }
+            @Override public void sendEnter() {
+                if (session != null) session.sendKeyTap(XtScancode.ENTER);
+            }
+            @Override public void onComposingPreviewChanged(final String preview) {
+                if (composingChip == null) return;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (composingChip == null) return;
+                        if (preview == null || preview.length() == 0) {
+                            composingChip.setVisibility(View.GONE);
+                        } else {
+                            composingChip.setText(preview);
+                            composingChip.setVisibility(View.VISIBLE);
+                        }
+                    }
+                });
+            }
+        });
+
         pal = AppPalette.resolve(session.settings.themeMode, isSystemDark());
         root = new FrameLayout(this);
         root.setBackgroundColor(CANVAS_BG);
 
-        surfaceView = new SurfaceView(this);
+        surfaceView = new SpiceSurfaceView(this);
         surfaceView.setFocusable(true);
         surfaceView.setFocusableInTouchMode(true);
         surfaceHolder = surfaceView.getHolder();
@@ -439,27 +594,20 @@ public class ViewerActivity extends Activity implements
         root.addView(surfaceView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // Hidden 1x1 IME text bridge (forwards soft keyboard text commits off UI thread)
-        imeBridge = new EditText(this);
-        imeBridge.setSingleLine(true);
-        imeBridge.setBackgroundColor(Color.TRANSPARENT);
-        imeBridge.setTextColor(Color.TRANSPARENT);
-        imeBridge.setCursorVisible(false);
-        imeBridge.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
-            @Override public void afterTextChanged(Editable s) {
-                if (imeGuard || session == null) return;
-                String txt = s.toString();
-                if (txt.length() > 0) {
-                    session.sendAsciiText(txt);
-                    imeGuard = true;
-                    s.clear();
-                    imeGuard = false;
-                }
-            }
-        });
-        root.addView(imeBridge, new FrameLayout.LayoutParams(1, 1, Gravity.TOP | Gravity.LEFT));
+        // Compact floating composing preview chip (only visible during non-ASCII IME composition)
+        composingChip = new TextView(this);
+        composingChip.setTextColor(pal.accentFg);
+        composingChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        composingChip.setTypeface(Typeface.DEFAULT_BOLD);
+        int cp = UiTheme.dp(this, 8);
+        composingChip.setPadding(cp * 2, cp, cp * 2, cp);
+        UiTheme.setBg(composingChip, UiTheme.boxDrawable(this, pal.accent, pal.lineStrong, 1));
+        composingChip.setVisibility(View.GONE);
+        FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        clp.bottomMargin = UiTheme.dp(this, 16);
+        root.addView(composingChip, clp);
 
         statusBanner = new TextView(this);
         statusBanner.setTextColor(pal.fg);
@@ -665,23 +813,31 @@ public class ViewerActivity extends Activity implements
         fabPlaced = true;
         applyFabMargins();
 
+        int dockBottom = imeB > 0 ? Math.max(imeB, eff.bottom) : eff.bottom;
         if (quickKeysScroll != null) {
             FrameLayout.LayoutParams qlp = (FrameLayout.LayoutParams) quickKeysScroll.getLayoutParams();
-            qlp.bottomMargin = imeB + eff.bottom;
+            qlp.bottomMargin = dockBottom;
             quickKeysScroll.setLayoutParams(qlp);
             quickKeysScroll.setVisibility(quickKeysVisible ? View.VISIBLE : View.GONE);
         }
         if (zoomHud != null) {
             FrameLayout.LayoutParams zlp = (FrameLayout.LayoutParams) zoomHud.getLayoutParams();
-            zlp.bottomMargin = imeB + eff.bottom + UiTheme.dp(this, quickKeysVisible ? 56 : 16);
+            zlp.bottomMargin = dockBottom + UiTheme.dp(this, quickKeysVisible ? 56 : 16);
             zoomHud.setLayoutParams(zlp);
             zoomHud.setVisibility(zoomMode ? View.VISIBLE : View.GONE);
+        }
+        if (composingChip != null) {
+            FrameLayout.LayoutParams clp = (FrameLayout.LayoutParams) composingChip.getLayoutParams();
+            clp.bottomMargin = dockBottom + UiTheme.dp(this, quickKeysVisible ? 56 : 12);
+            composingChip.setLayoutParams(clp);
         }
         if (panButton != null) {
             int panSz = UiTheme.dp(this, 48);
             int qkH = quickKeysVisible ? UiTheme.dp(this, 48) : 0;
+            ViewportMath.Insets panEff = imeB > 0
+                    ? new ViewportMath.Insets(eff.left, eff.top, eff.right, 0) : eff;
             ViewportMath.RectI panArea = ViewportMath.computeSafeViewport(
-                    rw, Math.max(1, rh - imeB - qkH), eff);
+                    rw, Math.max(1, rh - dockBottom - qkH), panEff);
             FrameLayout.LayoutParams plp = (FrameLayout.LayoutParams) panButton.getLayoutParams();
             if (imeB > 0) {
                 plp.leftMargin = panArea.left + Math.max(0, (panArea.width() - panSz) / 2);
@@ -736,6 +892,17 @@ public class ViewerActivity extends Activity implements
                 quickKeysVisible, activeHeadIdx, heads, new ViewerMenuOverlay.Actions() {
             @Override public void onClose() { closeMenu(); }
             @Override public void onToggleKeyboard() { closeMenu(); toggleSoftKeyboard(); }
+            @Override public void onToggleKeyboardMode() {
+                session.settings.keyboardMode = "direct".equals(session.settings.keyboardMode) ? "auto" : "direct";
+                session.persistSettings();
+                if (imeBridgeCore != null) imeBridgeCore.reset();
+                InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                if (imm != null && surfaceView != null) {
+                    imm.restartInput(surfaceView);
+                }
+                closeMenu();
+                openMenu();
+            }
             @Override public void onToggleInputMode() {
                 session.settings.inputMode = "touchpad".equals(session.settings.inputMode) ? "direct" : "touchpad";
                 session.persistSettings();
@@ -913,14 +1080,13 @@ public class ViewerActivity extends Activity implements
 
     private void toggleSoftKeyboard() {
         InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-        if (imm == null || imeBridge == null) return;
+        if (imm == null || surfaceView == null) return;
         if (isImeOpen()) {
-            imm.hideSoftInputFromWindow(imeBridge.getWindowToken(), 0);
-            imeBridge.clearFocus();
-            if (surfaceView != null) surfaceView.requestFocus();
+            if (imeBridgeCore != null) imeBridgeCore.onFinishComposingText();
+            imm.hideSoftInputFromWindow(surfaceView.getWindowToken(), 0);
         } else {
-            imeBridge.requestFocus();
-            if (!imm.showSoftInput(imeBridge, InputMethodManager.SHOW_IMPLICIT)) {
+            surfaceView.requestFocus();
+            if (!imm.showSoftInput(surfaceView, InputMethodManager.SHOW_IMPLICIT)) {
                 imm.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0);
             }
         }
@@ -930,20 +1096,26 @@ public class ViewerActivity extends Activity implements
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (session == null || event == null) return super.dispatchKeyEvent(event);
+        if (handleKeyEvent(event)) return true;
+        return super.dispatchKeyEvent(event);
+    }
+
+    private boolean handleKeyEvent(KeyEvent event) {
+        if (session == null || event == null) return false;
         int code = event.getKeyCode();
         int action = event.getAction();
+        int meta = event.getMetaState();
 
         // Hardware shortcut Ctrl+Alt+M or Alt+F10 toggles Full-Screen Menu
         if (action == KeyEvent.ACTION_DOWN) {
-            boolean ctrl = (event.getMetaState() & 0x1000) != 0; // META_CTRL_ON
-            boolean alt = (event.getMetaState() & 0x02) != 0;    // META_ALT_ON
+            boolean ctrl = (meta & 0x1000) != 0; // META_CTRL_ON
+            boolean alt = (meta & 0x02) != 0;    // META_ALT_ON
             if ((ctrl && alt && code == KeyEvent.KEYCODE_M) || (alt && code == 140 /* F10 */)) {
                 if (menuOverlay != null) closeMenu();
                 else openMenu();
                 return true;
             }
-            if (code == KeyEvent.KEYCODE_BACK || code == 111 /* ESC */) {
+            if (code == KeyEvent.KEYCODE_BACK) {
                 if (menuOverlay != null) {
                     closeMenu();
                     return true;
@@ -952,10 +1124,23 @@ public class ViewerActivity extends Activity implements
                     setZoomMode(false);
                     return true;
                 }
-                if (code == KeyEvent.KEYCODE_BACK) {
-                    confirmDisconnect();
+                if (isImeOpen()) {
+                    if (imeBridgeCore != null) imeBridgeCore.onFinishComposingText();
+                    return false; // let Android dismiss the soft keyboard
+                }
+                confirmDisconnect();
+                return true;
+            }
+            if (code == 111 /* KEYCODE_ESCAPE */) {
+                if (menuOverlay != null) {
+                    closeMenu();
                     return true;
                 }
+                if (zoomMode) {
+                    setZoomMode(false);
+                    return true;
+                }
+                // Otherwise forward ESC straight to the guest OS
             }
         }
         // Swallow all keys while menu or zoom mode is active (zero leak to guest!)
@@ -963,24 +1148,87 @@ public class ViewerActivity extends Activity implements
             return true;
         }
 
-        if (code == KeyEvent.KEYCODE_DEL) {
-            if (action == KeyEvent.ACTION_DOWN) session.sendKeyTap(XtScancode.BACKSPACE);
-            return true;
+        if (action == KeyEvent.ACTION_MULTIPLE) {
+            String chars = event.getCharacters();
+            if (code == KeyEvent.KEYCODE_UNKNOWN && chars != null && chars.length() > 0) {
+                if (imeBridgeCore != null) imeBridgeCore.onCommitText(chars);
+                return true;
+            }
+            int sc = event.getScanCode();
+            int xtMul = sc > 0 ? XtScancode.evdevScanCodeToXt(sc) : 0;
+            if (xtMul == 0) xtMul = XtScancode.androidKeyCodeToXt(code);
+            if (xtMul != 0) {
+                int reps = Math.max(1, event.getRepeatCount());
+                for (int i = 0; i < reps; i++) {
+                    session.sendKeyTap(xtMul);
+                }
+                return true;
+            }
+            return false;
         }
-        if (code == KeyEvent.KEYCODE_ENTER) {
-            if (action == KeyEvent.ACTION_DOWN) session.sendKeyTap(XtScancode.ENTER);
-            return true;
+
+        // Prefer real Linux evdev scancode (physical keyboards & ReteKey Remote Desktop Mode)
+        int sc = event.getScanCode();
+        int xt = sc > 0 ? XtScancode.evdevScanCodeToXt(sc) : 0;
+        if (xt == 0) {
+            xt = XtScancode.androidKeyCodeToXt(code);
         }
-        int xt = XtScancode.androidKeyCodeToXt(code);
-        if (xt != 0 && (action == KeyEvent.ACTION_DOWN || action == KeyEvent.ACTION_UP)) {
-            if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+        if (xt == 0) {
+            return false;
+        }
+
+        if (action == KeyEvent.ACTION_DOWN) {
+            if (xt == XtScancode.BACKSPACE && imeBridgeCore != null && imeBridgeCore.onRawBackspaceDown()) {
+                return true;
+            }
+            if (XtScancode.isModifierXt(xt)) {
+                if (event.getRepeatCount() == 0) {
+                    session.sendKey(xt, true);
+                }
+                return true;
+            }
+            if (imeBridgeCore != null) imeBridgeCore.onBeforeNonModifierRawKey();
+            boolean needCtrl = ((meta & 0x1000) != 0)
+                    && !session.tracker.isKeyDown(XtScancode.LCTRL)
+                    && !session.tracker.isKeyDown(XtScancode.RCTRL);
+            boolean needAlt = ((meta & 0x02) != 0)
+                    && !session.tracker.isKeyDown(XtScancode.LALT)
+                    && !session.tracker.isKeyDown(XtScancode.RALT);
+            boolean needShift = ((meta & 0x01) != 0)
+                    && !session.tracker.isKeyDown(XtScancode.LSHIFT)
+                    && !session.tracker.isKeyDown(XtScancode.RSHIFT);
+            boolean needMeta = ((meta & 0x10000) != 0)
+                    && !session.tracker.isKeyDown(XtScancode.LWIN)
+                    && !session.tracker.isKeyDown(XtScancode.RWIN);
+            if (needCtrl || needAlt || needShift || needMeta) {
+                int syn = (needCtrl ? SYN_MOD_CTRL : 0)
+                        | (needAlt ? SYN_MOD_ALT : 0)
+                        | (needShift ? SYN_MOD_SHIFT : 0)
+                        | (needMeta ? SYN_MOD_META : 0);
+                syntheticModsByXt.put(xt, syn);
+                session.sendKeyWithModifiers(xt, true, needCtrl, needAlt, needShift, needMeta);
+            } else if (event.getRepeatCount() == 0) {
                 session.sendKey(xt, true);
-            } else if (action == KeyEvent.ACTION_UP) {
+            } else {
+                session.sendKeyRepeatDown(xt);
+            }
+            return true;
+        }
+        if (action == KeyEvent.ACTION_UP) {
+            int syn = syntheticModsByXt.get(xt, 0);
+            if (syn != 0) {
+                syntheticModsByXt.delete(xt);
+                session.sendKeyWithModifiers(xt, false,
+                        (syn & SYN_MOD_CTRL) != 0,
+                        (syn & SYN_MOD_ALT) != 0,
+                        (syn & SYN_MOD_SHIFT) != 0,
+                        (syn & SYN_MOD_META) != 0);
+            } else {
                 session.sendKey(xt, false);
             }
             return true;
         }
-        return super.dispatchKeyEvent(event);
+        return false;
     }
 
     @Override
@@ -1249,7 +1497,9 @@ public class ViewerActivity extends Activity implements
 
     @Override
     public void onVirtualCursorMoved(int gx, int gy) {
-        scheduleRender();
+        if (rLocalCrosshairCursor || rTouchpadMode) {
+            scheduleRender();
+        }
     }
 
     @Override
@@ -1319,7 +1569,10 @@ public class ViewerActivity extends Activity implements
                                 || uploadedHeadLeft != headLeft
                                 || uploadedHeadTop != headTop;
                         if (needFull) {
-                            ensureBitmap(gw, gh);
+                            if (!ensureBitmap(gw, gh)) {
+                                requestRenderRetry();
+                                return;
+                            }
                             backBitmap.setPixels(surf.pixels,
                                     headTop * surf.width + headLeft,
                                     surf.width, 0, 0, gw, gh);
@@ -1331,21 +1584,23 @@ public class ViewerActivity extends Activity implements
                             uploadedHeadTop = headTop;
                             sess.display.clearDirty();
                         } else if (sess.display.isDirty()) {
-                            DisplayState.Rect dr = sess.display.dirtyRect();
-                            int ix0 = Math.max(headLeft, dr.left);
-                            int iy0 = Math.max(headTop, dr.top);
-                            int ix1 = Math.min(headRectTmp.right, dr.right);
-                            int iy1 = Math.min(headRectTmp.bottom, dr.bottom);
-                            if (ix1 > ix0 && iy1 > iy0) {
-                                backBitmap.setPixels(surf.pixels,
-                                        iy0 * surf.width + ix0,
-                                        surf.width,
-                                        ix0 - headLeft,
-                                        iy0 - headTop,
-                                        ix1 - ix0,
-                                        iy1 - iy0);
+                            int nDirty = sess.display.drainDirtyRects(dirtyRectsTmp);
+                            for (int di = 0; di < nDirty; di++) {
+                                DisplayState.Rect dr = dirtyRectsTmp[di];
+                                int ix0 = Math.max(headLeft, dr.left);
+                                int iy0 = Math.max(headTop, dr.top);
+                                int ix1 = Math.min(headRectTmp.right, dr.right);
+                                int iy1 = Math.min(headRectTmp.bottom, dr.bottom);
+                                if (ix1 > ix0 && iy1 > iy0) {
+                                    backBitmap.setPixels(surf.pixels,
+                                            iy0 * surf.width + ix0,
+                                            surf.width,
+                                            ix0 - headLeft,
+                                            iy0 - headTop,
+                                            ix1 - ix0,
+                                            iy1 - iy0);
+                                }
                             }
-                            sess.display.clearDirty();
                         }
                     } else {
                         shown = false;
@@ -1368,6 +1623,7 @@ public class ViewerActivity extends Activity implements
             if (surfaceReady && surfaceHolder != null) {
                 Canvas canvas = null;
                 boolean hasOv = false;
+                boolean drewVideo = false;
                 try {
                     if (allowHwCanvas && Build.VERSION.SDK_INT >= 26) {
                         canvas = SurfaceModern.lockHardwareCanvas(surfaceHolder);
@@ -1390,7 +1646,6 @@ public class ViewerActivity extends Activity implements
                         // Never shrink guest viewport when soft keyboard opens; pan instead.
                         ViewportMath.RectI safe = ViewportMath.computeSafeViewport(cw, ch, eff);
                         int occludedBottom = imeB > 0 ? Math.max(0, imeB - eff.bottom) : 0;
-                        canvas.drawColor(CANVAS_BG);
 
                         if (shown && backBitmap != null && !backBitmap.isRecycled() && gw > 0 && gh > 0) {
                             float cz = rZoom;
@@ -1400,18 +1655,30 @@ public class ViewerActivity extends Activity implements
                                     rScaleMode, safe, gw, gh, cz, cpx, cpy, occludedBottom);
                             lastLayout = vl;
 
+                            guardPaint.setColor(CANVAS_BG);
+                            int dl = vl.dstRect.left;
+                            int dt = vl.dstRect.top;
+                            int dr = vl.dstRect.right;
+                            int db = vl.dstRect.bottom;
+                            if (dt > 0) canvas.drawRect(0, 0, cw, dt, guardPaint);
+                            if (db < ch) canvas.drawRect(0, db, cw, ch, guardPaint);
+                            if (dl > 0) canvas.drawRect(0, Math.max(0, dt), dl, Math.min(ch, db), guardPaint);
+                            if (dr < cw) canvas.drawRect(dr, Math.max(0, dt), cw, Math.min(ch, db), guardPaint);
+
                             srcRectTmp.set(vl.srcRect.left, vl.srcRect.top, vl.srcRect.right, vl.srcRect.bottom);
-                            dstRectTmp.set(vl.dstRect.left, vl.dstRect.top, vl.dstRect.right, vl.dstRect.bottom);
+                            dstRectTmp.set(dl, dt, dr, db);
                             canvas.drawBitmap(backBitmap, srcRectTmp, dstRectTmp, vl.crispNearest ? crispPaint : drawPaint);
 
                             hasOv = sess.acquireStreamOverlay(overlaySnap);
                             if (hasOv && overlaySnap.surfaceId == headSurfId) {
-                                drawStreamOverlay(canvas, vl, overlaySnap, headLeft, headTop);
+                                drewVideo = drawStreamOverlay(canvas, vl, overlaySnap, headLeft, headTop);
                             }
 
                             drawCursorOverlay(canvas, vl, sess);
                             overflow = (vl.scrollMaxX > 2 || vl.scrollMaxY > 2);
                             needHudPlace = !fabPlaced;
+                        } else {
+                            canvas.drawColor(CANVAS_BG);
                         }
 
                         if (rMarginPreviewActive) {
@@ -1421,15 +1688,28 @@ public class ViewerActivity extends Activity implements
                             if (eff.left > 0) canvas.drawRect(0, 0, eff.left, ch, guardPaint);
                             if (eff.right > 0) canvas.drawRect(cw - eff.right, 0, cw, ch, guardPaint);
                         }
-                        posted = true;
                     }
+                } catch (RuntimeException surfaceFailure) {
+                    needRetry = true;
                 } finally {
                     try {
                         if (canvas != null) {
-                            try { surfaceHolder.unlockCanvasAndPost(canvas); } catch (Exception ignored) {}
+                            try {
+                                surfaceHolder.unlockCanvasAndPost(canvas);
+                                posted = !needRetry;
+                            } catch (RuntimeException surfaceLost) {
+                                needRetry = true;
+                            }
                         }
                     } finally {
                         if (hasOv) {
+                            if (posted && drewVideo && overlaySnap.codecType == SpiceProto.VIDEO_CODEC_MJPEG) {
+                                sess.videoTimings.posted(overlaySnap.sequence,
+                                        System.nanoTime() - overlaySnap.receivedNanos);
+                            }
+                            overlaySnap.bitmap = null;
+                            overlaySnap.dest = null;
+                            overlaySnap.clipRects = null;
                             sess.releaseStreamOverlay();
                         }
                     }
@@ -1440,21 +1720,14 @@ public class ViewerActivity extends Activity implements
         }
 
         if (needRetry) {
-            synchronized (renderLock) {
-                renderForceFullUpload = true;
-            }
-            if (renderRetryCount < 30 && surfaceReady) {
-                renderRetryCount++;
-                handler.removeCallbacks(renderRetryRunnable);
-                handler.postDelayed(renderRetryRunnable, 32L);
-            }
+            requestRenderRetry();
             return;
         }
 
         if (posted) {
             renderRetryCount = 0;
             sess.renderHwCanvas = usedHw;
-            long nowMs = System.currentTimeMillis();
+            long nowMs = android.os.SystemClock.uptimeMillis();
             if (fpsWindowStartMs == 0L) {
                 fpsWindowStartMs = nowMs;
             }
@@ -1499,14 +1772,14 @@ public class ViewerActivity extends Activity implements
         }
     }
 
-    private void drawStreamOverlay(
+    private boolean drawStreamOverlay(
             Canvas canvas, ViewportMath.ViewerLayout vl,
             SpiceSession.StreamOverlaySnapshot ov, int headLeft, int headTop) {
-        if (ov.bitmap == null || ov.bitmap.isRecycled()
+        if (!DisplayState.visibleClip(ov.clipRects) || ov.bitmap == null || ov.bitmap.isRecycled()
                 || ov.dest == null || ov.w <= 0 || ov.h <= 0
                 || ov.areaW <= 0 || ov.areaH <= 0
                 || vl.srcRect.width() <= 0 || vl.srcRect.height() <= 0) {
-            return;
+            return false;
         }
         float sx = (float) vl.dstRect.width() / vl.srcRect.width();
         float sy = (float) vl.dstRect.height() / vl.srcRect.height();
@@ -1524,7 +1797,8 @@ public class ViewerActivity extends Activity implements
             streamSrcTmp.set(0, srcTop, Math.min(ov.w, ov.areaW), ov.h);
         }
 
-        if (ov.clipRects != null && ov.clipRects.length > 0) {
+        boolean drawn = false;
+        if (ov.clipRects != null) {
             for (int i = 0; i < ov.clipRects.length; i++) {
                 DisplayState.Rect cr = ov.clipRects[i];
                 if (cr == null || cr.isEmpty()) continue;
@@ -1544,6 +1818,7 @@ public class ViewerActivity extends Activity implements
                 }
                 canvas.drawBitmap(ov.bitmap, streamSrcTmp, streamDstTmp, drawPaint);
                 canvas.restore();
+                drawn = true;
             }
         } else {
             canvas.save();
@@ -1553,7 +1828,9 @@ public class ViewerActivity extends Activity implements
             }
             canvas.drawBitmap(ov.bitmap, streamSrcTmp, streamDstTmp, drawPaint);
             canvas.restore();
+            drawn = true;
         }
+        return drawn;
     }
 
     private void drawCursorOverlay(Canvas canvas, ViewportMath.ViewerLayout vl, SpiceSession sess) {
@@ -1641,16 +1918,37 @@ public class ViewerActivity extends Activity implements
         cursorPaint.setAntiAlias(prevAa);
     }
 
-    private void ensureBitmap(int w, int h) {
-        if (backBitmap != null && backW == w && backH == h && !backBitmap.isRecycled()) return;
-        if (backBitmap != null) {
-            backBitmap.recycle();
-            backBitmap = null;
+    private void requestRenderRetry() {
+        synchronized (renderLock) {
+            renderForceFullUpload = true;
         }
+        if (renderRetryCount < 30 && surfaceReady) {
+            renderRetryCount++;
+            handler.removeCallbacks(renderRetryRunnable);
+            handler.postDelayed(renderRetryRunnable, 32L);
+        }
+    }
+
+    private boolean ensureBitmap(int w, int h) {
+        if (backBitmap != null && backW == w && backH == h && !backBitmap.isRecycled()) return true;
         Bitmap.Config cfg = session.budget.preferRgb565 ? Bitmap.Config.RGB_565 : Bitmap.Config.ARGB_8888;
-        backBitmap = Bitmap.createBitmap(w, h, cfg);
+        long bytes = (session.budget.preferRgb565 ? 2L : 4L) * w * h;
+        if (!session.videoMemory.reserve(bytes)) return false;
+        Bitmap replacement;
+        try {
+            replacement = Bitmap.createBitmap(w, h, cfg);
+        } catch (IllegalArgumentException | OutOfMemoryError allocationFailure) {
+            session.videoMemory.release(bytes);
+            return false;
+        }
+        if (Build.VERSION.SDK_INT >= 12) SurfaceModern.setHasAlphaFalse(replacement);
+        if (backBitmap != null) backBitmap.recycle();
+        session.videoMemory.release(backBytes);
+        backBytes = bytes;
+        backBitmap = replacement;
         backW = w;
         backH = h;
+        return true;
     }
 
     private void updateStatusOverlay() {
@@ -1805,8 +2103,7 @@ public class ViewerActivity extends Activity implements
             session.setListener(null);
             if (isFinishing()) session.close();
         }
-        if (backBitmap != null) { backBitmap.recycle(); backBitmap = null; }
-        if (cursorBitmap != null) { cursorBitmap.recycle(); cursorBitmap = null; }
+        // The render loop owns both bitmaps, including after a timed-out join.
         super.onDestroy();
     }
 }

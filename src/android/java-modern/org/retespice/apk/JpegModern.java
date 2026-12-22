@@ -21,6 +21,7 @@ public final class JpegModern {
         final BitmapFactory.Options opts = new BitmapFactory.Options();
 
         void release() {
+            opts.inBitmap = null;
             if (reuseBitmap != null) {
                 try {
                     if (!reuseBitmap.isRecycled()) {
@@ -38,11 +39,31 @@ public final class JpegModern {
         return new Context();
     }
 
+    public static long retainedBytes(Object ctxObj) {
+        Context ctx = (Context) ctxObj;
+        synchronized (ctx) { return 4L * ctx.reuseW * ctx.reuseH; }
+    }
+
     public static void destroy(Object ctxObj) {
         if (!(ctxObj instanceof Context)) return;
         Context ctx = (Context) ctxObj;
         synchronized (ctx) {
             ctx.release();
+        }
+    }
+
+    // Accept omitted MCU padding, never a larger allocation than the declared frame.
+    private static boolean bounds(BitmapFactory.Options opts, byte[] data, int off, int len, int w, int h) {
+        opts.inBitmap = null;
+        opts.inJustDecodeBounds = true;
+        try {
+            BitmapFactory.decodeByteArray(data, off, len, opts);
+            return "image/jpeg".equals(opts.outMimeType)
+                    && opts.outWidth > 0 && opts.outHeight > 0
+                    && opts.outWidth <= w && opts.outHeight <= h
+                    && w - opts.outWidth < 16 && h - opts.outHeight < 16;
+        } finally {
+            opts.inJustDecodeBounds = false;
         }
     }
 
@@ -59,7 +80,7 @@ public final class JpegModern {
             int expectedH,
             Bitmap reuseTarget,
             boolean preferRgb565) {
-        if (data == null || off < 0 || len <= 0 || off + len > data.length
+        if (data == null || off < 0 || len <= 0 || off > data.length - len
                 || expectedW <= 0 || expectedH <= 0) {
             return null;
         }
@@ -68,13 +89,14 @@ public final class JpegModern {
         Bitmap.Config cfg = preferRgb565 ? Bitmap.Config.RGB_565 : Bitmap.Config.ARGB_8888;
         try {
             BitmapFactory.Options opts = new BitmapFactory.Options();
-            opts.inJustDecodeBounds = false;
+            if (!bounds(opts, data, off, len, expectedW, expectedH)) return null;
             opts.inSampleSize = 1;
             opts.inDither = false;
             opts.inPreferredConfig = cfg;
             if (Build.VERSION.SDK_INT >= 11) {
                 opts.inMutable = true;
-                if (reuseTarget != null && !reuseTarget.isRecycled()
+                if (opts.outWidth == expectedW && opts.outHeight == expectedH
+                        && reuseTarget != null && !reuseTarget.isRecycled()
                         && reuseTarget.isMutable()
                         && reuseTarget.getWidth() == expectedW
                         && reuseTarget.getHeight() == expectedH
@@ -95,10 +117,16 @@ public final class JpegModern {
                     try { bm.recycle(); } catch (Throwable ignored) {}
                 }
                 bm = null;
+                if (Build.VERSION.SDK_INT >= 12 && scaled != null) {
+                    scaled.setHasAlpha(false);
+                }
                 return scaled;
             }
+            if (Build.VERSION.SDK_INT >= 12) {
+                bm.setHasAlpha(false);
+            }
             return bm;
-        } catch (Throwable t) {
+        } catch (RuntimeException | OutOfMemoryError t) {
             if (scaled != null && scaled != reuseTarget) {
                 try { scaled.recycle(); } catch (Throwable ignored) {}
             }
@@ -119,8 +147,8 @@ public final class JpegModern {
             int expectedH,
             int[] outArgb) {
         if (!(ctxObj instanceof Context) || data == null || outArgb == null
-                || off < 0 || len <= 0 || off + len > data.length
-                || expectedW <= 0 || expectedH <= 0 || outArgb.length < expectedW * expectedH) {
+                || off < 0 || len <= 0 || off > data.length - len
+                || expectedW <= 0 || expectedH <= 0 || outArgb.length < (long) expectedW * expectedH) {
             return false;
         }
         Context ctx = (Context) ctxObj;
@@ -129,13 +157,14 @@ public final class JpegModern {
             Bitmap scaled = null;
             try {
                 BitmapFactory.Options opts = ctx.opts;
-                opts.inJustDecodeBounds = false;
+                if (!bounds(opts, data, off, len, expectedW, expectedH)) return false;
                 opts.inSampleSize = 1;
                 opts.inDither = false;
                 opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
                 if (Build.VERSION.SDK_INT >= 11) {
                     opts.inMutable = true;
-                    if (ctx.reuseBitmap != null && !ctx.reuseBitmap.isRecycled()
+                    if (opts.outWidth == expectedW && opts.outHeight == expectedH
+                            && ctx.reuseBitmap != null && !ctx.reuseBitmap.isRecycled()
                             && ctx.reuseW == expectedW && ctx.reuseH == expectedH) {
                         opts.inBitmap = ctx.reuseBitmap;
                     } else {
@@ -175,9 +204,10 @@ public final class JpegModern {
                     ctx.reuseH = 0;
                 }
                 return true;
-            } catch (Throwable t) {
+            } catch (RuntimeException | OutOfMemoryError t) {
                 return false;
             } finally {
+                ctx.opts.inBitmap = null;
                 if (scaled != null && scaled != bm && scaled != ctx.reuseBitmap) {
                     try { scaled.recycle(); } catch (Throwable ignored) {}
                 }

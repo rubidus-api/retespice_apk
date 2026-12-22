@@ -68,6 +68,7 @@ public final class MediaCodecModern {
         int width;
         int height;
         long ptsUs;
+        int inputsWithoutOutput;
         MediaFormat outputFormat;
         String decoderName = "";
         final MediaCodec.BufferInfo bufInfo = new MediaCodec.BufferInfo();
@@ -198,8 +199,8 @@ public final class MediaCodecModern {
             int h,
             int[] outArgb) {
         if (!(ctxObj instanceof Context) || data == null || outArgb == null
-                || off < 0 || len <= 0 || off + len > data.length
-                || w <= 0 || h <= 0 || outArgb.length < w * h) {
+                || off < 0 || len <= 0 || off > data.length - len
+                || w <= 0 || h <= 0 || outArgb.length < (long) w * h) {
             return VIDEO_ERR;
         }
         String mime = mimeForCodec(codecType);
@@ -220,80 +221,32 @@ public final class MediaCodecModern {
                     ctx.lastDecoderName = sd.decoderName;
                 }
                 MediaCodec codec = sd.codec;
-                MediaCodec.BufferInfo info = sd.bufInfo;
-                int latestOutIdx = -1;
+                boolean produced = false;
+                int inIdx = codec.dequeueInputBuffer(1000L);
+                for (int retry = 0; inIdx < 0 && retry < 3; retry++) {
+                    produced |= drainOutput(sd, 4, 0L, outArgb);
+                    inIdx = codec.dequeueInputBuffer(4000L);
+                }
+                if (inIdx < 0) throw new IllegalStateException("video input stalled");
+                ByteBuffer inBuf = (Build.VERSION.SDK_INT >= 21)
+                        ? codec.getInputBuffer(inIdx) : codec.getInputBuffers()[inIdx];
+                // All failures after dequeue must retire the decoder, including this slot.
+                if (inBuf == null || inBuf.capacity() < len)
+                    throw new IllegalStateException("input buffer too small");
+                inBuf.clear();
+                inBuf.put(data, off, len);
+                codec.queueInputBuffer(inIdx, 0, len, sd.ptsUs, 0);
+                sd.ptsUs += 33333L;
 
-                int inIdx = codec.dequeueInputBuffer(5000L);
-                if (inIdx < 0) {
-                    for (int drain = 0; drain < 4; drain++) {
-                        int outIdx = codec.dequeueOutputBuffer(info, 0L);
-                        if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                            sd.outputFormat = codec.getOutputFormat();
-                            continue;
-                        }
-                        if (outIdx == MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED) {
-                            continue;
-                        }
-                        if (outIdx < 0) {
-                            break;
-                        }
-                        if (latestOutIdx >= 0) {
-                            codec.releaseOutputBuffer(latestOutIdx, false);
-                        }
-                        latestOutIdx = outIdx;
-                    }
-                    inIdx = codec.dequeueInputBuffer(15000L);
+                produced |= drainOutput(sd, 8, produced ? 0L : 2000L, outArgb);
+                if (produced) {
+                    sd.inputsWithoutOutput = 0;
+                    return VIDEO_OK;
                 }
-                if (inIdx >= 0) {
-                    ByteBuffer inBuf = (Build.VERSION.SDK_INT >= 21)
-                            ? codec.getInputBuffer(inIdx)
-                            : codec.getInputBuffers()[inIdx];
-                    if (inBuf == null || inBuf.capacity() < len) {
-                        ctx.lastError = "input buffer too small: "
-                                + (inBuf == null ? 0 : inBuf.capacity()) + " < " + len;
-                        if (latestOutIdx >= 0) {
-                            codec.releaseOutputBuffer(latestOutIdx, false);
-                        }
-                        return VIDEO_ERR;
-                    }
-                    inBuf.clear();
-                    inBuf.put(data, off, len);
-                    codec.queueInputBuffer(inIdx, 0, len, sd.ptsUs, 0);
-                    sd.ptsUs += 33333L;
-                }
-
-                for (int tries = 0; tries < 8; tries++) {
-                    long timeoutUs = (latestOutIdx < 0) ? 8000L : 0L;
-                    int outIdx = codec.dequeueOutputBuffer(info, timeoutUs);
-                    if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                        sd.outputFormat = codec.getOutputFormat();
-                        continue;
-                    }
-                    if (outIdx == MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED) {
-                        continue;
-                    }
-                    if (outIdx == MediaCodec.INFO_TRY_AGAIN_LATER) {
-                        break;
-                    }
-                    if (outIdx >= 0) {
-                        if (latestOutIdx >= 0) {
-                            codec.releaseOutputBuffer(latestOutIdx, false);
-                        }
-                        latestOutIdx = outIdx;
-                    }
-                }
-
-                if (latestOutIdx >= 0) {
-                    boolean converted = false;
-                    try {
-                        converted = extractArgb(codec, latestOutIdx, sd, w, h, outArgb);
-                    } finally {
-                        codec.releaseOutputBuffer(latestOutIdx, false);
-                    }
-                    return converted ? VIDEO_OK : VIDEO_AGAIN;
-                }
+                // A quiet stream is fine. Only count accepted inputs with no usable output.
+                if (++sd.inputsWithoutOutput >= 120) throw new IllegalStateException("video output stalled");
                 return VIDEO_AGAIN;
-            } catch (Throwable t) {
+            } catch (Exception | OutOfMemoryError t) {
                 ctx.lastError = t.getClass().getSimpleName() + ": " + t.getMessage();
                 if (sd != null) {
                     sd.release();
@@ -301,6 +254,43 @@ public final class MediaCodecModern {
                 }
                 return VIDEO_ERR;
             }
+        }
+    }
+
+    private static boolean drainOutput(StreamDec sd, int attempts, long timeoutUs, int[] outArgb) {
+        MediaCodec codec = sd.codec;
+        MediaCodec.BufferInfo info = sd.bufInfo;
+        int latest = -1;
+        int offset = 0, size = 0;
+        try {
+            for (int n = 0; n < attempts; n++) {
+                int idx = codec.dequeueOutputBuffer(info, n == 0 ? timeoutUs : 0L);
+                if (idx == MediaCodec.INFO_TRY_AGAIN_LATER) break;
+                if (idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    if (latest >= 0) {
+                        int previous = latest;
+                        latest = -1;
+                        codec.releaseOutputBuffer(previous, false);
+                    }
+                    sd.outputFormat = codec.getOutputFormat();
+                } else if (idx >= 0) {
+                    if (info.size == 0 || (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
+                        codec.releaseOutputBuffer(idx, false);
+                        continue;
+                    }
+                    int previous = latest;
+                    latest = idx;
+                    if (previous >= 0) codec.releaseOutputBuffer(previous, false);
+                    offset = info.offset;
+                    size = info.size;
+                }
+            }
+            if (latest < 0) return false;
+            if (!extractArgb(codec, latest, sd, sd.width, sd.height, outArgb, offset, size))
+                throw new IllegalStateException("unsupported video output layout");
+            return true;
+        } finally {
+            if (latest >= 0) codec.releaseOutputBuffer(latest, false);
         }
     }
 
@@ -431,7 +421,7 @@ public final class MediaCodecModern {
 
     @SuppressWarnings("deprecation")
     private static boolean extractArgb(
-            MediaCodec codec, int outIdx, StreamDec sd, int dstW, int dstH, int[] outArgb) {
+            MediaCodec codec, int outIdx, StreamDec sd, int dstW, int dstH, int[] outArgb, int offset, int size) {
         MediaFormat fmt = sd.outputFormat;
         if (Build.VERSION.SDK_INT >= 21) {
             Image img = null;
@@ -451,7 +441,11 @@ public final class MediaCodecModern {
         ByteBuffer buf = (Build.VERSION.SDK_INT >= 21)
                 ? codec.getOutputBuffer(outIdx)
                 : codec.getOutputBuffers()[outIdx];
-        if (buf == null || fmt == null) return false;
+        if (buf == null || fmt == null || offset < 0 || size <= 0 || offset > buf.capacity() - size)
+            return false;
+        buf = buf.duplicate();
+        buf.limit(offset + size);
+        buf.position(offset);
         int srcW = fmt.containsKey(MediaFormat.KEY_WIDTH) ? fmt.getInteger(MediaFormat.KEY_WIDTH) : dstW;
         int srcH = fmt.containsKey(MediaFormat.KEY_HEIGHT) ? fmt.getInteger(MediaFormat.KEY_HEIGHT) : dstH;
         int stride = (Build.VERSION.SDK_INT >= 23 && fmt.containsKey(MediaFormat.KEY_STRIDE))
@@ -460,12 +454,20 @@ public final class MediaCodecModern {
         int sliceH = (Build.VERSION.SDK_INT >= 23 && fmt.containsKey(MediaFormat.KEY_SLICE_HEIGHT))
                 ? fmt.getInteger(MediaFormat.KEY_SLICE_HEIGHT)
                 : (fmt.containsKey("slice-height") ? fmt.getInteger("slice-height") : srcH);
-        if (stride < srcW) stride = srcW;
-        if (sliceH < srcH) sliceH = srcH;
+        if (stride == 0) stride = srcW;
+        if (sliceH == 0) sliceH = srcH;
+        if (srcW <= 0 || srcH <= 0 || stride < srcW || sliceH < srcH) return false;
+        int left = fmt.containsKey("crop-left") ? fmt.getInteger("crop-left") : 0;
+        int top = fmt.containsKey("crop-top") ? fmt.getInteger("crop-top") : 0;
+        int right = fmt.containsKey("crop-right") ? fmt.getInteger("crop-right") : srcW - 1;
+        int bottom = fmt.containsKey("crop-bottom") ? fmt.getInteger("crop-bottom") : srcH - 1;
+        if (left < 0 || top < 0 || right < left || bottom < top || right >= srcW || bottom >= srcH)
+            return false;
         int colorFmt = fmt.containsKey(MediaFormat.KEY_COLOR_FORMAT)
                 ? fmt.getInteger(MediaFormat.KEY_COLOR_FORMAT)
                 : COLOR_FORMAT_YUV420_SEMI_PLANAR;
-        return convertYuvBufferToArgb(buf, sd, colorFmt, srcW, srcH, stride, sliceH, dstW, dstH, outArgb);
+        return convertYuvBufferToArgb(buf, sd, colorFmt, left, top, right + 1 - left,
+                bottom + 1 - top, stride, sliceH, dstW, dstH, outArgb);
     }
 
     private static int clamp255(int v) {
@@ -477,6 +479,11 @@ public final class MediaCodecModern {
         int g = clamp255((yVal + guv) >> 8);
         int b = clamp255((yVal + bu) >> 8);
         return 0xFF000000 | (r << 16) | (g << 8) | b;
+    }
+
+    private static boolean fitsPlane(int x, int y, int row, int pixel, int len) {
+        return x >= 0 && y >= 0 && row > 0 && pixel > 0 && (long) x * pixel < row
+                && (long) y * row + (long) x * pixel < len;
     }
 
     private static boolean convertImageToArgb(Image img, StreamDec sd, int dstW, int dstH, int[] outArgb) {
@@ -504,7 +511,12 @@ public final class MediaCodecModern {
         int yLen = yBuf.remaining();
         int uLen = uBuf.remaining();
         int vLen = vBuf.remaining();
-        if (yLen <= 0 || uLen <= 0 || vLen <= 0) return false;
+        if (cLeft < 0 || cTop < 0 || cLeft > img.getWidth() - cW || cTop > img.getHeight() - cH)
+            return false;
+        int lastX = cLeft + cW - 1, lastY = cTop + cH - 1;
+        if (!fitsPlane(lastX, lastY, yRow, yPix, yLen)
+                || !fitsPlane(lastX / 2, lastY / 2, uRow, uPix, uLen)
+                || !fitsPlane(lastX / 2, lastY / 2, vRow, vPix, vLen)) return false;
 
         byte[] yArr = sd.yTmp = ensureByteBuf(sd.yTmp, yLen);
         byte[] uArr = sd.uTmp = ensureByteBuf(sd.uTmp, uLen);
@@ -602,11 +614,12 @@ public final class MediaCodecModern {
     }
 
     private static boolean convertYuvBufferToArgb(
-            ByteBuffer buf, StreamDec sd, int colorFmt, int srcW, int srcH, int stride, int sliceH,
+            ByteBuffer buf, StreamDec sd, int colorFmt, int left, int top, int srcW, int srcH, int stride, int sliceH,
             int dstW, int dstH, int[] outArgb) {
         int base = buf.position();
         int lim = buf.limit();
         int total = lim - base;
+        if ((long) stride * sliceH > total) return false;
         int ySize = stride * sliceH;
         if (total < ySize || ySize <= 0) return false;
         boolean semiPlanar = (colorFmt == COLOR_FORMAT_YUV420_SEMI_PLANAR
@@ -615,16 +628,19 @@ public final class MediaCodecModern {
                 || colorFmt == COLOR_FORMAT_YUV420_PACKED_PLANAR);
         if (!semiPlanar && !planar) return false;
 
+        int uvStride = planar ? (stride / 2 + stride % 2) : stride;
+        int uPlane = ySize;
+        long vOffset = ySize + (planar ? (long) uvStride * (sliceH / 2 + sliceH % 2) : 1L);
+        int uvPix = planar ? 1 : 2;
+        int lastX = (left + srcW - 1) / 2, lastY = (top + srcH - 1) / 2;
+        if (vOffset >= total || (!planar && 2L * lastX + 1 >= stride)
+                || !fitsPlane(lastX, lastY, uvStride, uvPix, total - (int) vOffset)) return false;
+        int vPlane = (int) vOffset;
         byte[] arr = sd.yTmp = ensureByteBuf(sd.yTmp, total);
         buf.get(arr, 0, total);
         buf.position(base);
 
-        int uvStride = planar ? (stride >> 1) : stride;
-        int uPlane = ySize;
-        int vPlane = planar ? (uPlane + uvStride * (sliceH >> 1)) : (uPlane + 1);
-        int uvPix = planar ? 1 : 2;
-
-        if (srcW == dstW && srcH == dstH) {
+        if (left == 0 && top == 0 && srcW == dstW && srcH == dstH) {
             int maxY = (dstH - 1) * stride + (dstW - 1);
             int maxUvY = (dstH - 1) >> 1;
             int maxUvX = (dstW - 1) >> 1;
@@ -684,10 +700,10 @@ public final class MediaCodecModern {
 
         int[] xMap = sd.xMapTmp = ensureIntBuf(sd.xMapTmp, dstW);
         for (int dx = 0; dx < dstW; dx++) {
-            xMap[dx] = (int) (((long) dx * srcW) / dstW);
+            xMap[dx] = left + (int) (((long) dx * srcW) / dstW);
         }
         for (int dy = 0; dy < dstH; dy++) {
-            int sy = (int) (((long) dy * srcH) / dstH);
+            int sy = top + (int) (((long) dy * srcH) / dstH);
             int uvY = sy >> 1;
             int yRowOff = sy * stride;
             int uRowOff = uPlane + uvY * uvStride;

@@ -404,6 +404,7 @@ public final class ConfigStore {
         m.put("log_verbose", s.logVerbose ? "1" : "0");
         m.put("theme_mode", s.themeMode.key());
         m.put("input_mode", s.inputMode);
+        m.put("keyboard_mode", s.keyboardMode);
         m.put("pan_button_visible", s.panButtonVisible);
         m.put("local_crosshair_cursor", s.localCrosshairCursor ? "1" : "0");
         for (int i = 0; i < GlobalSettings.FORM_FACTORS.length; i++) {
@@ -467,6 +468,7 @@ public final class ConfigStore {
         else if ("log_verbose".equals(key)) s.logVerbose = parseBool(val, false);
         else if ("theme_mode".equals(key)) s.themeMode = ThemeMode.parse(val);
         else if ("input_mode".equals(key)) s.inputMode = val;
+        else if ("keyboard_mode".equals(key)) s.keyboardMode = val;
         else if ("pan_button_visible".equals(key)) s.panButtonVisible = val;
         else if ("local_crosshair_cursor".equals(key)) s.localCrosshairCursor = parseBool(val, false);
         else {

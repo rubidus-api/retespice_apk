@@ -66,7 +66,7 @@ public final class GlobalSettings {
 
     /* RubraSpice-compatible fields */
     public boolean defaultTls = true;
-    public String preferredCompression = "auto_glz";
+    public String preferredCompression = "lz";
     public String scaleMode = "fit";
     public boolean forceResolution = false;
     public int forcedWidth = 1920;
@@ -85,6 +85,7 @@ public final class GlobalSettings {
     /* ReteSpice mobile / DeX fields */
     public ThemeMode themeMode = ThemeMode.SYSTEM;
     public String inputMode = "touchpad";     /* "touchpad" | "direct" */
+    public String keyboardMode = "auto";      /* "auto" | "direct" */
     public String panButtonVisible = "auto";  /* "auto" | "always" | "never" */
 
     public final FormFactorLayout phonePortrait = new FormFactorLayout(true, true, 0, 0, 0, 0, "top", 900);
@@ -100,7 +101,7 @@ public final class GlobalSettings {
     }
 
     public void normalize() {
-        preferredCompression = oneOf(preferredCompression, "auto_glz",
+        preferredCompression = oneOf(preferredCompression, "lz",
                 "off", "auto_glz", "auto_lz", "quic", "glz", "lz", "lz4");
         scaleMode = oneOf(scaleMode, "fit",
                 "fit", "1:1", "one_to_one", "stretch", "integer", "auto_resize");
@@ -115,6 +116,7 @@ public final class GlobalSettings {
         webdavDir = webdavDir == null ? "" : webdavDir.trim();
         if (themeMode == null) themeMode = ThemeMode.SYSTEM;
         inputMode = oneOf(inputMode, "touchpad", "touchpad", "direct");
+        keyboardMode = oneOf(keyboardMode, "auto", "auto", "direct");
         panButtonVisible = oneOf(panButtonVisible, "auto", "auto", "always", "never");
         for (int i = 0; i < FORM_FACTORS.length; i++) {
             FormFactorLayout fl = layoutFor(FORM_FACTORS[i]);
