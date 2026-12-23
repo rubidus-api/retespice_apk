@@ -153,6 +153,7 @@ public final class SpiceProto {
     public static final int MSG_DISPLAY_STREAM_DATA_SIZED = 316;
     public static final int MSG_DISPLAY_MONITORS_CONFIG = 317;
     public static final int MSG_DISPLAY_DRAW_COMPOSITE = 318;
+    public static final int MSG_DISPLAY_STREAM_ACTIVATE_REPORT = 319;
 
     /* Display client -> server messages */
     public static final int MSGC_DISPLAY_INIT = 101;

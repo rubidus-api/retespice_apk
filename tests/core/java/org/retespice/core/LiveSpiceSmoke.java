@@ -19,6 +19,7 @@ import org.retespice.core.display.DisplayState;
 import org.retespice.core.proto.SpiceChannel;
 import org.retespice.core.proto.SpiceProto;
 import org.retespice.core.proto.SpiceTls;
+import org.retespice.core.video.StreamReport;
 import org.retespice.core.video.VideoNegotiator;
 
 /**
@@ -30,6 +31,46 @@ import org.retespice.core.video.VideoNegotiator;
 public final class LiveSpiceSmoke {
 
     private LiveSpiceSmoke() {}
+
+    /** Per-second video figures: RS_LIVE_SECONDS=n prints them, RS_LIVE_REPORT=1 sends stream reports. */
+    private static final class Meter {
+        private int frames, late, reports, drops, creates, activations;
+        private long bytes, delaySum;
+        private int quant;
+
+        void count(int type, byte[] b, StreamReport.Clock mm) {
+            if (type == SpiceProto.MSG_DISPLAY_STREAM_CREATE) creates++;
+            if (type == SpiceProto.MSG_DISPLAY_STREAM_ACTIVATE_REPORT) activations++;
+            boolean sized = type == SpiceProto.MSG_DISPLAY_STREAM_DATA_SIZED;
+            if (!sized && type != SpiceProto.MSG_DISPLAY_STREAM_DATA) return;
+            frames++;
+            bytes += b.length;
+            int delay = SpiceProto.getI32LE(b, 4) - mm.at(System.nanoTime() / 1000000L);
+            delaySum += delay;
+            if (delay < 0) late++;
+            for (int i = sized ? 36 : 12; i + 69 < b.length; i++) {
+                if ((b[i] & 0xFF) == 0xFF && (b[i + 1] & 0xFF) == 0xDB) { // luma table: larger means coarser
+                    quant = 0;
+                    for (int k = 0; k < 64; k++) quant += b[i + 5 + k] & 0xFF;
+                    break;
+                }
+            }
+        }
+
+        void report(byte[] r) {
+            reports++;
+            drops += SpiceProto.getI32LE(r, 20);
+        }
+
+        String line(int s) {
+            String l = "t=" + s + " fps=" + frames + " kB/frame=" + (frames == 0 ? 0 : bytes / frames / 1024)
+                    + " quant=" + quant + " delay=" + (frames == 0 ? 0 : delaySum / frames) + "ms late=" + late
+                    + " streams+=" + creates + " activations+=" + activations + " reports=" + reports + " drops=" + drops;
+            frames = late = creates = activations = 0;
+            bytes = delaySum = 0;
+            return l;
+        }
+    }
 
     public static void main(String[] args) throws Exception {
         if (args.length < 3) {
@@ -57,9 +98,12 @@ public final class LiveSpiceSmoke {
         final DisplayState display = new DisplayState(new DisplayBudget(
                 64 * 1024 * 1024, 32 * 1024 * 1024, 16 * 1024 * 1024, 4 * 1024 * 1024, false));
         final CursorState cursor = new CursorState();
+        final Meter meter = new Meter();
+        final boolean measuring = System.getenv("RS_LIVE_SECONDS") != null;
         display.jpegDecoder = new DisplayState.JpegDecoder() {
             @Override
             public boolean decode(byte[] data, int off, int len, int expectedW, int expectedH, int[] outArgb) {
+                if (measuring) return true; // a slow desktop decoder must not look like a slow link
                 try {
                     BufferedImage img = ImageIO.read(new ByteArrayInputStream(data, off, len));
                     if (img == null) return false;
@@ -120,7 +164,13 @@ public final class LiveSpiceSmoke {
             SpiceChannel.HandshakeOptions dopt = new SpiceChannel.HandshakeOptions();
             dopt.connectionId = sid;
             dopt.channelType = SpiceProto.CH_DISPLAY;
-            dopt.channelCaps = VideoNegotiator.displayCaps(0);
+            final boolean reportOn = "1".equals(System.getenv("RS_LIVE_REPORT"));
+            final int seconds = System.getenv("RS_LIVE_SECONDS") == null ? 0
+                    : Integer.parseInt(System.getenv("RS_LIVE_SECONDS"));
+            dopt.channelCaps = VideoNegotiator.displayCaps(0, reportOn);
+            final StreamReport.Clock mm = new StreamReport.Clock();
+            mm.set(initH[0].multiMediaTime, initH[0].multiMediaNanos / 1000000L);
+            if (reportOn) display.mmClock = mm;
             dopt.passwordChars = pwChars;
             dopt.useTls = useTls;
             dispCh.handshake(dopt);
@@ -197,6 +247,8 @@ public final class LiveSpiceSmoke {
                                                     VdAgent.ANNOUNCE_CAPABILITIES, 0L,
                                                     VdAgent.encodeAnnounceCaps(true, new int[] { VdAgent.clientCapsWord(true) })));
                                         }
+                                    } else if (type == SpiceProto.MSG_MAIN_MULTI_MEDIA_TIME && sb.length >= 4) {
+                                        mm.set(SpiceProto.getU32LE(sb, 0), System.nanoTime() / 1000000L);
                                     } else if (type == SpiceProto.MSG_MAIN_AGENT_DATA) {
                                         try {
                                             agentRx.feed(sb, 0, sb.length, new VdAgent.RxStream.MessageHandler() {
@@ -231,8 +283,15 @@ public final class LiveSpiceSmoke {
                             fDisp.dispatchMsg(dh, b, new SpiceChannel.SubMsgHandler() {
                                 @Override public void onSubMsg(int type, byte[] sb) throws IOException {
                                     try {
+                                        byte[] rep;
                                         synchronized (display.lock) {
+                                            if (seconds > 0) meter.count(type, sb, mm);
                                             display.handleMsg(type, sb);
+                                            rep = display.takeStreamReport();
+                                        }
+                                        if (rep != null) {
+                                            fDisp.sendStreamReport(rep);
+                                            meter.report(rep);
                                         }
                                     } catch (CodecException ex) {
                                         recordError(firstError, "display msg=" + type + " "
@@ -281,6 +340,10 @@ public final class LiveSpiceSmoke {
                 curT.start();
             }
 
+            for (int s = 1; s <= seconds && firstError[0] == null; s++) {
+                Thread.sleep(1000L);
+                synchronized (display.lock) { System.out.println(meter.line(s)); }
+            }
             long deadline = System.currentTimeMillis() + 6000L;
             long markedAt = 0L;
             while (System.currentTimeMillis() < deadline) {

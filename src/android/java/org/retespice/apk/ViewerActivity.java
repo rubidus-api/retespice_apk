@@ -137,6 +137,11 @@ public class ViewerActivity extends Activity implements
     private int renderRetryCount;
     private int wakeNudgePrimGen = -1;
     private boolean wakeNudgeArmed;
+    /* Delays between checks for a guest whose display sleeps on connect. Three Shift taps at most:
+     * five would open the Windows Sticky Keys prompt. */
+    private static final long[] CONNECT_WAKE_DELAYS_MS = { 700L, 1200L, 2000L };
+    private static final int XT_LEFT_SHIFT = 0x2A;
+    private int connectWakeTry;
     private volatile String lastDisconnect;
 
     private volatile int cachedImeBottomPx;
@@ -198,6 +203,40 @@ public class ViewerActivity extends Activity implements
             if (isFinishing() || !surfaceReady) return;
             syncRenderParams(true);
             scheduleRender();
+        }
+    };
+
+    private final Runnable connectWakeRunnable = new Runnable() {
+        @Override public void run() {
+            SpiceSession sess = session;
+            if (isFinishing() || sess == null || sess.isClosed()) return;
+            boolean dark;
+            DisplayState.HeadState head;
+            int gw = 0, gh = 0;
+            synchronized (sess.display.lock) {
+                dark = sess.display.isGuestDark();
+                head = sess.display.headState(0);
+                DisplayState.Surface prim = sess.display.primarySurface();
+                if (prim != null) {
+                    gw = prim.width;
+                    gh = prim.height;
+                }
+            }
+            if (!dark) return;
+            connectWakeTry++;
+            sess.logRing.append("[Display] Guest screen is dark after connect (" + head + " " + gw + "x" + gh
+                    + "); wake input " + connectWakeTry + "/" + CONNECT_WAKE_DELAYS_MS.length);
+            sess.sendKey(XT_LEFT_SHIFT, true);
+            sess.sendKey(XT_LEFT_SHIFT, false);
+            if (sess.isServerMouseMode()) {
+                sess.sendMouseMoveRelative(1, 0);
+                sess.sendMouseMoveRelative(-1, 0);
+            } else if (gw > 0 && gh > 0) {
+                sess.sendMouseMoveAbsolute(gw / 2 + (connectWakeTry & 1), gh / 2, activeHeadIdx);
+            }
+            if (connectWakeTry < CONNECT_WAKE_DELAYS_MS.length) {
+                handler.postDelayed(this, CONNECT_WAKE_DELAYS_MS[connectWakeTry]);
+            }
         }
     };
 
@@ -263,6 +302,14 @@ public class ViewerActivity extends Activity implements
         startRenderThread();
         session.setListener(this);
         updateStatusOverlay();
+        handler.postDelayed(connectWakeRunnable, CONNECT_WAKE_DELAYS_MS[0]);
+    }
+
+    /** The user's own touch or key wakes the guest; an extra Shift could change what they type. */
+    @Override
+    public void onUserInteraction() {
+        super.onUserInteraction();
+        handler.removeCallbacks(connectWakeRunnable);
     }
 
     private void syncRenderParams(boolean forceFullUpload) {
@@ -2067,6 +2114,7 @@ public class ViewerActivity extends Activity implements
         handler.removeCallbacks(renderRetryRunnable);
         handler.removeCallbacks(surfaceSafetyRedrawRunnable);
         handler.removeCallbacks(wakeNudgeRunnable);
+        handler.removeCallbacks(connectWakeRunnable);
         if (root != null && imeLayoutListener != null) {
             try {
                 root.getViewTreeObserver().removeGlobalOnLayoutListener(imeLayoutListener);

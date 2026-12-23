@@ -301,6 +301,83 @@ public final class ConfigStore {
         return out.toString();
     }
 
+    /**
+     * Moves a readable profile one place up (dir &lt; 0) or down (dir &gt; 0) in the list parseKeep returns.
+     * Its section trades places with the neighbour's, each with the comment lines right above its header.
+     * Unreadable sections, [settings], blank separators and all other bytes stay where they are.
+     * Returns text unchanged when the profile is unknown or already at that end.
+     */
+    public static String moveProfile(String text, String name, int dir) {
+        if (text == null || name == null || dir == 0) return text;
+        List<Profile> order = parseKeep(text).profiles;
+        int idx = -1;
+        for (int i = 0; i < order.size(); i++) {
+            if (order.get(i).name.equalsIgnoreCase(name)) idx = i;
+        }
+        int to = idx + (dir < 0 ? -1 : 1);
+        if (idx < 0 || to < 0 || to >= order.size()) return text;
+        String upper = order.get(Math.min(idx, to)).name.toLowerCase(Locale.US);
+        String lower = order.get(Math.max(idx, to)).name.toLowerCase(Locale.US);
+
+        List<LineEntry> lines = splitLines(text);
+        int n = lines.size();
+        /* Every piece of the upper section before the lower one, then the lower one: {start, end} */
+        List<int[]> slots = new ArrayList<int[]>();
+        for (int i = 0; i < n; i++) {
+            String sec = headerName(lines.get(i));
+            if (!upper.equals(sec) && !lower.equals(sec)) continue;
+            int end = i + 1;
+            while (end < n && headerName(lines.get(end)) == null) end++;
+            if (end < n) end = commentStart(lines, end);
+            while (lines.get(end - 1).content.trim().length() == 0) end--;
+            slots.add(new int[] { commentStart(lines, i), end });
+            if (lower.equals(sec)) break;
+        }
+
+        int last = slots.size() - 1;
+        int[] lowerSlot = slots.get(last);
+        /* A file without a final line ending keeps ending that way. */
+        boolean openEnd = lines.get(lowerSlot[1] - 1).eol.length() == 0;
+        String joinEol = lines.get(slots.get(last - 1)[1] - 1).eol;
+
+        StringBuilder out = new StringBuilder(text.length());
+        int pos = 0;
+        for (int k = 0; k <= last; k++) {
+            int[] slot = slots.get(k);
+            appendLines(out, lines, pos, slot[0]);
+            int[] src = k == 0 ? lowerSlot : slots.get(k - 1);
+            LineEntry tail = lines.get(src[1] - 1);
+            appendLines(out, lines, src[0], src[1] - 1);
+            out.append(tail.content);
+            if (!openEnd) out.append(tail.eol);
+            else if (k < last) out.append(k == 0 ? joinEol : tail.eol);
+            pos = slot[1];
+        }
+        appendLines(out, lines, pos, n);
+        return out.toString();
+    }
+
+    private static void appendLines(StringBuilder out, List<LineEntry> lines, int from, int to) {
+        for (int i = from; i < to; i++) out.append(lines.get(i).content).append(lines.get(i).eol);
+    }
+
+    /** Lower-case section name of a header line, or null for any other line. */
+    private static String headerName(LineEntry le) {
+        String t = le.content.trim();
+        if (!t.startsWith("[") || !t.endsWith("]")) return null;
+        return t.substring(1, t.length() - 1).toLowerCase(Locale.US);
+    }
+
+    private static int commentStart(List<LineEntry> lines, int header) {
+        int start = header;
+        while (start > 0) {
+            String t = lines.get(start - 1).content.trim();
+            if (!t.startsWith("#") && !t.startsWith(";")) break;
+            start--;
+        }
+        return start;
+    }
+
     private static Map<String, String> changedOnly(Map<String, String> origMap, Map<String, String> wantMap) {
         Map<String, String> diff = new LinkedHashMap<String, String>();
         for (Map.Entry<String, String> e : wantMap.entrySet()) {
@@ -407,6 +484,7 @@ public final class ConfigStore {
         m.put("keyboard_mode", s.keyboardMode);
         m.put("pan_button_visible", s.panButtonVisible);
         m.put("local_crosshair_cursor", s.localCrosshairCursor ? "1" : "0");
+        m.put("stream_report", s.streamReport ? "1" : "0");
         for (int i = 0; i < GlobalSettings.FORM_FACTORS.length; i++) {
             String ff = GlobalSettings.FORM_FACTORS[i];
             GlobalSettings.FormFactorLayout fl = s.layoutFor(ff);
@@ -471,6 +549,7 @@ public final class ConfigStore {
         else if ("keyboard_mode".equals(key)) s.keyboardMode = val;
         else if ("pan_button_visible".equals(key)) s.panButtonVisible = val;
         else if ("local_crosshair_cursor".equals(key)) s.localCrosshairCursor = parseBool(val, false);
+        else if ("stream_report".equals(key)) s.streamReport = parseBool(val, false);
         else {
             for (int i = 0; i < GlobalSettings.FORM_FACTORS.length; i++) {
                 String ff = GlobalSettings.FORM_FACTORS[i];

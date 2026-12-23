@@ -6,6 +6,18 @@ This project follows Keep a Changelog.
 
 ## [Unreleased]
 
+## [0.1.7] - 2026-12-23
+
+### Added
+
+- Reorder saved connections with ▲ and ▼. The order is saved in `retespice.ini` and comments and unknown lines are preserved.
+- Optional video arrival reports (`stream_report`, off by default) let the SPICE server adapt MJPEG quality and rate to a slow link.
+
+### Fixed
+
+- Wake a guest whose display is asleep on connect, so the screen appears without a first click. ReteSpice taps Shift and nudges the pointer up to three times while the guest screen stays dark, and stops at your first input.
+- Accept up to 64 simultaneous video streams, so areas beyond the 32nd stream no longer stay without video.
+
 ## [0.1.6] - 2026-12-22
 
 ### Added

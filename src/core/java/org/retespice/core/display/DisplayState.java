@@ -4,6 +4,7 @@ package org.retespice.core.display;
 import java.util.Arrays;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedList;
 import java.util.Map;
 
 import org.retespice.core.codec.BitmapDecoder;
@@ -13,6 +14,7 @@ import org.retespice.core.codec.LzDecoder;
 import org.retespice.core.codec.PaletteCache;
 import org.retespice.core.codec.QuicDecoder;
 import org.retespice.core.proto.SpiceProto;
+import org.retespice.core.video.StreamReport;
 import org.retespice.core.video.VideoNegotiator;
 
 /**
@@ -25,7 +27,8 @@ public final class DisplayState {
 
     public static final int MAX_SURFACES = 512;
     public static final int MAX_CACHE_ITEMS = 16384;
-    public static final int MAX_STREAMS = 32;
+    /** Protocol maximum; spice-server opens up to 50 per Display channel. */
+    public static final int MAX_STREAMS = 64;
     public static final int MAX_CLIP_RECTS = 4096;
     public static final int MAX_HEADS = 4;
     public static final int MAX_DIRTY_RECTS = 16;
@@ -239,6 +242,7 @@ public final class DisplayState {
         int srcHeight;
         Rect dest;
         ClipList clip;
+        StreamReport report;
     }
 
     public final Object lock = new Object();
@@ -258,6 +262,9 @@ public final class DisplayState {
 
     public JpegDecoder jpegDecoder;
     public VideoDecoder videoDecoder;
+    /** Set before the first message to answer STREAM_ACTIVATE_REPORT; null ignores it. */
+    public StreamReport.Clock mmClock;
+    private final LinkedList<byte[]> dueReports = new LinkedList<byte[]>();
 
     private int primaryGeneration;
     private boolean dirtyValid;
@@ -400,6 +407,19 @@ public final class DisplayState {
         }
         Surface prim = primarySurface();
         return prim != null && prim.pixels != null && prim.width > 0 && prim.height > 0;
+    }
+
+    /** Nothing visible on the first head: display asleep or off, or a primary that is still all black. */
+    public boolean isGuestDark() {
+        HeadState hs = headState(0);
+        if (hs == HeadState.NO_SURFACE || hs == HeadState.OFF) return true;
+        if (hs != HeadState.SHOWN || stats.streamFrames > 0) return false;
+        Surface prim = primarySurface();
+        if (prim == null) return false;
+        for (int i = 0; i < prim.pixels.length; i++) {
+            if ((prim.pixels[i] & 0x00FFFFFF) != 0) return false;
+        }
+        return true;
     }
 
     public HeadState headState(int headIdx) {
@@ -1142,6 +1162,9 @@ public final class DisplayState {
                     break;
                 case SpiceProto.MSG_DISPLAY_STREAM_DATA_SIZED:
                     handleStreamData(msg, true);
+                    break;
+                case SpiceProto.MSG_DISPLAY_STREAM_ACTIVATE_REPORT:
+                    handleStreamActivateReport(msg);
                     break;
                 case SpiceProto.MSG_DISPLAY_STREAM_DESTROY:
                     if (msg.length < 4) {
@@ -2186,6 +2209,7 @@ public final class DisplayState {
             throw new CodecException(CodecException.OUT_OF_BOUNDS, "max video streams reached");
         }
         slot.health = new VideoNegotiator.Health();
+        slot.report = null;
         slot.active = true;
         slot.id = id;
         slot.surfaceId = surfaceId;
@@ -2201,6 +2225,26 @@ public final class DisplayState {
         stats.lastStreamCodec = codecType;
         stats.lastStreamW = streamW;
         stats.lastStreamH = streamH;
+    }
+
+    private void handleStreamActivateReport(byte[] msg) throws CodecException {
+        if (msg.length < 16) {
+            throw new CodecException(CodecException.INVALID_FORMAT, "STREAM_ACTIVATE_REPORT too short");
+        }
+        if (mmClock == null) return;
+        int id = SpiceProto.getI32LE(msg, 0);
+        for (int i = 0; i < MAX_STREAMS; i++) {
+            if (streams[i].active && streams[i].id == id) {
+                streams[i].report = new StreamReport(id, SpiceProto.getI32LE(msg, 4),
+                        SpiceProto.getU32LE(msg, 8), SpiceProto.getU32LE(msg, 12));
+                break;
+            }
+        }
+    }
+
+    /** Next STREAM_REPORT body to send, or null. Call under lock, send outside it. */
+    public byte[] takeStreamReport() {
+        return dueReports.isEmpty() ? null : dueReports.removeFirst();
     }
 
     private void handleStreamClip(byte[] msg) throws CodecException {
@@ -2279,6 +2323,14 @@ public final class DisplayState {
             }
         }
         if (vs == null) return false;
+        if (vs.report != null) {
+            // Counted on arrival: frames the video queue later replaces show a slow device, not a slow link.
+            byte[] due = vs.report.frame(SpiceProto.getI32LE(msg, 4), System.nanoTime() / 1000000L, mmClock);
+            if (due != null) {
+                if (dueReports.size() >= MAX_STREAMS) dueReports.removeFirst();
+                dueReports.addLast(due);
+            }
+        }
         if (!sized) {
             w = vs.streamWidth;
             h = vs.streamHeight;

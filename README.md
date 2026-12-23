@@ -1,4 +1,4 @@
-[한국어](README.ko.md) | **English** · [Pages](https://rubidus-api.github.io/retespice_apk/) · [Releases](https://github.com/rubidus-api/retespice_apk/releases) · [APK v0.1.6](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.6/retespice-0.1.6.apk) · [Manual](https://rubidus-api.github.io/retespice_apk/en/manual/) · [PDF(en)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.6/retespice-manual-0.1.6-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.6/retespice-manual-0.1.6-ko.pdf)
+[한국어](README.ko.md) | **English** · [Pages](https://rubidus-api.github.io/retespice_apk/) · [Releases](https://github.com/rubidus-api/retespice_apk/releases) · [APK v0.1.7](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.7/retespice-0.1.7.apk) · [Manual](https://rubidus-api.github.io/retespice_apk/en/manual/) · [PDF(en)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.7/retespice-manual-0.1.7-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.7/retespice-manual-0.1.7-ko.pdf)
 
 # ReteSpice
 
@@ -12,7 +12,7 @@ A lightweight, pure-Java SPICE client for Android under the MIT license, inspire
 
 ## Status
 
-ReteSpice `v0.1.6` improves MJPEG playback and decoder recovery, reports frame submission latency, and adds Auto and Direct Keys modes for remote keyboards and Korean text input.
+ReteSpice `v0.1.7` wakes a sleeping guest display on connect, lets you reorder saved connections, accepts up to 64 video streams, and adds an experimental setting that helps the server adapt video to slow links.
 
 ## Features
 
@@ -43,7 +43,7 @@ Requires JDK and Android SDK command-line tools only (no Gradle, no AndroidX, no
 sh scripts/test.sh                 # Pure-Java unit, codec, loopback & soak tests
 sh scripts/build.sh                # Two-pass javac, api-check (minSdk 9 / Android 2.3), single-dex debug APK
 sh scripts/build.sh --unsigned     # Deterministic unsigned APK for reproducibility verification
-sh scripts/emulator.sh <avd-name> dist/retespice-0.1.6-debug.apk
+sh scripts/emulator.sh <avd-name> dist/retespice-0.1.7-debug.apk
 ```
 
 ## Guest Setup

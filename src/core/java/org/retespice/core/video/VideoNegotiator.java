@@ -32,6 +32,12 @@ public final class VideoNegotiator {
         return (codec >= 0 && codec < 31) ? (1 << codec) : 0;
     }
 
+    /** STREAM_REPORT is announced only on request: the server then changes quality and rate by it. */
+    public static int displayCaps(int decodableMask, boolean streamReport) {
+        int caps = displayCaps(decodableMask);
+        return streamReport ? caps | (1 << SpiceProto.DISPLAY_CAP_STREAM_REPORT) : caps;
+    }
+
     public static int displayCaps(int decodableMask) {
         int caps = (1 << SpiceProto.DISPLAY_CAP_SIZED_STREAM)
                 | (1 << SpiceProto.DISPLAY_CAP_MONITORS_CONFIG)

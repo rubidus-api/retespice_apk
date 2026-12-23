@@ -13,7 +13,7 @@ ReteSpice는 안드로이드 프레임워크만 사용해 순수 Java로 작성�
 
 ## 설치
 
-[GitHub Releases](https://github.com/rubidus-api/retespice_apk/releases) 페이지에서 `retespice-0.1.6.apk`를 내려받아(필요 시 `SHA256SUMS`로 체크섬 검증) 기기에 설치하세요. 별도의 라이브러리나 서비스가 필요하지 않습니다.
+[GitHub Releases](https://github.com/rubidus-api/retespice_apk/releases) 페이지에서 `retespice-0.1.7.apk`를 내려받아(필요 시 `SHA256SUMS`로 체크섬 검증) 기기에 설치하세요. 별도의 라이브러리나 서비스가 필요하지 않습니다.
 
 ## 접속 화면
 
@@ -27,6 +27,8 @@ ReteSpice는 안드로이드 프레임워크만 사용해 순수 Java로 작성�
 - **`Settings` / `설정`**: 테마, 기본 압축, 클립보드 정책, `vdagent` 파일 전송, 수신 정책(`off` / `ask` / `auto`), 오디오, WebDAV를 설정합니다.
 - **`Log` / `로그`**: 메모리 내 링 버퍼 로그를 확인합니다(비밀번호·티켓은 절대 기록되지 않음).
 - **`?`**: 내장 게스트 설정 안내 창을 엽니다.
+
+연결 카드의 **▲**, **▼** 버튼으로 목록 순서를 바꿀 수 있습니다. 순서는 `retespice.ini`에 저장되며, 섹션 전체가 바로 위 주석과 함께 이동합니다.
 
 **Import .ini** / **Export .ini** 버튼으로 RubraSpice `.ini` 파일을 가져오거나 내보낼 수 있습니다.
 

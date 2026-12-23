@@ -478,6 +478,11 @@ public class ConnectionsActivity extends Activity {
             });
             addWithMargin(rowBtns, btnDup, 0, 0, UiTheme.dp(this, 4), 0);
             rowBtns.addView(btnDel);
+            if (profiles.size() > 1) {
+                rowBtns.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+                addMoveButton(rowBtns, p, -1, i > 0);
+                addMoveButton(rowBtns, p, 1, i < profiles.size() - 1);
+            }
             card.addView(rowBtns, matchWrap(0, 0));
 
             list.addView(card, matchWrap(0, UiTheme.dp(this, 6)));
@@ -604,6 +609,65 @@ public class ConnectionsActivity extends Activity {
         saveConfig();
         buildUi();
         toast(getString(R.string.toast_saved_fmt, np.name));
+    }
+
+    private void addMoveButton(LinearLayout row, final Profile p, final int dir, boolean enabled) {
+        Button b = UiTheme.makeButton(this, pal, dir < 0 ? "\u25B2" : "\u25BC", 0);
+        b.setPadding(0, 0, 0, 0);
+        // 40dp: the whole row must fit a 320dp screen
+        b.setMinWidth(UiTheme.dp(this, 40));
+        b.setMinimumWidth(UiTheme.dp(this, 40));
+        b.setContentDescription(getString(dir < 0 ? R.string.desc_move_up_fmt : R.string.desc_move_down_fmt, p.name));
+        b.setEnabled(enabled);
+        if (!enabled) b.setTextColor(pal.line);
+        b.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { moveProfile(p, dir); }
+        });
+        addWithMargin(row, b, UiTheme.dp(this, 4), 0, 0, 0);
+    }
+
+    /** Writes the new order first; the list changes only when the file did. */
+    private void moveProfile(Profile p, int dir) {
+        if (iniLoadFailed) {
+            toast(getString(R.string.toast_ini_protected));
+            return;
+        }
+        try {
+            String current = originalIniText.length() == 0
+                    ? ConfigStore.formatNew(profiles, settings)
+                    : ConfigStore.updateInPlace(originalIniText, profiles, settings, droppedKept);
+            String moved = ConfigStore.moveProfile(current, p.name, dir);
+            List<Profile> order = ConfigStore.parseKeep(moved).profiles;
+            writeFileUtf8(iniFile(), moved);
+            originalIniText = moved;
+            droppedKept.clear();
+            profiles.clear();
+            profiles.addAll(order);
+        } catch (Exception e) {
+            logRing.append("INI save failed: " + e.getMessage());
+            toast(getString(R.string.toast_save_failed_fmt, e.getMessage()));
+            return;
+        }
+        rebuildKeepingDraft();
+    }
+
+    /** Rebuilds the screen without losing unsaved text in the wide-layout editor. */
+    private void rebuildKeepingDraft() {
+        if (!isWideLayout() || wideEdtName == null) {
+            buildUi();
+            return;
+        }
+        String name = wideEdtName.getText().toString();
+        String host = wideEdtHost.getText().toString();
+        String port = wideEdtPort.getText().toString();
+        String ca = wideEdtCa.getText().toString();
+        boolean tls = wideChkTls.isChecked();
+        buildUi();
+        wideEdtName.setText(name);
+        wideEdtHost.setText(host);
+        wideEdtPort.setText(port);
+        wideEdtCa.setText(ca);
+        wideChkTls.setChecked(tls);
     }
 
     private void duplicateProfile(Profile src) {
@@ -876,6 +940,10 @@ public class ConnectionsActivity extends Activity {
                             @Override public void onSubMsg(int type, byte[] subBody) throws IOException {
                                 if (type == SpiceProto.MSG_MAIN_INIT) {
                                     initHolder[0] = SpiceChannel.parseMainInit(subBody);
+                                } else if (type == SpiceProto.MSG_MAIN_MULTI_MEDIA_TIME
+                                        && subBody.length >= 4 && initHolder[0] != null) {
+                                    initHolder[0].multiMediaTime = SpiceProto.getU32LE(subBody, 0);
+                                    initHolder[0].multiMediaNanos = System.nanoTime();
                                 } else if (type == SpiceProto.MSG_MAIN_CHANNELS_LIST) {
                                     chListHolder[0] = SpiceChannel.parseChannelsList(subBody);
                                 }
@@ -906,7 +974,7 @@ public class ConnectionsActivity extends Activity {
                     dispOpts.connectionId = (int) initHolder[0].sessionId;
                     dispOpts.channelType = SpiceProto.CH_DISPLAY;
                     dispOpts.channelId = 0;
-                    dispOpts.channelCaps = VideoNegotiator.displayCaps(videoDecMask);
+                    dispOpts.channelCaps = VideoNegotiator.displayCaps(videoDecMask, settings.streamReport);
                     dispOpts.username = username;
                     dispOpts.passwordChars = pwChars;
                     dispOpts.useTls = p.useTls;
@@ -1258,6 +1326,11 @@ public class ConnectionsActivity extends Activity {
         chkCrosshair.setTextColor(pal.fg);
         chkCrosshair.setChecked(settings.localCrosshairCursor);
 
+        final CheckBox chkStreamReport = new CheckBox(this);
+        chkStreamReport.setText(R.string.chk_stream_report);
+        chkStreamReport.setTextColor(pal.fg);
+        chkStreamReport.setChecked(settings.streamReport);
+
         final ThemeMode[] chosenTheme = new ThemeMode[] { settings.themeMode };
         final Button btnTheme = UiTheme.makeButton(this, pal, getString(R.string.btn_theme_fmt, chosenTheme[0].key()), 0);
         btnTheme.setOnClickListener(new View.OnClickListener() {
@@ -1352,6 +1425,7 @@ public class ConnectionsActivity extends Activity {
         box.addView(btnKbMode, matchWrap(0, UiTheme.dp(this, 6)));
         box.addView(chkTlsDef, matchWrap(0, UiTheme.dp(this, 4)));
         box.addView(chkCrosshair, matchWrap(0, UiTheme.dp(this, 4)));
+        box.addView(chkStreamReport, matchWrap(0, UiTheme.dp(this, 4)));
         box.addView(chkFileXfer, matchWrap(0, UiTheme.dp(this, 4)));
         box.addView(btnDlPolicy, matchWrap(0, UiTheme.dp(this, 8)));
         box.addView(UiTheme.makeLabel(this, pal, getString(R.string.guest_resolution_heading), false, 14, true),
@@ -1393,6 +1467,7 @@ public class ConnectionsActivity extends Activity {
                         settings.keyboardMode = kbChoices[kbIdx[0]];
                         settings.defaultTls = chkTlsDef.isChecked();
                         settings.localCrosshairCursor = chkCrosshair.isChecked();
+                        settings.streamReport = chkStreamReport.isChecked();
                         settings.fileXferEnabled = chkFileXfer.isChecked();
                         settings.downloadPolicy = dlChoices[dlIdx[0]];
                         settings.audioPlaybackEnabled = chkAudioPb.isChecked();

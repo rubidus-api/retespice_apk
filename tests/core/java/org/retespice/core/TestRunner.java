@@ -49,6 +49,7 @@ public final class TestRunner {
         testRsaOaepSha1();
         testPemCertsAndPinStore();
         testConfigStoreAndProfiles();
+        testConfigStoreMoveProfile();
         testLogRing();
         testSpiceChannelAuthSpiceAndSplitReads();
         testSpiceChannelWrongPassword();
@@ -92,7 +93,7 @@ public final class TestRunner {
     }
 
     private static void testVersion() {
-        checkEq("Version.displayTitle", "ReteSpice 0.1.6", Version.displayTitle());
+        checkEq("Version.displayTitle", "ReteSpice 0.1.7", Version.displayTitle());
     }
 
     private static void testThemeMode() {
@@ -291,6 +292,47 @@ public final class TestRunner {
                 SpiceTls.findPinException(wrapped) != null && SpiceTls.findPinException(wrapped).changed);
     }
 
+    private static void testConfigStoreMoveProfile() {
+        String head = "; file note\r\n\r\n# about settings\r\n[settings]\r\ntheme_mode=dark\r\n\r\n";
+        String a = "# about A\r\n[A]\r\nhost=a.example\r\nport=5900\r\npassword=keep\r\n";
+        String bad = "# about bad\r\n[bad]\r\nhost=x\r\nport=nope\r\n";
+        String b = "[B]\r\nhost=b.example\r\nport=5901\r\nwg_note=keep\r\n; tail of B\r\n";
+        String cc = "# about C 1\r\n; about C 2\r\n[C]\r\nhost=c.example\r\nport=5902\r\n";
+        String gap = "\r\n";
+        String ini = head + a + gap + bad + gap + gap + b + gap + cc;
+
+        checkEq("move swaps whole sections, rest stays",
+                head + b + gap + bad + gap + gap + a + gap + cc,
+                ConfigStore.moveProfile(ini, "A", 1));
+        checkEq("move up equals moving the neighbour down",
+                ConfigStore.moveProfile(ini, "A", 1), ConfigStore.moveProfile(ini, "b", -1));
+        checkEq("comments above a header travel with it",
+                head + a + gap + bad + gap + gap + cc + gap + b,
+                ConfigStore.moveProfile(ini, "C", -1));
+        checkEq("move there and back is byte-identical", ini,
+                ConfigStore.moveProfile(ConfigStore.moveProfile(ini, "B", 1), "B", -1));
+        checkEq("first cannot move up", ini, ConfigStore.moveProfile(ini, "A", -1));
+        checkEq("last cannot move down", ini, ConfigStore.moveProfile(ini, "C", 1));
+        checkEq("unreadable section cannot move", ini, ConfigStore.moveProfile(ini, "bad", 1));
+        checkEq("settings cannot move", ini, ConfigStore.moveProfile(ini, "settings", 1));
+        checkEq("unknown name cannot move", ini, ConfigStore.moveProfile(ini, "zzz", 1));
+
+        // Last line without EOL must not fuse with the next header
+        String x = "[X]\nhost=x.example\nport=1", y = "[Y]\nhost=y.example\nport=2";
+        checkEq("missing final EOL stays at end of file", y + "\n" + x,
+                ConfigStore.moveProfile(x + "\n" + y, "Y", -1));
+
+        // A repeated section keeps its internal order, so later keys still win
+        String dup = "[X]\nhost=x1\nport=1\n[X]\nport=7\n[Y]\nhost=y\nport=2\n";
+        String dupMoved = ConfigStore.moveProfile(dup, "X", 1);
+        checkEq("repeated section moves as one",
+                "[Y]\nhost=y\nport=2\n[X]\nhost=x1\nport=1\n[X]\nport=7\n", dupMoved);
+
+        List<Profile> moved = ConfigStore.parseKeep(ConfigStore.moveProfile(ini, "A", 1)).profiles;
+        checkEq("parsed order follows the move", "B,A,C",
+                moved.get(0).name + "," + moved.get(1).name + "," + moved.get(2).name);
+    }
+
     private static void testConfigStoreAndProfiles() {
         String sample = "# top comment\r\n"
                 + "[settings]\r\n"
@@ -410,6 +452,11 @@ public final class TestRunner {
         crossParsed.settings.localCrosshairCursor = false;
         String crossOff = ConfigStore.updateInPlace(crossSaved, crossParsed.profiles, crossParsed.settings, null);
         check("saved local_crosshair_cursor=0", crossOff.indexOf("local_crosshair_cursor=0") >= 0);
+
+        check("default streamReport off", !new GlobalSettings().streamReport);
+        ConfigStore.ParseResult srParsed = ConfigStore.parseKeep("[settings]\nstream_report=1\n");
+        check("stream_report=1 round-trip", srParsed.settings.streamReport && ConfigStore.updateInPlace(
+                "[settings]\nstream_report=1\n", srParsed.profiles, srParsed.settings, null).contains("stream_report=1\n"));
 
         // keyboard_mode & preferred_compression defaults + INI round-trip
         GlobalSettings defKb = new GlobalSettings();

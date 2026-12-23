@@ -17,6 +17,8 @@
     <string name="btn_edit">Edit</string>
     <string name="btn_duplicate">Duplicate</string>
     <string name="btn_delete">Delete</string>
+    <string name="desc_move_up_fmt">Move %1$s up</string>
+    <string name="desc_move_down_fmt">Move %1$s down</string>
     <string name="btn_select">Select</string>
     <string name="btn_file">File</string>
     <string name="btn_clear">Clear</string>
@@ -134,6 +136,7 @@
     <string name="menu_input_direct">Input: Direct Touch</string>
     <string name="menu_cursor_remote">Cursor: Remote</string>
     <string name="menu_cursor_crosshair">Cursor: Crosshair (+)</string>
+    <string name="chk_stream_report">Report video arrival so the server adapts quality (experimental)</string>
     <string name="chk_local_crosshair_cursor">Redraw cursor locally as crosshair (+)</string>
     <string name="menu_zoom_control">Zoom Control</string>
     <string name="menu_pan_btn_fmt">Pan Button: %1$s</string>

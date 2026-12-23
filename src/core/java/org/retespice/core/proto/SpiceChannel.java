@@ -81,6 +81,8 @@ public final class SpiceChannel implements Closeable {
         public long agentConnected;
         public long agentTokens;
         public long multiMediaTime;
+        /** Local System.nanoTime() when multiMediaTime was valid. */
+        public long multiMediaNanos;
         public long ramHint;
     }
 
@@ -627,6 +629,7 @@ public final class SpiceChannel implements Closeable {
             throw new IOException("MAIN_INIT too short");
         }
         MainInit m = new MainInit();
+        m.multiMediaNanos = System.nanoTime();
         m.sessionId = SpiceProto.getU32LE(body, 0);
         m.displayChannelsHint = SpiceProto.getU32LE(body, 4);
         m.supportedMouseModes = SpiceProto.getU32LE(body, 8);
@@ -728,6 +731,10 @@ public final class SpiceChannel implements Closeable {
 
     public void sendPreferredCompression(int comp) throws IOException {
         writeMsg(SpiceProto.MSGC_DISPLAY_PREFERRED_COMPRESSION, new byte[] { (byte) (comp & 0xFF) });
+    }
+
+    public void sendStreamReport(byte[] report) throws IOException {
+        writeMsg(SpiceProto.MSGC_DISPLAY_STREAM_REPORT, report);
     }
 
     public void sendPreferredVideoCodecs(byte[] codecs) throws IOException {

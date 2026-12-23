@@ -34,6 +34,7 @@ import org.retespice.core.input.XtScancode;
 import org.retespice.core.proto.SpiceChannel;
 import org.retespice.core.proto.SpiceProto;
 import org.retespice.core.video.VideoNegotiator;
+import org.retespice.core.video.StreamReport;
 import org.retespice.core.video.VideoQueue;
 import org.retespice.core.video.VideoTimings;
 import org.retespice.core.video.VideoMemory;
@@ -177,6 +178,8 @@ final class SpiceSession implements Closeable {
     volatile boolean renderHwCanvas;
 
     private final VideoQueue videoQueue;
+    private final StreamReport.Clock mmClock = new StreamReport.Clock();
+    private volatile long streamReportsSent;
     final VideoTimings videoTimings = new VideoTimings();
     private long overlaySequence, overlayReceivedNanos;
     final VideoMemory videoMemory;
@@ -321,6 +324,10 @@ final class SpiceSession implements Closeable {
         this.webdavCh = webdavCh;
         this.webdavDir = webdavDir;
         this.mainInit = mainInit;
+        if (settings.streamReport && mainInit != null) {
+            mmClock.set(mainInit.multiMediaTime, mainInit.multiMediaNanos / 1000000L);
+            display.mmClock = mmClock;
+        }
         this.channels = channels;
         this.onPersistSettings = onPersistSettings;
         this.videoDecMask = videoDecMask;
@@ -1541,6 +1548,8 @@ final class SpiceSession implements Closeable {
                             if (req) {
                                 mainCh.sendMouseModeRequest(SpiceProto.MOUSE_MODE_CLIENT);
                             }
+                        } else if (type == SpiceProto.MSG_MAIN_MULTI_MEDIA_TIME && subBody.length >= 4) {
+                            mmClock.set(SpiceProto.getU32LE(subBody, 0), System.nanoTime() / 1000000L);
                         } else if (type == SpiceProto.MSG_MAIN_AGENT_CONNECTED) {
                             handleAgentConnected(VdAgent.DEFAULT_RX_TOKENS);
                         } else if (type == SpiceProto.MSG_MAIN_AGENT_CONNECTED_TOKENS) {
@@ -1773,8 +1782,14 @@ final class SpiceSession implements Closeable {
                                 DisplayState.StreamJob job = new DisplayState.StreamJob();
                                 boolean sized = type == SpiceProto.MSG_DISPLAY_STREAM_DATA_SIZED;
                                 boolean ready;
+                                byte[] report;
                                 synchronized (display.lock) {
                                     ready = display.prepareStreamJob(subBody, sized, job);
+                                    report = display.takeStreamReport();
+                                }
+                                if (report != null) {
+                                    displayCh.sendStreamReport(report);
+                                    if (streamReportsSent++ == 0L) logRing.append("[Video] First stream report sent");
                                 }
                                 if (ready) {
                                     if (streamOverlayEnabled && job.useJpeg) {
@@ -2243,6 +2258,7 @@ final class SpiceSession implements Closeable {
         }
         sb.append('\n');
         sb.append(videoTimings.summary());
+        if (settings.streamReport) sb.append("Stream reports: ").append(streamReportsSent).append('\n');
         sb.append("Unhandled: ").append(st.unhandledMsgs)
           .append(" (last=").append(st.lastUnhandledType).append(")\n");
         sb.append("RX: ").append(rx / 1024L).append(" KB | TX: ").append(tx / 1024L).append(" KB");

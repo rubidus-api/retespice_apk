@@ -81,6 +81,7 @@ public final class GlobalSettings {
     public String webdavDir = "";
     public boolean logVerbose = false;
     public boolean localCrosshairCursor = false;
+    public boolean streamReport = false;
 
     /* ReteSpice mobile / DeX fields */
     public ThemeMode themeMode = ThemeMode.SYSTEM;

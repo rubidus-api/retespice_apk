@@ -1,4 +1,4 @@
-**한국어** | [English](README.md) · [Pages](https://rubidus-api.github.io/retespice_apk/ko/) · [Releases](https://github.com/rubidus-api/retespice_apk/releases) · [APK v0.1.6](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.6/retespice-0.1.6.apk) · [매뉴얼](https://rubidus-api.github.io/retespice_apk/ko/manual/) · [PDF(ko)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.6/retespice-manual-0.1.6-ko.pdf) · [PDF(en)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.6/retespice-manual-0.1.6-en.pdf)
+**한국어** | [English](README.md) · [Pages](https://rubidus-api.github.io/retespice_apk/ko/) · [Releases](https://github.com/rubidus-api/retespice_apk/releases) · [APK v0.1.7](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.7/retespice-0.1.7.apk) · [매뉴얼](https://rubidus-api.github.io/retespice_apk/ko/manual/) · [PDF(ko)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.7/retespice-manual-0.1.7-ko.pdf) · [PDF(en)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.7/retespice-manual-0.1.7-en.pdf)
 
 # ReteSpice
 
@@ -12,7 +12,7 @@ RubraSpice를 참고하여 만든 MIT 라이선스의 경량 순수 Java Android
 
 ## 상태
 
-ReteSpice `v0.1.6`은 MJPEG 재생과 디코더 오류 복구를 개선하고 화면 제출 지연 시간을 표시합니다. 원격 키보드와 한글 입력에 맞춰 자동 모드와 직접 키 전송 모드를 선택할 수 있습니다.
+ReteSpice `v0.1.7`은 접속할 때 꺼져 있는 게스트 화면을 깨우고, 저장된 접속의 순서를 바꿀 수 있으며, 비디오 스트림을 64개까지 받습니다. 느린 회선에서 서버가 영상을 조절하도록 돕는 실험적 설정도 추가했습니다.
 
 ## 주요 기능
 
@@ -43,7 +43,7 @@ JDK 및 Android SDK CLI 도구만으로 빌드합니다(Gradle, AndroidX, GMS, N
 sh scripts/test.sh                 # 순수 Java 단위·코덱·루프백·소크 테스트
 sh scripts/build.sh                # 2-pass javac, api-check (minSdk 9 / Android 2.3), 단일 dex 디버그 APK
 sh scripts/build.sh --unsigned     # 재현성 검증용 미서명 APK 빌드
-sh scripts/emulator.sh <avd-name> dist/retespice-0.1.6-debug.apk
+sh scripts/emulator.sh <avd-name> dist/retespice-0.1.7-debug.apk
 ```
 
 ## 게스트 설정 안내

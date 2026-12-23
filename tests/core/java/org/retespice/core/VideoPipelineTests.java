@@ -5,13 +5,166 @@ import org.retespice.core.display.DisplayState;
 import org.retespice.core.proto.SpiceProto;
 import org.retespice.core.display.DisplayState.Rect;
 import org.retespice.core.display.DisplayState.StreamJob;
+import org.retespice.core.video.StreamReport;
 import org.retespice.core.video.VideoQueue;
 import org.retespice.core.video.VideoTimings;
 import org.retespice.core.video.VideoMemory;
 import org.retespice.core.video.VideoNegotiator;
 
 final class VideoPipelineTests {
+    private static byte[] streamCreate(int id) {
+        byte[] m = new byte[51];
+        SpiceProto.putU32LE(m, 4, id);
+        m[9] = (byte) SpiceProto.VIDEO_CODEC_MJPEG;
+        SpiceProto.putU32LE(m, 18, 2);
+        SpiceProto.putU32LE(m, 22, 2);
+        SpiceProto.putU32LE(m, 26, 2);
+        SpiceProto.putU32LE(m, 30, 2);
+        SpiceProto.putU32LE(m, 42, 2);
+        SpiceProto.putU32LE(m, 46, 2);
+        return m;
+    }
+
+    private static byte[] fill(int color) {
+        byte[] m = new byte[41];
+        SpiceProto.putU32LE(m, 12, 4);
+        SpiceProto.putU32LE(m, 16, 4);
+        m[21] = SpiceProto.BRUSH_SOLID;
+        SpiceProto.putU32LE(m, 22, color);
+        SpiceProto.putU16LE(m, 26, SpiceProto.ROPD_OP_PUT);
+        return m;
+    }
+
+    private static String report(byte[] b) {
+        if (b == null) return "none";
+        StringBuilder s = new StringBuilder();
+        for (int i = 0; i < b.length; i += 4) s.append(i == 0 ? "" : ",").append(SpiceProto.getI32LE(b, i));
+        return b.length + ":" + s;
+    }
+
+    private static byte[] streamData(int id, int mmTime) {
+        byte[] m = new byte[13];
+        SpiceProto.putI32LE(m, 0, id);
+        SpiceProto.putI32LE(m, 4, mmTime);
+        SpiceProto.putU32LE(m, 8, 1);
+        return m;
+    }
+
+    private static void streamReport(DisplayCodecTests.Checker c) throws Exception {
+        StreamReport.Clock clock = new StreamReport.Clock();
+        StreamReport r = new StreamReport(3, 9, 2, 1000);
+        c.checkEq("no report before the clock is known", "none", report(r.frame(1, 0, clock)));
+        clock.set(5000, 100);
+        c.checkEq("window not full", "none", report(r.frame(5100, 150, clock)));
+        c.checkEq("full window: ids, times, frames, drops, delay, no audio", "32:3,9,5100,5150,2,0,50,-1",
+                report(r.frame(5150, 200, clock)));
+        c.checkEq("window restarts", "none", report(r.frame(5160, 210, clock)));
+
+        r = new StreamReport(1, 1, 100, 50);
+        r.frame(5100, 100, clock);
+        c.checkEq("timeout", "32:1,1,5100,5200,2,0,50,-1", report(r.frame(5200, 250, clock)));
+
+        r = new StreamReport(1, 1, 100, 10000);
+        r.frame(4990, 100, clock);
+        r.frame(4990, 100, clock);
+        r.frame(5001, 100, clock);
+        r.frame(4990, 100, clock);
+        c.checkEq("on-time frame breaks the late run", "none", report(r.frame(4990, 100, clock)));
+        c.checkEq("three late in a row", "32:1,1,4990,4990,6,5,-10,-1", report(r.frame(4990, 100, clock)));
+
+        r = new StreamReport(1, 1, 1, 10000);
+        c.checkEq("mm_time 0 is not late", "32:1,1,0,0,1,0,0,-1", report(r.frame(0, 100, clock)));
+        clock.set(0xFFFFFFF0L, 0);
+        c.checkEq("u32 wrap keeps a small delay", "32:1,1,8,8,1,0,8,-1", report(r.frame(8, 16, clock)));
+
+        DisplayState st = new DisplayState();
+        byte[] sc = new byte[20];
+        SpiceProto.putU32LE(sc, 4, 4);
+        SpiceProto.putU32LE(sc, 8, 4);
+        SpiceProto.putU32LE(sc, 12, SpiceProto.SURFACE_FMT_32_xRGB);
+        SpiceProto.putU32LE(sc, 16, SpiceProto.SURFACE_FLAG_PRIMARY);
+        st.handleMsg(SpiceProto.MSG_DISPLAY_SURFACE_CREATE, sc);
+        st.handleMsg(SpiceProto.MSG_DISPLAY_STREAM_CREATE, streamCreate(7));
+        byte[] on = new byte[16];
+        SpiceProto.putU32LE(on, 0, 7);
+        SpiceProto.putU32LE(on, 4, 42);
+        SpiceProto.putU32LE(on, 8, 1);
+        SpiceProto.putU32LE(on, 12, 1000);
+        st.handleMsg(SpiceProto.MSG_DISPLAY_STREAM_ACTIVATE_REPORT, on);
+        st.prepareStreamJob(streamData(7, 0), false, new StreamJob());
+        c.check("ignored while the feature is off", st.takeStreamReport() == null);
+        st.mmClock = clock;
+        st.handleMsg(SpiceProto.MSG_DISPLAY_STREAM_ACTIVATE_REPORT, on);
+        st.prepareStreamJob(streamData(7, 0), false, new StreamJob());
+        c.checkEq("activated stream reports on arrival", "32:7,42,0,0,1,0,0,-1", report(st.takeStreamReport()));
+        c.check("report taken once", st.takeStreamReport() == null);
+        st.handleMsg(SpiceProto.MSG_DISPLAY_STREAM_CREATE, streamCreate(7));
+        st.prepareStreamJob(streamData(7, 0), false, new StreamJob());
+        c.check("re-created stream needs a new activation", st.takeStreamReport() == null);
+        SpiceProto.putU32LE(on, 0, 99);
+        st.handleMsg(SpiceProto.MSG_DISPLAY_STREAM_ACTIVATE_REPORT, on);
+        boolean refused = false;
+        try { st.handleMsg(SpiceProto.MSG_DISPLAY_STREAM_ACTIVATE_REPORT, new byte[15]); }
+        catch (org.retespice.core.codec.CodecException shortMsg) { refused = true; }
+        c.check("unknown stream ignored, short message refused", refused);
+        int cap = 1 << SpiceProto.DISPLAY_CAP_STREAM_REPORT;
+        c.check("capability only on request", (VideoNegotiator.displayCaps(0) & cap) == 0
+                && (VideoNegotiator.displayCaps(0, false) & cap) == 0 && (VideoNegotiator.displayCaps(0, true) & cap) != 0);
+    }
+
+    /** A sleeping guest has no surface, a head that is off, or a black screen that is marked and drawn. */
+    private static void darkGuest(DisplayCodecTests.Checker c) throws Exception {
+        DisplayState st = new DisplayState();
+        c.check("no surface is dark", st.isGuestDark());
+        byte[] sc = new byte[20];
+        SpiceProto.putU32LE(sc, 4, 4);
+        SpiceProto.putU32LE(sc, 8, 4);
+        SpiceProto.putU32LE(sc, 12, SpiceProto.SURFACE_FMT_32_xRGB);
+        SpiceProto.putU32LE(sc, 16, SpiceProto.SURFACE_FLAG_PRIMARY);
+        st.handleMsg(SpiceProto.MSG_DISPLAY_SURFACE_CREATE, sc);
+        c.check("undrawn surface is dark", st.isGuestDark());
+        st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_FILL, fill(0));
+        st.handleMsg(SpiceProto.MSG_DISPLAY_MARK, new byte[0]);
+        c.check("black, drawn and marked is dark", st.isGuestDark());
+        st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_FILL, fill(0x00010000));
+        c.check("any visible pixel is not dark", !st.isGuestDark());
+        byte[] off = new byte[4 + 28];
+        SpiceProto.putU16LE(off, 0, 1);
+        SpiceProto.putU16LE(off, 2, 1);
+        st.handleMsg(SpiceProto.MSG_DISPLAY_MONITORS_CONFIG, off);
+        c.check("head turned off is dark", st.isGuestDark());
+        DisplayState video = new DisplayState();
+        video.handleMsg(SpiceProto.MSG_DISPLAY_SURFACE_CREATE, sc);
+        video.recordStreamFrameDrawn(SpiceProto.VIDEO_CODEC_MJPEG);
+        c.check("video over a black surface is not dark", !video.isGuestDark());
+    }
+
+    /** spice-server opens up to 50 streams at once; 64 is the protocol maximum. */
+    private static void streamLimit(DisplayCodecTests.Checker c) throws Exception {
+        DisplayState st = new DisplayState();
+        int accepted = 0;
+        try {
+            for (int id = 0; id < 65; id++) {
+                st.handleMsg(SpiceProto.MSG_DISPLAY_STREAM_CREATE, streamCreate(id));
+                accepted++;
+            }
+        } catch (org.retespice.core.codec.CodecException full) {
+            // expected for the 65th
+        }
+        c.checkEq("64 live streams accepted, 65th refused", 64, accepted);
+        byte[] destroy = new byte[4];
+        SpiceProto.putU32LE(destroy, 0, 63);
+        st.handleMsg(SpiceProto.MSG_DISPLAY_STREAM_DESTROY, destroy);
+        boolean reused = true;
+        try { st.handleMsg(SpiceProto.MSG_DISPLAY_STREAM_CREATE, streamCreate(64)); }
+        catch (org.retespice.core.codec.CodecException full) { reused = false; }
+        c.check("destroyed stream frees its slot", reused);
+    }
+
     static void run(DisplayCodecTests.Checker c) throws Exception {
+        streamLimit(c);
+        darkGuest(c);
+        streamReport(c);
         c.check("null clip draws", DisplayState.visibleClip(null));
         c.check("empty clip hidden", !DisplayState.visibleClip(new Rect[0]));
         c.check("one clip draws", DisplayState.visibleClip(new Rect[] { new Rect(0,0,1,1) }));

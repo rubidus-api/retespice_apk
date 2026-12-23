@@ -28,6 +28,9 @@ public final class E2eSpiceServer {
     private final String password;
     private final AtomicReference<OutputStream> displayOutRef = new AtomicReference<OutputStream>();
     private final Object displayWriteLock = new Object();
+    /** RS_E2E_SLEEP=nosurface|black: the guest display sleeps until the first key or mouse message. */
+    private final String sleepMode = System.getenv("RS_E2E_SLEEP");
+    private volatile boolean asleep;
 
     public static void main(String[] args) throws Exception {
         int port = args.length >= 1 ? Integer.parseInt(args[0]) : 15900;
@@ -81,6 +84,9 @@ public final class E2eSpiceServer {
         int bodySize = (int) SpiceProto.getU32LE(linkHdr, 12);
         byte[] linkBody = readExact(in, bodySize);
         int chType = linkBody[4] & 0xFF;
+        int commonN = SpiceProto.getI32LE(linkBody, 6), channelN = SpiceProto.getI32LE(linkBody, 10);
+        int capsAt = SpiceProto.getI32LE(linkBody, 14);
+        long clientCaps = channelN > 0 ? SpiceProto.getU32LE(linkBody, capsAt + 4 * commonN) : 0L;
 
         long srvCommonCaps = (1L << SpiceProto.COMMON_CAP_AUTH_SELECTION)
                 | (1L << SpiceProto.COMMON_CAP_AUTH_SPICE)
@@ -117,6 +123,9 @@ public final class E2eSpiceServer {
         System.out.println("[E2E] connected ch=" + SpiceProto.channelTypeName(chType));
         System.out.flush();
 
+        if (chType == SpiceProto.CH_DISPLAY && System.getenv("RS_E2E_VIDEO") != null) {
+            startVideo(out, (clientCaps & (1L << SpiceProto.DISPLAY_CAP_STREAM_REPORT)) != 0L);
+        }
         if (chType == SpiceProto.CH_MAIN) handleMain(in, out);
         else if (chType == SpiceProto.CH_DISPLAY) handleDisplay(in, out);
         else if (chType == SpiceProto.CH_INPUTS) handleInputs(in, out);
@@ -131,6 +140,7 @@ public final class E2eSpiceServer {
         SpiceProto.putU32LE(init, 12, SpiceProto.MOUSE_MODE_CLIENT);
         SpiceProto.putU32LE(init, 16, 1); // agent connected
         SpiceProto.putU32LE(init, 20, 10);
+        SpiceProto.putU32LE(init, 24, mmNow() - 400L);
         writeMsg(out, SpiceProto.MSG_MAIN_INIT, init);
 
         final VdAgent.RxStream rx = new VdAgent.RxStream();
@@ -168,7 +178,7 @@ public final class E2eSpiceServer {
                                 System.out.println("[E2E] vdagent MONITORS_CONFIG "
                                         + mcs[0].width + "x" + mcs[0].height);
                                 OutputStream dOut = displayOutRef.get();
-                                if (dOut != null) {
+                                if (dOut != null && !asleep) {
                                     try { renderDesktop(dOut, mcs[0].width, mcs[0].height); }
                                     catch (IOException ignored) {}
                                 }
@@ -186,9 +196,17 @@ public final class E2eSpiceServer {
         try {
             while (true) {
                 int[] hdr = readMsgHdr(in);
-                if (hdr[1] > 0) readExact(in, hdr[1]);
+                byte[] body = readExact(in, hdr[1]);
+                if (hdr[0] == SpiceProto.MSGC_DISPLAY_STREAM_REPORT) {
+                    StringBuilder r = new StringBuilder("[E2E] STREAM_REPORT");
+                    for (int i = 0; i < body.length; i += 4) r.append(' ').append(SpiceProto.getI32LE(body, i));
+                    System.out.println(r);
+                    System.out.flush();
+                }
                 if (hdr[0] == SpiceProto.MSGC_DISPLAY_INIT) {
-                    renderDesktop(out, 1280, 720);
+                    asleep = sleepMode != null;
+                    if ("black".equals(sleepMode)) renderBlack(out, 1280, 720);
+                    else if (!asleep) renderDesktop(out, 1280, 720);
                 }
             }
         } finally {
@@ -196,14 +214,87 @@ public final class E2eSpiceServer {
         }
     }
 
+    private static void writePrimary(OutputStream out, int w, int h) throws IOException {
+        byte[] sc = new byte[20];
+        SpiceProto.putU32LE(sc, 4, w);
+        SpiceProto.putU32LE(sc, 8, h);
+        SpiceProto.putU32LE(sc, 12, SpiceProto.SURFACE_FMT_32_xRGB);
+        SpiceProto.putU32LE(sc, 16, SpiceProto.SURFACE_FLAG_PRIMARY);
+        writeMsg(out, SpiceProto.MSG_DISPLAY_SURFACE_CREATE, sc);
+    }
+
+    private static long mmNow() { return (System.nanoTime() / 1000000L) & 0xFFFFFFFFL; }
+
+    /** RS_E2E_VIDEO=1: a 30 fps MJPEG stream; reports are activated only for a client that announced them. */
+    private void startVideo(final OutputStream out, final boolean reports) {
+        System.out.println("[E2E] client STREAM_REPORT cap=" + reports);
+        Thread t = new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    Thread.sleep(3000L);
+                    java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(
+                            320, 240, java.awt.image.BufferedImage.TYPE_INT_RGB);
+                    byte[] create = new byte[51];
+                    SpiceProto.putU32LE(create, 4, 5);
+                    create[8] = SpiceProto.STREAM_FLAG_TOP_DOWN;
+                    create[9] = (byte) SpiceProto.VIDEO_CODEC_MJPEG;
+                    int[] at = { 18, 22, 26, 30, 34, 38, 42, 46 };
+                    int[] v = { 320, 240, 320, 240, 100, 100, 340, 420 };
+                    for (int i = 0; i < at.length; i++) SpiceProto.putI32LE(create, at[i], v[i]);
+                    synchronized (displayWriteLock) { writeMsg(out, SpiceProto.MSG_DISPLAY_STREAM_CREATE, create); }
+                    if (reports) {
+                        byte[] on = new byte[16];
+                        SpiceProto.putU32LE(on, 0, 5);
+                        SpiceProto.putU32LE(on, 4, 77);
+                        SpiceProto.putU32LE(on, 8, 30);
+                        SpiceProto.putU32LE(on, 12, 5000);
+                        synchronized (displayWriteLock) {
+                            writeMsg(out, SpiceProto.MSG_DISPLAY_STREAM_ACTIVATE_REPORT, on);
+                        }
+                    }
+                    for (int n = 0; ; n++) {
+                        java.awt.Graphics2D g = img.createGraphics();
+                        g.setColor(new java.awt.Color(java.awt.Color.HSBtoRGB(n / 90f, 1f, 1f)));
+                        g.fillRect(0, 0, 320, 240);
+                        g.dispose();
+                        java.io.ByteArrayOutputStream jpg = new java.io.ByteArrayOutputStream();
+                        javax.imageio.ImageIO.write(img, "jpg", jpg);
+                        byte[] m = new byte[12 + jpg.size()];
+                        SpiceProto.putU32LE(m, 0, 5);
+                        SpiceProto.putU32LE(m, 4, mmNow());
+                        SpiceProto.putU32LE(m, 8, jpg.size());
+                        System.arraycopy(jpg.toByteArray(), 0, m, 12, jpg.size());
+                        synchronized (displayWriteLock) { writeMsg(out, SpiceProto.MSG_DISPLAY_STREAM_DATA, m); }
+                        Thread.sleep(33L);
+                    }
+                } catch (Exception closed) {
+                    // client left
+                }
+            }
+        }, "e2e-video");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void renderBlack(OutputStream out, int w, int h) throws IOException {
+        synchronized (displayWriteLock) {
+            writePrimary(out, w, h);
+            writeFill(out, 0, 0, w, h, 0);
+            writeMsg(out, SpiceProto.MSG_DISPLAY_MARK, new byte[0]);
+        }
+    }
+
+    private void wake(int msgType) throws IOException {
+        OutputStream dOut = displayOutRef.get();
+        if (!asleep || dOut == null) return;
+        asleep = false;
+        System.out.println("[E2E] guest woke on inputs msg " + msgType);
+        renderDesktop(dOut, 1280, 720);
+    }
+
     private void renderDesktop(OutputStream out, int w, int h) throws IOException {
         synchronized (displayWriteLock) {
-            byte[] sc = new byte[20];
-            SpiceProto.putU32LE(sc, 4, w);
-            SpiceProto.putU32LE(sc, 8, h);
-            SpiceProto.putU32LE(sc, 12, SpiceProto.SURFACE_FMT_32_xRGB);
-            SpiceProto.putU32LE(sc, 16, SpiceProto.SURFACE_FLAG_PRIMARY);
-            writeMsg(out, SpiceProto.MSG_DISPLAY_SURFACE_CREATE, sc);
+            writePrimary(out, w, h);
 
             // Background wallpaper gradient-like bands + top panel bar + bottom dock
             writeFill(out, 0, 0, w, h, 0x001E293B);
@@ -395,6 +486,7 @@ public final class E2eSpiceServer {
         while (true) {
             int[] hdr = readMsgHdr(in);
             byte[] body = hdr[1] > 0 ? readExact(in, hdr[1]) : new byte[0];
+            if (hdr[0] != SpiceProto.MSGC_INPUTS_KEY_MODIFIERS) wake(hdr[0]);
             if (hdr[0] == SpiceProto.MSGC_INPUTS_KEY_DOWN && body.length >= 4) {
                 System.out.println("[E2E] KEY_DOWN=0x" + Integer.toHexString(SpiceProto.getI32LE(body, 0)));
                 System.out.flush();
