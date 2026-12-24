@@ -21,7 +21,7 @@ In **both** modes:
 
 The Floating Box has two direct-touch cells: **`[≡]`** (menu) and **`[⌨]`** (one-tap soft keyboard toggle). Drag it anywhere along the screen edges; it snaps neatly to the nearest edge when released (horizontal on top/bottom edges, vertical on left/right edges) and stays translucent while idle. Tap `[≡]` — or press **`Ctrl+Alt+M`** / **`Alt+F10`** on a hardware keyboard — to open the menu.
 
-The box touches the display edge even when the guest screen has margins. Click and drag it with a finger, mouse, touchpad or pen; nothing passes through to the guest. The menu opens as a compact panel beside the box, and a tap outside closes it.
+The box touches the display edge even when the guest screen has margins. Click and drag it with a finger, mouse, touchpad or pen; nothing passes through to the guest. The menu opens as a compact panel at the top of the display, and a tap outside closes it.
 
 ![ReteSpice menu](../../../../docs/screenshots/viewer-menu.png)
 
@@ -73,7 +73,7 @@ Samsung DeX and external monitors can pop up top caption bars and bottom taskbar
 - **Immersive (`ON/OFF`)**: Requests sticky fullscreen system-bar hiding.
 - **Extra Guard Margins (`top`, `bottom`, `left`, `right` in dp)**: Adds manual guard bands independent of OS insets (`effectiveSide = (autoInsets ? osInsetSide : 0) + extraSide`).
 
-Open **Display & Margins...** from the menu to adjust values, apply quick presets such as **DeX 40/52**, and inspect the live translucent guard preview before saving. Effective margins are subtracted from the viewport before sending `MONITORS_CONFIG` auto-resize requests to `spice-vdagent`.
+Open **Display & Margins...** from the menu to adjust values, apply quick presets such as **DeX 40/52**, and inspect the live translucent guard preview before saving. In **Fit** mode ReteSpice asks `spice-vdagent` for a guest resolution of exactly the area left inside the margins, so the picture fills it without bars. It asks again when you rotate the device or the window changes size. Without the agent, or with several guest monitors, the picture is only scaled.
 
 ![ReteSpice Display and Margins tuner with DeX preview](../../../../docs/screenshots/margins-dex-preview.png)
 
@@ -89,5 +89,5 @@ Remote desktop cursors can be hard to spot on high-DPI smartphone screens. Enabl
 Open **Guest Resolution...** from the Viewer Menu (under **Display & Scale**) to request an exact guest resolution via `spice-vdagent`:
 
 - **Free W×H input**: Enter any width in `320–7680` and height in `200–4320`, use **`⇄ Swap`** to toggle landscape/portrait, or pick from quick presets (`1280×720`, `1600×900`, `1920×1080`, `2560×1440`, `1080×1920`, and the current screen viewport).
-- **Keep fixed**: Enable **Keep fixed (auto-apply on connect)** to lock the resolution across reconnects; the menu button highlights as **`Resolution: WxH (Fixed)`**. Switching the scale mode back to **`Auto`** releases the fixed lock and resumes viewport auto-resize.
+- **Keep fixed**: Enable **Keep fixed (auto-apply on connect)** to lock the resolution across reconnects; the menu button highlights as **`Resolution: WxH (Fixed)`**. Choosing **`Fit`** in the menu releases the lock, and the guest follows the display again. Without **Keep fixed**, the resolution lasts until the display area changes.
 - **Global Settings / INI compatibility**: The same option is editable under **Global Settings → Guest Fixed Resolution (vdagent)** and stored using RubraSpice-compatible keys in `retespice.ini`: `force_resolution`, `forced_width`, and `forced_height`. When enabled, ReteSpice sends `MONITORS_CONFIG` automatically after `vdagent` connects and retries up to 3 times if the guest primary surface size does not match yet.

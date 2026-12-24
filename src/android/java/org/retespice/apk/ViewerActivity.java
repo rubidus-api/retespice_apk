@@ -91,6 +91,7 @@ public class ViewerActivity extends Activity implements
     private LinearLayout disconnectBar;
     private TextView disconnectText;
     private int pointerLogs;
+    private ViewportMath.SizeI lastAutoTarget;
     private boolean systemKeysOn;
     private Object systemKeyTarget;
     private final SparseBooleanArray systemKeysDown = new SparseBooleanArray();
@@ -945,7 +946,7 @@ public class ViewerActivity extends Activity implements
             floatingBox.setKeyboardActive(curVis);
         }
         if (!curVis && zoom <= 1.01f
-                && ("fit".equals(session.settings.scaleMode) || "auto_resize".equals(session.settings.scaleMode))) {
+                && "fit".equals(session.settings.scaleMode)) {
             panY = 0f;
         }
         positionHudViews();
@@ -973,12 +974,7 @@ public class ViewerActivity extends Activity implements
         String fabEdge = fl.floatingEdge;
         boolean fabVert = "left".equals(fabEdge) || "right".equals(fabEdge);
         int fabW = fabVert ? fabCellSz : (fabCellSz * 2);
-        // Samsung DeX shows its title bar over the top of the window to a mouse there, and that bar
-        // takes the clicks. The box is taller on that edge and keeps its buttons below the bar.
-        int barPx = "top".equals(fabEdge) && GlobalSettings.FF_DEX_EXTERNAL.equals(currentFormFactor())
-                ? UiTheme.dp(this, 40) : 0;
-        int fabH = fabVert ? (fabCellSz * 2) : (fabCellSz + barPx);
-        floatingBox.setBarPx(barPx);
+        int fabH = fabVert ? (fabCellSz * 2) : fabCellSz;
         floatingBox.setEdge(fabEdge);
         if (lastUiFabW != fabW || lastUiFabH != fabH) {
             lastUiFabW = fabW;
@@ -1039,6 +1035,7 @@ public class ViewerActivity extends Activity implements
         }
         updatePanButtonVisibility();
         syncRenderParams(false);
+        scheduleAutoResize();
     }
 
     /** Where the Floating Box may be: up to the display edges, whatever the margins are (R4.3). */
@@ -1049,7 +1046,7 @@ public class ViewerActivity extends Activity implements
         }
         return ViewportMath.computeSafeViewport(
                 Math.max(1, root.getWidth()), Math.max(1, root.getHeight() - imeBottomPx()),
-                new ViewportMath.Insets(bars[0], bars[1], bars[2], bars[3]));
+                new ViewportMath.Insets(bars[0], 0, bars[2], bars[3])); // top: always the display edge
     }
 
     private int[] cutoutPx() {
@@ -1116,7 +1113,7 @@ public class ViewerActivity extends Activity implements
             heads = session.display.headCount();
         }
         menuOverlay = new ViewerMenuOverlay(this, pal, session, currentFormFactor(),
-                quickKeysVisible, activeHeadIdx, heads, lastDisconnect != null, new ViewerMenuOverlay.Actions() {
+                quickKeysVisible, activeHeadIdx, heads, lastDisconnect != null, cutoutPx()[1], new ViewerMenuOverlay.Actions() {
             @Override public void onClose() { closeMenu(); }
             @Override public void onToggleKeyboard() { closeMenu(); toggleSoftKeyboard(); }
             @Override public void onToggleKeyboardMode() {
@@ -1195,15 +1192,16 @@ public class ViewerActivity extends Activity implements
             }
             @Override public void onSetScaleMode(String mode) {
                 session.settings.scaleMode = mode;
-                if ("auto_resize".equals(mode)) {
+                if ("fit".equals(mode)) {
                     session.settings.forceResolution = false;
+                    lastAutoTarget = null;
                 }
                 zoom = 1.0f;
                 panX = 0f;
                 panY = 0f;
                 session.persistSettings();
                 closeMenu();
-                if ("auto_resize".equals(mode)) scheduleAutoResize();
+                scheduleAutoResize();
                 syncRenderParams(false);
                 scheduleRender();
             }
@@ -1305,7 +1303,7 @@ public class ViewerActivity extends Activity implements
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         int[] cut = cutoutPx();
-        lp.setMargins(cut[0], cut[1], cut[2], cut[3]);
+        lp.setMargins(cut[0], 0, cut[2], cut[3]);
         return lp;
     }
 
@@ -1538,9 +1536,8 @@ public class ViewerActivity extends Activity implements
     public void onAgentStateChanged(final boolean connected) {
         handler.post(new Runnable() {
             @Override public void run() {
-                if (connected && session != null && !session.settings.forceResolution) {
-                    scheduleAutoResize();
-                }
+                lastAutoTarget = null;
+                if (connected) scheduleAutoResize();
             }
         });
     }
@@ -1586,9 +1583,14 @@ public class ViewerActivity extends Activity implements
         });
     }
 
+    /** Fit asks the guest for the size of the area inside the margins, also after a rotation (R5.2). */
+    private boolean resizesGuest() {
+        return session != null && !session.settings.forceResolution
+                && "fit".equals(session.settings.scaleMode);
+    }
+
     private void scheduleAutoResize() {
-        if (session == null || session.settings.forceResolution
-                || !"auto_resize".equals(session.settings.scaleMode)) return;
+        if (!resizesGuest()) return;
         handler.removeCallbacks(autoResizeRunnable);
         handler.postDelayed(autoResizeRunnable, 400L);
     }
@@ -1603,9 +1605,19 @@ public class ViewerActivity extends Activity implements
 
     private void sendAutoResizeNow() {
         if (session == null || !session.isAgentConnected() || root == null) return;
-        if (session.settings.forceResolution || !"auto_resize".equals(session.settings.scaleMode)) return;
+        if (!resizesGuest() || lastDisconnect != null) return;
+        // A dialog or the soft keyboard can show system bars for a moment. Both end in positionHudViews().
+        if (!hasWindowFocus() || isImeOpen() || marginPreviewActive) return;
+        synchronized (session.display.lock) {
+            if (session.display.headCount() > 1) return; // the request would switch the other monitors off
+        }
         ViewportMath.SizeI target = computeCurrentViewportTarget();
         if (target == null) return;
+        target = ViewportMath.fitGuestSize(target);
+        // Only a changed area sends again, so a resolution picked by hand stays until then.
+        if (lastAutoTarget != null && lastAutoTarget.width == target.width
+                && lastAutoTarget.height == target.height) return;
+        lastAutoTarget = target;
         session.sendMonitorsConfig(target.width, target.height, false);
     }
 

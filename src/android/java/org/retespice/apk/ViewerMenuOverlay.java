@@ -67,6 +67,7 @@ final class ViewerMenuOverlay extends FrameLayout {
             int activeHead,
             int headCount,
             boolean disconnected,
+            int cutoutTop,
             final Actions actions) {
         super(act);
         // The guest stays visible around the panel; a tap there closes the menu and goes no further.
@@ -79,7 +80,7 @@ final class ViewerMenuOverlay extends FrameLayout {
         int pad = UiTheme.dp(act, 8);
         LinearLayout panel = new LinearLayout(act);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(pad, pad, pad, pad);
+        panel.setPadding(pad, pad + cutoutTop, pad, pad);
 
         LinearLayout header = new LinearLayout(act);
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -127,7 +128,6 @@ final class ViewerMenuOverlay extends FrameLayout {
         addScale(disp, pal, st, "1:1", R.string.scale_one_to_one, actions);
         addScale(disp, pal, st, "stretch", R.string.scale_stretch, actions);
         addScale(disp, pal, st, "integer", R.string.scale_integer, actions);
-        addScale(disp, pal, st, "auto_resize", R.string.scale_auto, actions);
         item(disp, pal, act.getString(R.string.menu_zoom_control), 0, new Runnable() { @Override public void run() { actions.onEnterZoomMode(); } });
         item(disp, pal, act.getString(R.string.menu_pan_btn_fmt, st.panButtonVisible), 0,
                 new Runnable() { @Override public void run() { actions.onCyclePanButton(); } });
@@ -160,14 +160,12 @@ final class ViewerMenuOverlay extends FrameLayout {
         panel.setClickable(true);
         sv.addView(panel);
         GlobalSettings.FormFactorLayout fl = st.layoutFor(formFactor);
-        boolean side = "left".equals(fl.floatingEdge) || "right".equals(fl.floatingEdge);
-        int h = side ? ("left".equals(fl.floatingEdge) ? Gravity.LEFT : Gravity.RIGHT)
+        // Always at the top of the display, on the side where the box is (R4.3).
+        int h = "left".equals(fl.floatingEdge) ? Gravity.LEFT : "right".equals(fl.floatingEdge) ? Gravity.RIGHT
                 : fl.floatingPos < 333 ? Gravity.LEFT : fl.floatingPos > 666 ? Gravity.RIGHT : Gravity.CENTER_HORIZONTAL;
-        int v = !side ? ("bottom".equals(fl.floatingEdge) ? Gravity.BOTTOM : Gravity.TOP)
-                : fl.floatingPos < 333 ? Gravity.TOP : fl.floatingPos > 666 ? Gravity.BOTTOM : Gravity.CENTER_VERTICAL;
         DisplayMetrics dm = act.getResources().getDisplayMetrics();
         addView(sv, new FrameLayout.LayoutParams(Math.min(dm.widthPixels, UiTheme.dp(act, PANEL_DP)),
-                ViewGroup.LayoutParams.WRAP_CONTENT, h | v));
+                ViewGroup.LayoutParams.WRAP_CONTENT, h | Gravity.TOP));
     }
 
     private static final int PANEL_DP = 480;

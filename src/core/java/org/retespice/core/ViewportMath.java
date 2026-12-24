@@ -144,6 +144,17 @@ public final class ViewportMath {
         return new SizeI(w, h);
     }
 
+    /** Shorter side below which a guest desktop is hard to use. */
+    public static final int FIT_MIN_SIDE = 600;
+
+    /** The guest size for Fit: the area itself, or the same shape enlarged when the area is very small. */
+    public static SizeI fitGuestSize(SizeI area) {
+        int side = Math.min(area.width, area.height);
+        if (side >= FIT_MIN_SIDE) return area;
+        return new SizeI(Math.min(MAX_GUEST_W, Math.round((float) area.width * FIT_MIN_SIDE / side)),
+                Math.min(MAX_GUEST_H, Math.round((float) area.height * FIT_MIN_SIDE / side)));
+    }
+
     public static float clampZoom(float zoom) {
         if (Float.isNaN(zoom) || Float.isInfinite(zoom)) return MIN_ZOOM;
         if (zoom < MIN_ZOOM) return MIN_ZOOM;
@@ -206,10 +217,15 @@ public final class ViewportMath {
                 contentH = guestH * fitScale * z;
             }
         } else {
-            /* "fit" or "auto_resize" */
+            /* "fit" */
             float fitScale = Math.min((float) availW / guestW, (float) availH / guestH);
-            contentW = guestW * fitScale * z;
-            contentH = guestH * fitScale * z;
+            contentW = guestW * fitScale;
+            contentH = guestH * fitScale;
+            // Guests round the requested size, often down to a multiple of 8. Fill that last 1%.
+            if (availW - contentW <= availW * 0.01f) contentW = availW;
+            if (availH - contentH <= availH * 0.01f) contentH = availH;
+            contentW *= z;
+            contentH *= z;
         }
 
         float scaleX = contentW / guestW;

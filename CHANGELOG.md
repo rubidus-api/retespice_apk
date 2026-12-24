@@ -6,6 +6,22 @@ This project follows Keep a Changelog.
 
 ## [Unreleased]
 
+## [0.1.10] - 2026-12-24
+
+### Changed
+
+- **Fit** now asks the guest for a resolution that fills the area inside the margins, and asks again when the display is rotated or its size or margins change. This needs the guest agent; without it the picture is scaled as before. On very small displays the guest gets the same shape with a shorter side of 600 px. Guests with more than one monitor keep their resolutions. To keep one resolution, use **Resolution... → Keep fixed**.
+- The menu always opens at the top of the display.
+
+### Removed
+
+- The **Auto** display mode, because **Fit** now does the same. A saved **Auto** setting becomes **Fit**.
+
+### Fixed
+
+- On Samsung DeX the Floating Box on the top edge has its normal height again and touches the display edge.
+- In full screen on Android 4.4 to 10, the space of the hidden navigation bar is no longer left empty.
+
 ## [0.1.9] - 2026-12-24
 
 ### Added

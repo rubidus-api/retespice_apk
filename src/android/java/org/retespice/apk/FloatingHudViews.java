@@ -73,8 +73,8 @@ final class FloatingHudViews {
                 paint.setColor(withAlpha(fgColor, Math.min(255, alpha255 + 65)));
 
                 float cx = w * 0.5f;
-                float cy = (h + barPx) * 0.5f;
-                float span = Math.min(w, h - barPx) - insetPx * 2f;
+                float cy = h * 0.5f;
+                float span = Math.min(w, h) - insetPx * 2f;
 
                 if (!isKeyboard) {
                     // Crisp 3-line menu glyph (≡)
@@ -129,7 +129,6 @@ final class FloatingHudViews {
         private final int dragSlopPx;
         private int alpha255 = 140; /* ~55% idle */
         private String edge = "top";
-        private int barPx;
         private boolean vertical;
         private boolean keyboardActive;
         private float downRawX, downRawY, lastRawX, lastRawY;
@@ -162,14 +161,6 @@ final class FloatingHudViews {
             this.edge = newEdge;
             setVertical("left".equals(newEdge) || "right".equals(newEdge));
             invalidate();
-            menuCell.invalidate();
-            kbCell.invalidate();
-        }
-
-        /** Height at the top that a system bar may cover; the glyphs are drawn below it. */
-        void setBarPx(int px) {
-            if (px == barPx) return;
-            this.barPx = px;
             menuCell.invalidate();
             kbCell.invalidate();
         }

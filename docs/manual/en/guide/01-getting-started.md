@@ -13,7 +13,7 @@ ReteSpice is a standalone, MIT-licensed SPICE v2.2 client for Android written in
 
 ## Installing
 
-Download `retespice-0.1.9.apk` from the [GitHub Releases](https://github.com/rubidus-api/retespice_apk/releases) page, verify its checksum against `SHA256SUMS` if desired, and install it on your device. No separate libraries or services are required.
+Download `retespice-0.1.10.apk` from the [GitHub Releases](https://github.com/rubidus-api/retespice_apk/releases) page, verify its checksum against `SHA256SUMS` if desired, and install it on your device. No separate libraries or services are required.
 
 ## Connections Screen
 

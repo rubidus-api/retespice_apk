@@ -1019,9 +1019,6 @@ final class SpiceSession implements Closeable {
         settings.forceResolution = keepFixed;
         settings.forcedWidth = width;
         settings.forcedHeight = height;
-        if ("auto_resize".equals(settings.scaleMode)) {
-            settings.scaleMode = "fit";
-        }
         settings.normalize();
         persistSettings();
         int tw = settings.forcedWidth;

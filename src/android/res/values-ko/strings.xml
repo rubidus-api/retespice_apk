@@ -168,7 +168,6 @@
     <string name="scale_one_to_one">1:1</string>
     <string name="scale_stretch">Stretch</string>
     <string name="scale_integer">Integer</string>
-    <string name="scale_auto">Auto</string>
     <string name="zoom_done">완료</string>
     <string name="zoom_pct_fmt">%1$d%%</string>
     <string name="dlg_margins_title_fmt">여백 설정 (%1$s)</string>

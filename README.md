@@ -1,4 +1,4 @@
-[한국어](README.ko.md) | **English** · [Pages](https://rubidus-api.github.io/retespice_apk/) · [Releases](https://github.com/rubidus-api/retespice_apk/releases) · [APK v0.1.9](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.9/retespice-0.1.9.apk) · [Manual](https://rubidus-api.github.io/retespice_apk/en/manual/) · [PDF(en)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.9/retespice-manual-0.1.9-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.9/retespice-manual-0.1.9-ko.pdf)
+[한국어](README.ko.md) | **English** · [Pages](https://rubidus-api.github.io/retespice_apk/) · [Releases](https://github.com/rubidus-api/retespice_apk/releases) · [APK v0.1.10](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.10/retespice-0.1.10.apk) · [Manual](https://rubidus-api.github.io/retespice_apk/en/manual/) · [PDF(en)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.10/retespice-manual-0.1.10-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.10/retespice-manual-0.1.10-ko.pdf)
 
 # ReteSpice
 
@@ -12,7 +12,7 @@ A lightweight, pure-Java SPICE client for Android under the MIT license, inspire
 
 ## Status
 
-ReteSpice `v0.1.9` sends Alt+Tab and similar shortcuts to the guest (a one-time Android setting on most devices), reconnects after a dropped connection, and has a compact menu. A mouse can click and drag the Floating Box directly.
+ReteSpice `v0.1.10` fits the guest screen to the area inside your margins, also after a rotation, and keeps the Floating Box and its menu at the display edge.
 
 ## Features
 
@@ -43,7 +43,7 @@ Requires JDK and Android SDK command-line tools only (no Gradle, no AndroidX, no
 sh scripts/test.sh                 # Pure-Java unit, codec, loopback & soak tests
 sh scripts/build.sh                # Two-pass javac, api-check (minSdk 9 / Android 2.3), single-dex debug APK
 sh scripts/build.sh --unsigned     # Deterministic unsigned APK for reproducibility verification
-sh scripts/emulator.sh <avd-name> dist/retespice-0.1.9-debug.apk
+sh scripts/emulator.sh <avd-name> dist/retespice-0.1.10-debug.apk
 ```
 
 ## Guest Setup

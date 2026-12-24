@@ -113,6 +113,7 @@ public final class GlobalSettings {
         scaleMode = oneOf(scaleMode, "fit",
                 "fit", "1:1", "one_to_one", "stretch", "integer", "auto_resize");
         if ("one_to_one".equals(scaleMode)) scaleMode = "1:1";
+        if ("auto_resize".equals(scaleMode)) scaleMode = "fit"; // the same mode since 0.1.10
         if (forcedWidth <= 0) forcedWidth = 1920;
         if (forcedHeight <= 0) forcedHeight = 1080;
         forcedWidth = clamp(forcedWidth, FORCED_W_MIN, FORCED_W_MAX);

@@ -1,6 +1,6 @@
 # ReteSpice Manual (English)
 
-Online edition: [rubidus-api.github.io/retespice_apk/en/manual/](https://rubidus-api.github.io/retespice_apk/en/manual/) · [PDF edition](https://rubidus-api.github.io/retespice_apk/download/retespice-manual-0.1.9-en.pdf)
+Online edition: [rubidus-api.github.io/retespice_apk/en/manual/](https://rubidus-api.github.io/retespice_apk/en/manual/) · [PDF edition](https://rubidus-api.github.io/retespice_apk/download/retespice-manual-0.1.10-en.pdf)
 
 ## Part I — Guide
 
