@@ -496,6 +496,8 @@ public final class ConfigStore {
             m.put(ff + "_guard_right", String.valueOf(fl.guardRight));
             m.put(ff + "_floating_edge", fl.floatingEdge);
             m.put(ff + "_floating_pos", String.valueOf(fl.floatingPos));
+            m.put(ff + "_pan_x", String.valueOf(fl.panX));
+            m.put(ff + "_pan_y", String.valueOf(fl.panY));
         }
         return m;
     }
@@ -564,6 +566,8 @@ public final class ConfigStore {
                 else if ("guard_right".equals(sub)) fl.guardRight = parseInt(val, fl.guardRight);
                 else if ("floating_edge".equals(sub)) fl.floatingEdge = val;
                 else if ("floating_pos".equals(sub)) fl.floatingPos = parseInt(val, fl.floatingPos);
+                else if ("pan_x".equals(sub)) fl.panX = parseInt(val, fl.panX);
+                else if ("pan_y".equals(sub)) fl.panY = parseInt(val, fl.panY);
                 break;
             }
         }

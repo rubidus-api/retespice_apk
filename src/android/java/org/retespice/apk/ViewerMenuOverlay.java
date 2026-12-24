@@ -4,11 +4,12 @@ package org.retespice.apk;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
+import android.os.Build;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
@@ -24,9 +25,8 @@ import org.retespice.core.AppPalette;
 import org.retespice.core.config.GlobalSettings;
 
 /**
- * Full-screen document-themed menu overlay:
- * 1-column portrait scroll / 2-3 column dashboard on tablets and Samsung DeX.
- * Swallows every touch event while visible so taps never leak to the guest.
+ * Compact menu panel beside the Floating Box, on an overlay that covers the whole viewer and
+ * takes every touch while it is open, so taps never leak to the guest.
  */
 final class ViewerMenuOverlay extends FrameLayout {
 
@@ -54,6 +54,8 @@ final class ViewerMenuOverlay extends FrameLayout {
         void onShowHelp();
         void onResetFloatingBox();
         void onDisconnect();
+        void onReconnect();
+        void onSystemKeys();
     }
 
     ViewerMenuOverlay(
@@ -64,219 +66,147 @@ final class ViewerMenuOverlay extends FrameLayout {
             boolean quickKeysVisible,
             int activeHead,
             int headCount,
+            boolean disconnected,
             final Actions actions) {
         super(act);
-        setBackgroundColor(FloatingHudViews.withAlpha(pal.bg, 244));
-        setClickable(true);
+        // The guest stays visible around the panel; a tap there closes the menu and goes no further.
+        setBackgroundColor(0x66000000);
         setFocusable(true);
-
-        DisplayMetrics dm = act.getResources().getDisplayMetrics();
-        float wDp = dm.density > 0 ? dm.widthPixels / dm.density : dm.widthPixels;
-        boolean wide = wDp >= 720f;
-        int pad = UiTheme.dp(act, 14);
-        int gap = UiTheme.dp(act, 8);
-
-        LinearLayout outer = new LinearLayout(act);
-        outer.setOrientation(LinearLayout.VERTICAL);
-        outer.setPadding(pad, pad, pad, pad);
-
-        // Header
-        LinearLayout header = new LinearLayout(act);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout titleBox = new LinearLayout(act);
-        titleBox.setOrientation(LinearLayout.VERTICAL);
-        titleBox.addView(UiTheme.makeLabel(act, pal, session.profile.name, false, 18, true));
-        titleBox.addView(UiTheme.makeLabel(act, pal,
-                session.shortSummaryLine() + " · " + formFactor, true, 12, false));
-        header.addView(titleBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Button btnClose = UiTheme.makeButton(act, pal, "\u2715", 0);
-        btnClose.setOnClickListener(new OnClickListener() {
+        setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) { actions.onClose(); }
         });
-        header.addView(btnClose);
-        outer.addView(header, matchWrap(0, gap));
 
-        View div = new View(act);
-        div.setBackgroundColor(pal.line);
-        outer.addView(div, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, UiTheme.dp(act, 1))));
+        int pad = UiTheme.dp(act, 8);
+        LinearLayout panel = new LinearLayout(act);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(pad, pad, pad, pad);
 
-        // Section 1: Quick Actions
-        LinearLayout secQuick = UiTheme.makeCard(act, pal);
-        secQuick.addView(UiTheme.makeLabel(act, pal, act.getString(R.string.menu_section_quick), false, 14, true),
-                matchWrap(0, UiTheme.dp(act, 6)));
-        boolean isPad = "touchpad".equals(session.settings.inputMode);
-        addBtnPair(act, pal, secQuick,
-                act.getString(R.string.menu_keyboard), 1, new Runnable() { @Override public void run() { actions.onToggleKeyboard(); } },
-                act.getString(isPad ? R.string.menu_input_touchpad : R.string.menu_input_direct), 0,
+        LinearLayout header = new LinearLayout(act);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout titles = new LinearLayout(act);
+        titles.setOrientation(LinearLayout.VERTICAL);
+        titles.addView(oneLine(UiTheme.makeLabel(act, pal, session.profile.name, false, 15, true)));
+        titles.addView(oneLine(UiTheme.makeLabel(act, pal,
+                session.shortSummaryLine() + " \u00b7 " + formFactor, true, 11, false)));
+        header.addView(titles, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        FlowLayout top = flow(act);
+        if (disconnected) {
+            item(top, pal, act.getString(R.string.btn_reconnect), 1, new Runnable() { @Override public void run() { actions.onReconnect(); } });
+        }
+        item(top, pal, act.getString(R.string.viewer_menu_disconnect), 2, new Runnable() { @Override public void run() { actions.onDisconnect(); } });
+        item(top, pal, "\u2715", 0, new Runnable() { @Override public void run() { actions.onClose(); } });
+        header.addView(top);
+        panel.addView(header, matchWrap(0, UiTheme.dp(act, 4)));
+
+        GlobalSettings st = session.settings;
+        FlowLayout quick = section(act, pal, panel, R.string.menu_section_quick);
+        item(quick, pal, act.getString(R.string.menu_keyboard), 1, new Runnable() { @Override public void run() { actions.onToggleKeyboard(); } });
+        item(quick, pal, act.getString("touchpad".equals(st.inputMode) ? R.string.menu_input_touchpad : R.string.menu_input_direct), 0,
                 new Runnable() { @Override public void run() { actions.onToggleInputMode(); } });
-        addBtnPair(act, pal, secQuick,
-                act.getString(R.string.menu_zoom_control), 0, new Runnable() { @Override public void run() { actions.onEnterZoomMode(); } },
-                act.getString(R.string.menu_redraw), 0, new Runnable() { @Override public void run() { actions.onRedrawGuest(); } });
-        addBtnPair(act, pal, secQuick,
-                act.getString(R.string.menu_cad), 0, new Runnable() { @Override public void run() { actions.onCtrlAltDel(); } },
-                act.getString(R.string.menu_pan_btn_fmt, session.settings.panButtonVisible), 0,
+        boolean directKb = "direct".equals(st.keyboardMode);
+        item(quick, pal, act.getString(directKb ? R.string.menu_kb_direct : R.string.menu_kb_auto), directKb ? 1 : 0,
+                new Runnable() { @Override public void run() { actions.onToggleKeyboardMode(); } });
+        item(quick, pal, act.getString(R.string.menu_quick_keys_fmt,
+                act.getString(quickKeysVisible ? R.string.menu_on : R.string.menu_off)), 0,
+                new Runnable() { @Override public void run() { actions.onToggleQuickKeys(); } });
+        item(quick, pal, act.getString(R.string.menu_cad), 0, new Runnable() { @Override public void run() { actions.onCtrlAltDel(); } });
+        if (Build.VERSION.SDK_INT >= 18 && !SystemKeys.hasWindowCapture()) {
+            item(quick, pal, act.getString(R.string.menu_system_keys_fmt,
+                    act.getString(SystemKeys.isServiceRunning() ? R.string.menu_on : R.string.menu_off)), 0,
+                    new Runnable() { @Override public void run() { actions.onSystemKeys(); } });
+        }
+        String clip = "bidirectional".equals(st.clipboardMode) ? "<->" : "host_to_guest".equals(st.clipboardMode) ? "->"
+                : "guest_to_host".equals(st.clipboardMode) ? "<-" : act.getString(R.string.menu_off);
+        item(quick, pal, act.getString(R.string.menu_clipboard_fmt, clip), 0,
+                new Runnable() { @Override public void run() { actions.onCycleClipboardMode(); } });
+        item(quick, pal, act.getString(R.string.menu_paste_guest), 0, new Runnable() { @Override public void run() { actions.onPasteHostClipboard(); } });
+        item(quick, pal, act.getString(R.string.menu_upload_file), 0, new Runnable() { @Override public void run() { actions.onUploadFile(); } });
+
+        FlowLayout disp = section(act, pal, panel, R.string.menu_section_display);
+        addScale(disp, pal, st, "fit", R.string.scale_fit, actions);
+        addScale(disp, pal, st, "1:1", R.string.scale_one_to_one, actions);
+        addScale(disp, pal, st, "stretch", R.string.scale_stretch, actions);
+        addScale(disp, pal, st, "integer", R.string.scale_integer, actions);
+        addScale(disp, pal, st, "auto_resize", R.string.scale_auto, actions);
+        item(disp, pal, act.getString(R.string.menu_zoom_control), 0, new Runnable() { @Override public void run() { actions.onEnterZoomMode(); } });
+        item(disp, pal, act.getString(R.string.menu_pan_btn_fmt, st.panButtonVisible), 0,
                 new Runnable() { @Override public void run() { actions.onCyclePanButton(); } });
-        boolean directKb = "direct".equals(session.settings.keyboardMode);
-        Button bKbMode = UiTheme.makeButton(act, pal,
-                act.getString(directKb ? R.string.menu_kb_direct : R.string.menu_kb_auto),
-                directKb ? 1 : 0);
-        bKbMode.setOnClickListener(new OnClickListener() {
-            @Override public void onClick(View v) { actions.onToggleKeyboardMode(); }
-        });
-        secQuick.addView(bKbMode, matchWrap(0, UiTheme.dp(act, 4)));
-        Button bQuickKeys = UiTheme.makeButton(act, pal,
-                act.getString(R.string.menu_quick_keys_fmt,
-                        act.getString(quickKeysVisible ? R.string.menu_on : R.string.menu_off)), 0);
-        bQuickKeys.setOnClickListener(new OnClickListener() {
-            @Override public void onClick(View v) { actions.onToggleQuickKeys(); }
-        });
-        secQuick.addView(bQuickKeys, matchWrap(UiTheme.dp(act, 4), UiTheme.dp(act, 4)));
-        Button bClipMode = UiTheme.makeButton(act, pal,
-                act.getString(R.string.menu_clipboard_fmt, session.settings.clipboardMode), 0);
-        bClipMode.setOnClickListener(new OnClickListener() {
-            @Override public void onClick(View v) { actions.onCycleClipboardMode(); }
-        });
-        secQuick.addView(bClipMode, matchWrap(0, UiTheme.dp(act, 4)));
-        addBtnPair(act, pal, secQuick,
-                act.getString(R.string.menu_paste_guest), 0, new Runnable() { @Override public void run() { actions.onPasteHostClipboard(); } },
-                act.getString(R.string.menu_upload_file), 0, new Runnable() { @Override public void run() { actions.onUploadFile(); } });
-
-        // Section 2: Display & Scale
-        LinearLayout secDisp = UiTheme.makeCard(act, pal);
-        secDisp.addView(UiTheme.makeLabel(act, pal, act.getString(R.string.menu_section_display), false, 14, true),
-                matchWrap(0, UiTheme.dp(act, 6)));
-        LinearLayout scaleRow = new LinearLayout(act);
-        scaleRow.setOrientation(LinearLayout.HORIZONTAL);
-        addScaleBtn(act, pal, scaleRow, session, "fit", R.string.scale_fit, actions);
-        addScaleBtn(act, pal, scaleRow, session, "1:1", R.string.scale_one_to_one, actions);
-        addScaleBtn(act, pal, scaleRow, session, "stretch", R.string.scale_stretch, actions);
-        addScaleBtn(act, pal, scaleRow, session, "integer", R.string.scale_integer, actions);
-        addScaleBtn(act, pal, scaleRow, session, "auto_resize", R.string.scale_auto, actions);
-        secDisp.addView(scaleRow, matchWrap(0, UiTheme.dp(act, 6)));
-
+        item(disp, pal, act.getString(R.string.menu_redraw), 0, new Runnable() { @Override public void run() { actions.onRedrawGuest(); } });
         if (headCount > 1) {
-            Button bMon = UiTheme.makeButton(act, pal,
-                    act.getString(R.string.viewer_menu_monitor_fmt, activeHead + 1, headCount), 0);
-            bMon.setOnClickListener(new OnClickListener() {
-                @Override public void onClick(View v) { actions.onSwitchMonitor(); }
-            });
-            secDisp.addView(bMon, matchWrap(0, UiTheme.dp(act, 4)));
+            item(disp, pal, act.getString(R.string.viewer_menu_monitor_fmt, activeHead + 1, headCount), 0,
+                    new Runnable() { @Override public void run() { actions.onSwitchMonitor(); } });
         }
-        String resLbl = session.settings.forceResolution
-                ? act.getString(R.string.menu_guest_resolution_fixed_fmt,
-                        session.settings.forcedWidth, session.settings.forcedHeight)
-                : act.getString(R.string.menu_guest_resolution);
-        Button bRes = UiTheme.makeButton(act, pal, resLbl, session.settings.forceResolution ? 1 : 0);
-        bRes.setOnClickListener(new OnClickListener() {
-            @Override public void onClick(View v) { actions.onOpenResolutionDialog(); }
-        });
-        secDisp.addView(bRes, matchWrap(0, UiTheme.dp(act, 4)));
-        Button bMargins = UiTheme.makeButton(act, pal, act.getString(R.string.menu_display_margins), 0);
-        bMargins.setOnClickListener(new OnClickListener() {
-            @Override public void onClick(View v) { actions.onOpenMarginsTuner(); }
-        });
-        secDisp.addView(bMargins, matchWrap(0, UiTheme.dp(act, 4)));
-        boolean localCross = session.settings.localCrosshairCursor;
-        Button bCross = UiTheme.makeButton(act, pal,
-                act.getString(localCross ? R.string.menu_cursor_crosshair : R.string.menu_cursor_remote),
-                localCross ? 1 : 0);
-        bCross.setOnClickListener(new OnClickListener() {
-            @Override public void onClick(View v) { actions.onToggleLocalCrosshair(); }
-        });
-        secDisp.addView(bCross, matchWrap(0, 0));
+        item(disp, pal, st.forceResolution
+                ? act.getString(R.string.menu_guest_resolution_fixed_fmt, st.forcedWidth, st.forcedHeight)
+                : act.getString(R.string.menu_guest_resolution), st.forceResolution ? 1 : 0,
+                new Runnable() { @Override public void run() { actions.onOpenResolutionDialog(); } });
+        item(disp, pal, act.getString(R.string.menu_display_margins), 0, new Runnable() { @Override public void run() { actions.onOpenMarginsTuner(); } });
+        item(disp, pal, act.getString(st.localCrosshairCursor ? R.string.menu_cursor_crosshair : R.string.menu_cursor_remote),
+                st.localCrosshairCursor ? 1 : 0, new Runnable() { @Override public void run() { actions.onToggleLocalCrosshair(); } });
+        item(disp, pal, act.getString(R.string.menu_reset_fab), 0, new Runnable() { @Override public void run() { actions.onResetFloatingBox(); } });
 
-        // Section 3: Diagnostics & Session
-        LinearLayout secDiag = UiTheme.makeCard(act, pal);
-        secDiag.addView(UiTheme.makeLabel(act, pal, act.getString(R.string.menu_section_diag), false, 14, true),
-                matchWrap(0, UiTheme.dp(act, 6)));
-        addBtnPair(act, pal, secDiag,
-                act.getString(R.string.viewer_menu_info), 0, new Runnable() { @Override public void run() { actions.onShowInfo(); } },
-                act.getString(R.string.viewer_menu_log), 0, new Runnable() { @Override public void run() { actions.onShowLog(); } });
-        String audioLbl = !session.hasAudioPlayback()
+        FlowLayout diag = section(act, pal, panel, R.string.menu_section_diag);
+        item(diag, pal, act.getString(R.string.viewer_menu_info), 0, new Runnable() { @Override public void run() { actions.onShowInfo(); } });
+        item(diag, pal, act.getString(R.string.viewer_menu_log), 0, new Runnable() { @Override public void run() { actions.onShowLog(); } });
+        item(diag, pal, !session.hasAudioPlayback()
                 ? act.getString(R.string.menu_audio_off)
-                : act.getString(session.isAudioMuted() ? R.string.menu_audio_muted : R.string.menu_audio_on);
-        addBtnPair(act, pal, secDiag,
-                audioLbl, 0, new Runnable() { @Override public void run() { actions.onToggleAudioMute(); } },
-                act.getString(R.string.menu_guest_help), 0, new Runnable() { @Override public void run() { actions.onShowHelp(); } });
-        Button bResetFab = UiTheme.makeButton(act, pal, act.getString(R.string.menu_reset_fab), 0);
-        bResetFab.setOnClickListener(new OnClickListener() {
-            @Override public void onClick(View v) { actions.onResetFloatingBox(); }
-        });
-        secDiag.addView(bResetFab, matchWrap(0, UiTheme.dp(act, 8)));
-
-        Button bDisc = UiTheme.makeButton(act, pal, act.getString(R.string.viewer_menu_disconnect), 2);
-        bDisc.setOnClickListener(new OnClickListener() {
-            @Override public void onClick(View v) { actions.onDisconnect(); }
-        });
-        secDiag.addView(bDisc, matchWrap(0, 0));
-
-        if (wide) {
-            LinearLayout cols = new LinearLayout(act);
-            cols.setOrientation(LinearLayout.HORIZONTAL);
-            cols.addView(secQuick, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            cols.addView(spacer(act, gap), new LinearLayout.LayoutParams(gap, 1));
-            cols.addView(secDisp, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            cols.addView(spacer(act, gap), new LinearLayout.LayoutParams(gap, 1));
-            cols.addView(secDiag, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            outer.addView(cols, matchWrap(gap, 0));
-        } else {
-            outer.addView(secQuick, matchWrap(gap, gap));
-            outer.addView(secDisp, matchWrap(0, gap));
-            outer.addView(secDiag, matchWrap(0, 0));
-        }
+                : act.getString(session.isAudioMuted() ? R.string.menu_audio_muted : R.string.menu_audio_on), 0,
+                new Runnable() { @Override public void run() { actions.onToggleAudioMute(); } });
+        item(diag, pal, act.getString(R.string.menu_guest_help), 0, new Runnable() { @Override public void run() { actions.onShowHelp(); } });
 
         ScrollView sv = new ScrollView(act);
-        sv.addView(outer, new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        addView(sv, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        UiTheme.setBg(sv, UiTheme.boxDrawable(act, pal.bg, pal.lineStrong, 1));
+        sv.setClickable(true); // a tap between two buttons does nothing
+        panel.setClickable(true);
+        sv.addView(panel);
+        GlobalSettings.FormFactorLayout fl = st.layoutFor(formFactor);
+        boolean side = "left".equals(fl.floatingEdge) || "right".equals(fl.floatingEdge);
+        int h = side ? ("left".equals(fl.floatingEdge) ? Gravity.LEFT : Gravity.RIGHT)
+                : fl.floatingPos < 333 ? Gravity.LEFT : fl.floatingPos > 666 ? Gravity.RIGHT : Gravity.CENTER_HORIZONTAL;
+        int v = !side ? ("bottom".equals(fl.floatingEdge) ? Gravity.BOTTOM : Gravity.TOP)
+                : fl.floatingPos < 333 ? Gravity.TOP : fl.floatingPos > 666 ? Gravity.BOTTOM : Gravity.CENTER_VERTICAL;
+        DisplayMetrics dm = act.getResources().getDisplayMetrics();
+        addView(sv, new FrameLayout.LayoutParams(Math.min(dm.widthPixels, UiTheme.dp(act, PANEL_DP)),
+                ViewGroup.LayoutParams.WRAP_CONTENT, h | v));
     }
 
-    @Override
-    public boolean onTouchEvent(MotionEvent event) {
-        return true; // swallow all touches while overlay is open
+    private static final int PANEL_DP = 480;
+
+    private static TextView oneLine(TextView tv) {
+        tv.setSingleLine(true);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        return tv;
     }
 
-    private static void addScaleBtn(
-            Activity act, AppPalette pal, LinearLayout row, SpiceSession session,
-            final String mode, int labelRes, final Actions actions) {
-        boolean active = mode.equals(session.settings.scaleMode);
-        Button b = UiTheme.makeButton(act, pal, act.getString(labelRes), active ? 1 : 0);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        b.setPadding(UiTheme.dp(act, 6), 0, UiTheme.dp(act, 6), 0);
+    private static FlowLayout flow(Activity act) {
+        return new FlowLayout(act, UiTheme.dp(act, 4));
+    }
+
+    private static FlowLayout section(Activity act, AppPalette pal, LinearLayout panel, int title) {
+        panel.addView(UiTheme.makeLabel(act, pal, act.getString(title), true, 11, true),
+                matchWrap(UiTheme.dp(act, 4), UiTheme.dp(act, 2)));
+        FlowLayout f = flow(act);
+        panel.addView(f, matchWrap(0, 0));
+        return f;
+    }
+
+    /** One button, no wider than its text needs: 40dp high, 44dp from row to row (R4.1). */
+    private static void item(FlowLayout into, AppPalette pal, String text, int kind, final Runnable run) {
+        Button b = UiTheme.makeButton(into.getContext(), pal, text, kind);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        int side = UiTheme.dp(into.getContext(), 8);
+        b.setPadding(side, 0, side, 0);
         b.setOnClickListener(new OnClickListener() {
-            @Override public void onClick(View v) { actions.onSetScaleMode(mode); }
+            @Override public void onClick(View v) { run.run(); }
         });
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        lp.rightMargin = UiTheme.dp(act, 3);
-        row.addView(b, lp);
+        into.addView(b, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
-    private static void addBtnPair(
-            Activity act, AppPalette pal, LinearLayout parent,
-            String l1, int k1, final Runnable r1,
-            String l2, int k2, final Runnable r2) {
-        LinearLayout row = new LinearLayout(act);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        Button b1 = UiTheme.makeButton(act, pal, l1, k1);
-        b1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        b1.setOnClickListener(new OnClickListener() {
-            @Override public void onClick(View v) { r1.run(); }
-        });
-        Button b2 = UiTheme.makeButton(act, pal, l2, k2);
-        b2.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        b2.setOnClickListener(new OnClickListener() {
-            @Override public void onClick(View v) { r2.run(); }
-        });
-        row.addView(b1, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(spacer(act, UiTheme.dp(act, 4)), new LinearLayout.LayoutParams(UiTheme.dp(act, 4), 1));
-        row.addView(b2, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        parent.addView(row, matchWrap(0, UiTheme.dp(act, 4)));
-    }
-
-    private static View spacer(Activity act, int px) {
-        return new View(act);
+    private static void addScale(FlowLayout into, AppPalette pal, GlobalSettings st,
+                                 final String mode, int label, final Actions actions) {
+        item(into, pal, into.getContext().getString(label), mode.equals(st.scaleMode) ? 1 : 0,
+                new Runnable() { @Override public void run() { actions.onSetScaleMode(mode); } });
     }
 
     private static LinearLayout.LayoutParams matchWrap(int top, int bottom) {

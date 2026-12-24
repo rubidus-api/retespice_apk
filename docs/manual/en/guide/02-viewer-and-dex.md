@@ -1,6 +1,6 @@
 # Viewer and DeX Controls
 
-Desktop-style persistent toolbars consume too much space on smartphones and interfere with touch input. ReteSpice replaces them with a full-viewport canvas, lightweight flat HUD controls, and a full-screen menu overlay.
+Desktop-style persistent toolbars consume too much space on smartphones and interfere with touch input. ReteSpice replaces them with a full-viewport canvas, lightweight flat HUD controls, and a compact menu overlay.
 
 ![ReteSpice live SPICE viewer](../../../../docs/screenshots/viewer-live.png)
 
@@ -17,21 +17,21 @@ In **both** modes:
 - **Docked soft keyboards (IME)** never shrink the guest screen: ReteSpice keeps the full guest dimensions and shows a centered **Floating Pan button (`[✥]`)** above the keyboard so you can drag vertically without resizing.
 - **Floating or transparent keyboards** leave the entire guest screen drawn and touchable unobstructed around the keyboard window.
 
-## Floating Box and Full-Screen Menu Overlay
+## Floating Box and Menu
 
-The Floating Box has two direct-touch cells: **`[≡]`** (full-screen menu) and **`[⌨]`** (one-tap soft keyboard toggle). Drag it anywhere along the screen edges; it snaps neatly to the nearest edge when released (horizontal on top/bottom edges, vertical on left/right edges) and stays translucent while idle. Tap `[≡]` — or press **`Ctrl+Alt+M`** / **`Alt+F10`** on a hardware keyboard — to open the full-screen menu overlay.
+The Floating Box has two direct-touch cells: **`[≡]`** (menu) and **`[⌨]`** (one-tap soft keyboard toggle). Drag it anywhere along the screen edges; it snaps neatly to the nearest edge when released (horizontal on top/bottom edges, vertical on left/right edges) and stays translucent while idle. Tap `[≡]` — or press **`Ctrl+Alt+M`** / **`Alt+F10`** on a hardware keyboard — to open the menu.
 
-The box touches the display edge even when the guest screen has margins. **With a mouse, touchpad or stylus**, on Samsung DeX or any other device, rest the pointer on the **top edge** of the screen: the box moves to the pointer so you can click it. It returns to its own place about 1.5 seconds after the pointer leaves.
+The box touches the display edge even when the guest screen has margins. Click and drag it with a finger, mouse, touchpad or pen; nothing passes through to the guest. The menu opens as a compact panel beside the box, and a tap outside closes it.
 
-![ReteSpice full-screen menu overlay](../../../../docs/screenshots/viewer-menu.png)
+![ReteSpice menu](../../../../docs/screenshots/viewer-menu.png)
 
-- **Portrait phones**: Single-column scrollable action list with large hit targets (`>= 44dp`).
-- **Tablets and Samsung DeX**: Multi-column dashboard layout for fast access to keyboard, input mode, zoom, pan button, Quick Keys, `vdagent` redraw/paste/file upload, display margins, session info, guest help, and disconnect.
+- Buttons are as wide as their text and high enough for a finger, so most of the menu fits on one screen.
+- **Reset buttons** puts the Floating Box and the pan button back in their default places.
 
 ## Floating Pan Button and Zoom Control Mode
 
-- **Floating Pan (`[✥]`)**: Hold and drag to pan the zoomed desktop without moving the guest cursor or triggering clicks (ideal for portrait phones). Toggle visibility or cycle position from the menu.
-- **Zoom Control Mode**: Start it from the menu (**Zoom Control**). A compact bar lets you step zoom in/out, fit to screen, or reset to `100%`, then tap **Done** to return cleanly to normal interaction.
+- **Floating Pan (`[✥]`)**: Hold and drag to pan the zoomed desktop without moving the guest cursor or triggering clicks (ideal for portrait phones). **Double-tap it and drag** to move the button itself; it turns blue while it can be moved. Toggle its visibility from the menu.
+- **Zoom Control Mode**: Start it from the menu (**Zoom**). A compact bar lets you step zoom in/out, fit to screen, or reset to `100%`, then tap **Done** to return cleanly to normal interaction.
 
 ![ReteSpice Zoom Control Mode](../../../../docs/screenshots/viewer-zoom.png)
 
@@ -41,6 +41,19 @@ The box touches the display edge even when the guest screen has margins. **With 
 - **S Pen / Stylus**: Supports hover cursor preview and side-button right-click on API 14+ (Android 4.0+).
 - **Physical Mouse**: Supports wheel, middle/right buttons, and pointer capture (`requestPointerCapture`) on API 26+ (Android 8.0+).
 - **Hardware Keyboard**: Translates keys to XT Set 1 scancodes, including Korean **Hangul (`한/영`)** and **Hanja (`한자`)** keys.
+
+### Alt+Tab and Other System Shortcuts
+
+While the viewer is full screen, or the keyboard is in Direct mode, Alt+Tab, Alt+F4, Ctrl+Esc, Print Screen and the Windows key go to the guest.
+
+- **Android 17 or later**: works without setup.
+- **Older versions**: Android handles these keys before apps see them. Choose **Alt+Tab** in the menu and turn on **ReteSpice system keys** in the accessibility settings. If Android 13 or later refuses, open the app info of ReteSpice, choose **Allow restricted settings** in its menu and try again.
+
+The service only looks at key presses while the viewer is in front. It reads no screen content and stores nothing. To leave the viewer, use the Floating Box or **`Ctrl+Alt+M`**.
+
+### When the Connection Drops
+
+The last picture stays on the screen with **Reconnect** and **Leave**. ReteSpice does not keep passwords, so it asks for the PIN or password again unless the server needs none.
 
 If the guest display is asleep when you connect, ReteSpice wakes it by itself: it taps **Shift** and nudges the pointer up to three times while the screen stays dark. Your own touch or key press stops this.
 

@@ -6,6 +6,27 @@ This project follows Keep a Changelog.
 
 ## [Unreleased]
 
+## [0.1.9] - 2026-12-24
+
+### Added
+
+- When a connection drops, the viewer stays open and offers **Reconnect**. It connects again at once if the server needs no password, and asks for the PIN or password otherwise. A failed attempt offers **Try again**.
+- Double-tap the pan button and drag to move it. Its place is saved per device layout.
+- In full screen or the Direct keyboard mode, Alt+Tab, the Windows key and similar shortcuts go to the guest. Android 17 or later needs no setup; older versions need the "ReteSpice system keys" accessibility service, which is off until you turn it on.
+
+### Changed
+
+- The menu is a compact panel beside the Floating Box with buttons as wide as their text. A tap outside closes it.
+- On Samsung DeX the Floating Box on the top edge is taller, so its buttons stay below the title bar.
+
+### Removed
+
+- The Floating Box no longer moves to a pointer resting on the top edge. Click and drag it with a mouse, touchpad or pen like with a finger.
+
+### Fixed
+
+- Pressing a mouse button on a floating control could still send a click to the guest when the pointer had just been over the guest screen.
+
 ## [0.1.8] - 2026-12-24
 
 ### Added

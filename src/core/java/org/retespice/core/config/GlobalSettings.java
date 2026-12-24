@@ -33,6 +33,9 @@ public final class GlobalSettings {
         public int guardRight;
         public String floatingEdge = "top";
         public int floatingPos = 900; /* 0..1000 per mille along edge */
+        /* Pan button, 0..1000 per mille of the free area; -1 is the default place. */
+        public int panX = -1;
+        public int panY = -1;
 
         public FormFactorLayout() {}
 
@@ -51,9 +54,12 @@ public final class GlobalSettings {
         }
 
         public FormFactorLayout copy() {
-            return new FormFactorLayout(
+            FormFactorLayout c = new FormFactorLayout(
                     autoInsets, immersive, guardTop, guardBottom, guardLeft, guardRight,
                     floatingEdge, floatingPos);
+            c.panX = panX;
+            c.panY = panY;
+            return c;
         }
 
         public ViewportMath.BarGuardConfig toBarGuardConfig() {
@@ -127,6 +133,8 @@ public final class GlobalSettings {
             fl.guardRight = clamp(fl.guardRight, 0, 500);
             fl.floatingEdge = oneOf(fl.floatingEdge, "top", "top", "right", "bottom", "left");
             fl.floatingPos = clamp(fl.floatingPos, 0, 1000);
+            fl.panX = clamp(fl.panX, -1, 1000);
+            fl.panY = clamp(fl.panY, -1, 1000);
         }
     }
 

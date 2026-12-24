@@ -6,6 +6,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.util.TypedValue;
+import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -15,6 +16,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import org.retespice.core.AppPalette;
+import org.retespice.core.TapThenDrag;
 import org.retespice.core.input.XtScancode;
 
 /**
@@ -132,6 +134,7 @@ final class FloatingHudViews {
         private boolean keyboardActive;
         private float downRawX, downRawY, lastRawX, lastRawY;
         private boolean dragging;
+        private boolean held;
 
         FloatingBoxView(Context ctx, AppPalette pal, Callback cb) {
             super(ctx);
@@ -188,6 +191,8 @@ final class FloatingHudViews {
             kbCell.invalidate();
         }
 
+        boolean isHeld() { return held; }
+
         void setKeyboardActive(boolean active) {
             if (this.keyboardActive == active) return;
             this.keyboardActive = active;
@@ -216,6 +221,7 @@ final class FloatingHudViews {
                     downRawX = lastRawX = ev.getRawX();
                     downRawY = lastRawY = ev.getRawY();
                     dragging = false;
+                    held = true;
                     setOpacityPercent(95);
                     return true;
                 case MotionEvent.ACTION_MOVE: {
@@ -232,6 +238,7 @@ final class FloatingHudViews {
                     return true;
                 }
                 case MotionEvent.ACTION_UP:
+                    held = false;
                     setOpacityPercent(55);
                     if (cb != null) {
                         if (dragging) cb.onDragEnd();
@@ -241,7 +248,9 @@ final class FloatingHudViews {
                     dragging = false;
                     return true;
                 case MotionEvent.ACTION_CANCEL:
+                    held = false;
                     setOpacityPercent(55);
+                    if (dragging) cb.onDragEnd();
                     dragging = false;
                     return true;
                 default:
@@ -305,6 +314,8 @@ final class FloatingHudViews {
     static final class PanButtonView extends View {
         interface Callback {
             void onPanDelta(float dx, float dy);
+            void onMoveBy(int dx, int dy);
+            void onMoveEnd();
         }
 
         private AppPalette pal;
@@ -312,8 +323,12 @@ final class FloatingHudViews {
         private final Paint paint = new Paint();
         private final int insetPx;
         private final int strokePx;
+        private final int slopPx;
+        private final TapThenDrag taps = new TapThenDrag();
         private boolean pressed;
-        private float lastRawX, lastRawY;
+        private boolean moving;
+        private boolean dragged;
+        private float downRawX, downRawY, lastRawX, lastRawY;
 
         PanButtonView(Context ctx, AppPalette pal, Callback cb) {
             super(ctx);
@@ -321,8 +336,11 @@ final class FloatingHudViews {
             this.cb = cb;
             this.insetPx = UiTheme.dp(ctx, 2);
             this.strokePx = Math.max(1, UiTheme.dp(ctx, 2));
+            this.slopPx = Math.max(8, UiTheme.dp(ctx, 8));
             setContentDescription("Pan");
         }
+
+        boolean isHeld() { return pressed; }
 
         void setPalette(AppPalette p) {
             this.pal = p;
@@ -336,8 +354,10 @@ final class FloatingHudViews {
             int a = pressed ? 240 : 155;
             int l = insetPx, t = insetPx, r = w - insetPx, b = h - insetPx;
 
+            boolean move = pressed ? moving : taps.isArmed(SystemClock.uptimeMillis());
+            if (move) a = 240;
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(withAlpha(pressed ? pal.bg3 : pal.bg2, a));
+            paint.setColor(withAlpha(move ? pal.accent : pressed ? pal.bg3 : pal.bg2, a));
             c.drawRect(l, t, r, b, paint);
 
             paint.setStyle(Paint.Style.STROKE);
@@ -346,7 +366,7 @@ final class FloatingHudViews {
             c.drawRect(l, t, r, b, paint);
 
             // 4-way arrow crosshair (✥)
-            paint.setColor(withAlpha(pal.fg, Math.min(255, a + 40)));
+            paint.setColor(withAlpha(move ? pal.accentFg : pal.fg, Math.min(255, a + 40)));
             float cx = w * 0.5f;
             float cy = h * 0.5f;
             float arm = Math.min(w, h) * 0.28f;
@@ -370,14 +390,19 @@ final class FloatingHudViews {
             switch (action) {
                 case MotionEvent.ACTION_DOWN:
                     pressed = true;
-                    lastRawX = ev.getRawX();
-                    lastRawY = ev.getRawY();
+                    dragged = false;
+                    moving = taps.onDown(ev.getEventTime());
+                    downRawX = lastRawX = ev.getRawX();
+                    downRawY = lastRawY = ev.getRawY();
                     invalidate();
                     return true;
                 case MotionEvent.ACTION_MOVE: {
                     float rx = ev.getRawX();
                     float ry = ev.getRawY();
-                    if (cb != null) cb.onPanDelta(lastRawX - rx, lastRawY - ry);
+                    if (!dragged && Math.hypot(rx - downRawX, ry - downRawY) <= slopPx) return true;
+                    dragged = true;
+                    if (moving) cb.onMoveBy(Math.round(rx - lastRawX), Math.round(ry - lastRawY));
+                    else cb.onPanDelta(lastRawX - rx, lastRawY - ry);
                     lastRawX = rx;
                     lastRawY = ry;
                     return true;
@@ -385,7 +410,11 @@ final class FloatingHudViews {
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
                     pressed = false;
+                    if (action == MotionEvent.ACTION_UP) taps.onUp(dragged, ev.getEventTime());
+                    else taps.cancel();
+                    if (moving && dragged) cb.onMoveEnd();
                     invalidate();
+                    postInvalidateDelayed(TapThenDrag.ARMED_MS + 50L);
                     return true;
                 default:
                     return true;

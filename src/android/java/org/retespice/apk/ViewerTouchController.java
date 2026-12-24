@@ -30,10 +30,8 @@ final class ViewerTouchController implements PointerCallbacks {
         float panY();
         boolean isZoomMode();
         boolean isTouchpadMode();
-        /** True while the full-screen menu covers the guest screen. */
-        boolean isMenuOpen();
-        /** A pointer that is not a finger moved over the viewer window. */
-        void onPointerHover(int toolType, int action, float x, float y, int buttonState);
+        /** True while the menu is open or a floating control is held: the guest gets no pointer events. */
+        boolean isPointerTaken();
         void onVirtualCursorMoved(int gx, int gy);
         void onUserInteractionStart();
         void onUserInteractionEnd();
@@ -440,9 +438,10 @@ final class ViewerTouchController implements PointerCallbacks {
     @Override
     public void onHover(int toolType, int action, float x, float y, int buttonState) {
         SpiceSession s = host.session();
-        if (s == null || host.isMenuOpen()) return;
-        host.onPointerHover(toolType, action, x, y, buttonState);
-        if (host.isZoomMode()) return;
+        if (s == null || host.isPointerTaken() || host.isZoomMode()) return;
+        // Sent when a button goes down, already with that button in it, also for a press on a
+        // floating control. A press on the guest screen arrives as its own touch event.
+        if (action == MotionEvent.ACTION_HOVER_EXIT) return;
         if (!s.isServerMouseMode()) {
             int[] gxy = new int[2];
             if (ViewportMath.mapViewToGuest(x, y, host.currentLayout(),
@@ -458,7 +457,7 @@ final class ViewerTouchController implements PointerCallbacks {
     @Override
     public void onScroll(float vScroll, float hScroll) {
         SpiceSession s = host.session();
-        if (s == null || host.isMenuOpen() || host.isZoomMode()) return;
+        if (s == null || host.isPointerTaken() || host.isZoomMode()) return;
         if (vScroll != 0f) {
             s.sendMouseWheel(vScroll > 0f ? 1 : -1);
         }

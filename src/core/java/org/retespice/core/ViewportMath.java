@@ -368,6 +368,22 @@ public final class ViewportMath {
         outXY[1] = Math.max(minY, Math.min(maxY, y));
     }
 
+    /** Places a control at a per-mille position inside an area. */
+    public static void placeInArea(int permilleX, int permilleY, RectI area, int w, int h, int[] outXY) {
+        outXY[0] = area.left + Math.round(Math.max(0, area.width() - w) * permilleX / 1000f);
+        outXY[1] = area.top + Math.round(Math.max(0, area.height() - h) * permilleY / 1000f);
+    }
+
+    /** The reverse of {@link #placeInArea}, limited to 0..1000. */
+    public static void positionInArea(int x, int y, RectI area, int w, int h, int[] outPermille) {
+        outPermille[0] = permille(x - area.left, area.width() - w);
+        outPermille[1] = permille(y - area.top, area.height() - h);
+    }
+
+    private static int permille(int offset, int span) {
+        return Math.max(0, Math.min(1000, Math.round(offset * 1000f / Math.max(1, span))));
+    }
+
     private static int clampInt(long v) {
         if (v < 0L) return 0;
         if (v > Integer.MAX_VALUE) return Integer.MAX_VALUE;

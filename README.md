@@ -1,4 +1,4 @@
-[한국어](README.ko.md) | **English** · [Pages](https://rubidus-api.github.io/retespice_apk/) · [Releases](https://github.com/rubidus-api/retespice_apk/releases) · [APK v0.1.8](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.8/retespice-0.1.8.apk) · [Manual](https://rubidus-api.github.io/retespice_apk/en/manual/) · [PDF(en)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.8/retespice-manual-0.1.8-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.8/retespice-manual-0.1.8-ko.pdf)
+[한국어](README.ko.md) | **English** · [Pages](https://rubidus-api.github.io/retespice_apk/) · [Releases](https://github.com/rubidus-api/retespice_apk/releases) · [APK v0.1.9](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.9/retespice-0.1.9.apk) · [Manual](https://rubidus-api.github.io/retespice_apk/en/manual/) · [PDF(en)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.9/retespice-manual-0.1.9-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.9/retespice-manual-0.1.9-ko.pdf)
 
 # ReteSpice
 
@@ -6,20 +6,20 @@ A lightweight, pure-Java SPICE client for Android under the MIT license, inspire
 
 ## Screenshots
 
-| Live Viewer | Full-Screen Menu | Connections (Dark) | DeX Guard Preview |
+| Live Viewer | Compact Menu | Connections (Dark) | DeX Guard Preview |
 | :---: | :---: | :---: | :---: |
-| ![Live SPICE viewer](docs/screenshots/viewer-live.png) | ![Full-screen menu overlay](docs/screenshots/viewer-menu.png) | ![Dark mode Connections](docs/screenshots/connections-dark.png) | ![DeX guard margins preview](docs/screenshots/margins-dex-preview.png) |
+| ![Live SPICE viewer](docs/screenshots/viewer-live.png) | ![Compact menu panel](docs/screenshots/viewer-menu.png) | ![Dark mode Connections](docs/screenshots/connections-dark.png) | ![DeX guard margins preview](docs/screenshots/margins-dex-preview.png) |
 
 ## Status
 
-ReteSpice `v0.1.8` can save the password of a connection behind a PIN, and brings the Floating Box to a mouse pointer on the top edge of the screen, for Samsung DeX and external mice.
+ReteSpice `v0.1.9` sends Alt+Tab and similar shortcuts to the guest (a one-time Android setting on most devices), reconnects after a dropped connection, and has a compact menu. A mouse can click and drag the Floating Box directly.
 
 ## Features
 
 - **Pure-Java SPICE v2.2 Core (`src/core/`, zero `android.*`)**: Main, Display, Inputs, Cursor, `vdagent`, Audio Playback, Audio Record, and WebDAV channels; unified `MSG_LIST` handling; checked surface validation; `SET_ACK`/`ACK`/`PING`/`PONG` framing.
 - **Security-First Transport**: verified TLS 1.3/1.2 by default via pure-Java TLS (`org.reteget.core.tls`, read-only vendor copy), custom CA PEM loading, SHA-256 certificate pinning (unknown/changed certificate prompts), explicit plaintext opt-in with no silent fallback, 1024-bit RSA-OAEP-SHA1 ticket encryption, TLS-only SASL `PLAIN`, no password logging, and optional PIN-protected password saving with a hardware-backed key (Android 8.0+).
 - **Image & Video Codecs**: pure-Java `BITMAP` (all 10 formats), `LZ_RGB`, `LZ_PLT`, `GLZ`, `ZLIB_GLZ_RGB`, `LZ4`, and `QUIC`; JPEG/MJPEG via `BitmapFactory`; hardware/software `MediaCodec` H.264/VP9/VP8/HEVC decoding (API 16+ / Android 4.1+) with capability probing, `MULTI_CODEC`, server GStreamer verdict logging, and 3-failure auto-drop back to MJPEG.
-- **Mobile-First & Samsung DeX UI**: `document` light/dark palette (follows system theme by default with manual light/dark lock), full-viewport Direct Touch or Touchpad (relative cursor) mode, draggable edge-snapping Floating Box (`[≡]`) that always accepts direct finger touch, full-screen menu overlay (`Ctrl+Alt+M` / `Alt+F10`), RDP-style Floating Pan button (`[✥]`), menu-triggered Zoom Control Mode, Quick Keys bar, soft keyboard (IME) exclusion, S Pen hover/side button, physical mouse (+ API 26+ / Android 8.0+ `requestPointerCapture`), and XT Set 1 hardware keyboard (including Hangul/Hanja keys).
+- **Mobile-First & Samsung DeX UI**: `document` light/dark palette (follows system theme by default with manual light/dark lock), full-viewport Direct Touch or Touchpad (relative cursor) mode, draggable edge-snapping Floating Box (`[≡]`) that always accepts direct finger touch, compact menu panel (`Ctrl+Alt+M` / `Alt+F10`), RDP-style Floating Pan button (`[✥]`), menu-triggered Zoom Control Mode, Quick Keys bar, soft keyboard (IME) exclusion, S Pen hover/side button, physical mouse (+ API 26+ / Android 8.0+ `requestPointerCapture`), and XT Set 1 hardware keyboard (including Hangul/Hanja keys).
 - **Independent DeX & Form-Factor Margins**: per-form-factor (`phone_portrait`, `phone_landscape`, `tablet`, `dex_external`) composable `autoInsets`, `immersive`, and `extraGuard` (`top/bottom/left/right` dp) with live preview shading and post-margin `MONITORS_CONFIG` auto-resize.
 - **Guest Agent (`vdagent`)**: debounced `MONITORS_CONFIG` auto-resize, manual `Redraw Guest Screen` (`-8px` bounce), bidirectional clipboard (`bidirectional` / `host_to_guest` / `guest_to_host` / `off`) with manual Paste -> Guest button, SAF file upload, and incoming guest file receive (`off` / `ask` / `auto`, default `ask`) with Bidi/traversal/reserved-name sanitization.
 - **Audio & Shared Folder**: `AudioTrack` S16 PCM playback (API 9+ / Android 2.3+) with `MediaCodec` Opus decoding (API 21+ / Android 5.0+) and optional `AudioRecord` microphone capture (API 23+ / Android 6.0+ runtime permission); in-process HTTP/1.1 WebDAV server (`spice-webdavd`, `org.spice-space.webdav.0`) with canonical-root sandboxing and read-only toggle.
@@ -43,7 +43,7 @@ Requires JDK and Android SDK command-line tools only (no Gradle, no AndroidX, no
 sh scripts/test.sh                 # Pure-Java unit, codec, loopback & soak tests
 sh scripts/build.sh                # Two-pass javac, api-check (minSdk 9 / Android 2.3), single-dex debug APK
 sh scripts/build.sh --unsigned     # Deterministic unsigned APK for reproducibility verification
-sh scripts/emulator.sh <avd-name> dist/retespice-0.1.8-debug.apk
+sh scripts/emulator.sh <avd-name> dist/retespice-0.1.9-debug.apk
 ```
 
 ## Guest Setup

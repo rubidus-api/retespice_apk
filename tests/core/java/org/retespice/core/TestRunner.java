@@ -103,7 +103,7 @@ public final class TestRunner {
     }
 
     private static void testVersion() {
-        checkEq("Version.displayTitle", "ReteSpice 0.1.8", Version.displayTitle());
+        checkEq("Version.displayTitle", "ReteSpice 0.1.9", Version.displayTitle());
     }
 
     private static void testThemeMode() {
@@ -462,6 +462,12 @@ public final class TestRunner {
         crossParsed.settings.localCrosshairCursor = false;
         String crossOff = ConfigStore.updateInPlace(crossSaved, crossParsed.profiles, crossParsed.settings, null);
         check("saved local_crosshair_cursor=0", crossOff.indexOf("local_crosshair_cursor=0") >= 0);
+
+        ConfigStore.ParseResult panParsed = ConfigStore.parseKeep("[settings]\ntablet_pan_x=250\ntablet_pan_y=7000\n");
+        checkEq("pan button place", 250, panParsed.settings.tablet.panX);
+        checkEq("pan button place default", -1, panParsed.settings.phonePortrait.panX);
+        String panSaved = ConfigStore.updateInPlace("[settings]\ntablet_pan_x=9\n", panParsed.profiles, panParsed.settings, null);
+        check("pan button place saved", panSaved.contains("tablet_pan_x=250\n") && panSaved.contains("tablet_pan_y=1000\n"));
 
         check("default streamReport off", !new GlobalSettings().streamReport);
         ConfigStore.ParseResult srParsed = ConfigStore.parseKeep("[settings]\nstream_report=1\n");

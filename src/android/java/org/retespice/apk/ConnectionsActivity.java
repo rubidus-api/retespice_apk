@@ -882,6 +882,28 @@ public class ConnectionsActivity extends Activity {
         showAuthDialog(p);
     }
 
+    /** Set by the viewer. Not an Intent extra: this activity is exported and other apps can start it. */
+    private static Profile againProfile;
+    private static boolean againOpenAccess;
+
+    static void requestReconnect(SpiceSession lost) {
+        againProfile = lost.profile;
+        againOpenAccess = lost.openAccess;
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        Profile p = againProfile;
+        againProfile = null;
+        if (p != null) connectAgain(p, againOpenAccess);
+    }
+
+    private void connectAgain(Profile p, boolean openAccess) {
+        if (openAccess) startLinkWorker(p.copy(), "", new char[0], null, null);
+        else showAuthDialog(p);
+    }
+
     private void showAuthDialog(Profile chosen) {
         Profile p = chosen.copy();
         VaultRecord saved = vault == null ? null : vault.find(p);
@@ -1456,6 +1478,7 @@ public class ConnectionsActivity extends Activity {
                             }
                         });
                     }
+                    boolean openAccess = pwChars.length == 0 && username.length() == 0;
                     Arrays.fill(pwChars, '\0');
 
                     boolean sentMouseModeReq = false;
@@ -1480,6 +1503,7 @@ public class ConnectionsActivity extends Activity {
                             initHolder[0], chListHolder[0], persist,
                             videoDecMask, new File(getFilesDir(), "received"));
                     session.inputs.clientMouseReqSent = sentMouseModeReq;
+                    session.openAccess = openAccess;
                     handedOff = true;
                     SpiceSession.setActive(session);
                     session.start();
@@ -1524,6 +1548,7 @@ public class ConnectionsActivity extends Activity {
                         });
                         return;
                     }
+                    final boolean openAccess = pwChars.length == 0 && username.length() == 0;
                     Arrays.fill(pwChars, '\0');
                     logRing.append("Connect failed (" + p.host + ":" + p.port + "): " + ex.getMessage());
                     runOnUiThread(new Runnable() {
@@ -1532,7 +1557,12 @@ public class ConnectionsActivity extends Activity {
                             new AlertDialog.Builder(ConnectionsActivity.this)
                                     .setTitle(R.string.dlg_connect_failed)
                                     .setMessage(String.valueOf(ex.getMessage()))
-                                    .setPositiveButton(R.string.btn_ok, null)
+                                    .setNegativeButton(R.string.btn_close, null)
+                                    .setPositiveButton(R.string.btn_retry, new DialogInterface.OnClickListener() {
+                                        @Override public void onClick(DialogInterface d, int w) {
+                                            connectAgain(p, openAccess);
+                                        }
+                                    })
                                     .show();
                         }
                     });

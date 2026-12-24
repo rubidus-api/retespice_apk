@@ -1,4 +1,4 @@
-**한국어** | [English](README.md) · [Pages](https://rubidus-api.github.io/retespice_apk/ko/) · [Releases](https://github.com/rubidus-api/retespice_apk/releases) · [APK v0.1.8](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.8/retespice-0.1.8.apk) · [매뉴얼](https://rubidus-api.github.io/retespice_apk/ko/manual/) · [PDF(ko)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.8/retespice-manual-0.1.8-ko.pdf) · [PDF(en)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.8/retespice-manual-0.1.8-en.pdf)
+**한국어** | [English](README.md) · [Pages](https://rubidus-api.github.io/retespice_apk/ko/) · [Releases](https://github.com/rubidus-api/retespice_apk/releases) · [APK v0.1.9](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.9/retespice-0.1.9.apk) · [매뉴얼](https://rubidus-api.github.io/retespice_apk/ko/manual/) · [PDF(ko)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.9/retespice-manual-0.1.9-ko.pdf) · [PDF(en)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.9/retespice-manual-0.1.9-en.pdf)
 
 # ReteSpice
 
@@ -6,20 +6,20 @@ RubraSpice를 참고하여 만든 MIT 라이선스의 경량 순수 Java Android
 
 ## 스크린샷
 
-| 실시간 뷰어 | 전체 화면 메뉴 | 접속 목록 (다크) | DeX 여백 미리보기 |
+| 실시간 뷰어 | 메뉴 | 접속 목록 (다크) | DeX 여백 미리보기 |
 | :---: | :---: | :---: | :---: |
-| ![실시간 SPICE 뷰어](docs/screenshots/viewer-live.png) | ![전체 화면 메뉴 오버레이](docs/screenshots/viewer-menu.png) | ![다크 모드 접속 목록](docs/screenshots/connections-dark.png) | ![DeX 여백 미리보기](docs/screenshots/margins-dex-preview.png) |
+| ![실시간 SPICE 뷰어](docs/screenshots/viewer-live.png) | ![메뉴 패널](docs/screenshots/viewer-menu.png) | ![다크 모드 접속 목록](docs/screenshots/connections-dark.png) | ![DeX 여백 미리보기](docs/screenshots/margins-dex-preview.png) |
 
 ## 상태
 
-ReteSpice `v0.1.8`은 접속 암호를 PIN으로 보호해 저장할 수 있습니다. 삼성 DeX나 외부 마우스를 쓸 때는 포인터를 화면 위쪽 경계선에 대면 플로팅 박스가 그 자리로 옵니다.
+ReteSpice `v0.1.9`는 Alt+Tab 같은 단축키를 게스트로 보내고(대부분의 기기에서 Android 설정을 한 번 켜야 합니다), 끊긴 접속에 다시 연결하며, 메뉴를 작은 패널에 모았습니다. 플로팅 박스는 마우스로 바로 클릭하고 끌 수 있습니다.
 
 ## 주요 기능
 
 - **순수 Java SPICE v2.2 코어 (`src/core/`, `android.*` 없음)**: Main, Display, Inputs, Cursor, `vdagent`, Audio Playback, Audio Record, WebDAV 7개 채널 지원, 통합 `MSG_LIST` 처리, 서피스 검증, `SET_ACK`/`ACK`/`PING`/`PONG` 프레이밍.
 - **보안 우선 전송**: 순수 Java TLS(`org.reteget.core.tls`, 읽기 전용 벤더)를 통한 TLS 1.3/1.2 기본 검증, 사용자 지정 CA PEM 로드, SHA-256 인증서 피닝(미확인/변경 시 프롬프트), 명시적 평문 옵트인(조용한 폴백 없음), 1024-bit RSA-OAEP-SHA1 티켓 암호화, TLS 전용 SASL `PLAIN`, 비밀번호 로그 기록 없음, 하드웨어 키와 PIN으로 보호하는 선택형 암호 저장(Android 8.0 이상).
 - **이미지 및 비디오 코덱**: 순수 Java `BITMAP`(10종 포맷), `LZ_RGB`, `LZ_PLT`, `GLZ`, `ZLIB_GLZ_RGB`, `LZ4`, `QUIC`; `BitmapFactory` JPEG/MJPEG; Android `MediaCodec` H.264/VP9/VP8/HEVC(API 16+ / Android 4.1+, 기능 탐색, `MULTI_CODEC`, GStreamer 판정 로그, 0프레임 3회 오류 시 MJPEG 자동 폴백).
-- **모바일·삼성 DeX UX**: `document` 라이트/다크 테마(시스템 자동 추종 + 수동 고정 옵션), 전체 화면 직접 터치 / 터치패드(상대 커서) 선택, 터치패드 모드에서도 항상 직접 터치로 동작하는 드래그 스냅 플로팅 박스(`[≡]`), 전체 화면 메뉴 오버레이(`Ctrl+Alt+M` / `Alt+F10`), RDP 스타일 플로팅 이동 버튼(`[✥]`), 메뉴 진입 확대 조절 모드, 퀵키 바, 소프트 키보드(IME) 영역 입력 제외, S Pen 호버/사이드 버튼, 물리 마우스(API 26+ / Android 8.0+ 포인터 캡처), XT Set 1 하드웨어 키보드(한영/한자 포함).
+- **모바일·삼성 DeX UX**: `document` 라이트/다크 테마(시스템 자동 추종 + 수동 고정 옵션), 전체 화면 직접 터치 / 터치패드(상대 커서) 선택, 터치패드 모드에서도 항상 직접 터치로 동작하는 드래그 스냅 플로팅 박스(`[≡]`), 메뉴 패널(`Ctrl+Alt+M` / `Alt+F10`), RDP 스타일 플로팅 이동 버튼(`[✥]`), 메뉴 진입 확대 조절 모드, 퀵키 바, 소프트 키보드(IME) 영역 입력 제외, S Pen 호버/사이드 버튼, 물리 마우스(API 26+ / Android 8.0+ 포인터 캡처), XT Set 1 하드웨어 키보드(한영/한자 포함).
 - **독립 DeX·폼팩터 여백 가드**: `phone_portrait`, `phone_landscape`, `tablet`, `dex_external` 별로 `autoInsets`, `immersive`, `extraGuard`(상/하/좌/우 dp)를 독립적으로 조합하고 실시간 미리보기 음영 및 여백 차감 후 `MONITORS_CONFIG` 자동 리사이즈 수행.
 - **게스트 에이전트 (`vdagent`)**: 디바운스 `MONITORS_CONFIG` 자동 리사이즈, 수동 `화면 다시 그리기`(`-8px` 바운스), 양방향 클립보드(`bidirectional` / `host_to_guest` / `guest_to_host` / `off`) + 수동 붙여넣기 버튼, SAF 파일 업로드, 게스트→호스트 수신(`off` / `ask` / `auto`, 기본 `ask`, Bidi/경로탈출/예약어 파일명 정제).
 - **오디오 및 공유 폴더**: `AudioTrack` S16 PCM 재생(API 9+ / Android 2.3+) 및 `MediaCodec` Opus 디코딩(API 21+ / Android 5.0+), 선택적 `AudioRecord` 마이크 캡처(API 23+ / Android 6.0+ 런타임 권한); 인프로세스 HTTP/1.1 WebDAV 서버(`spice-webdavd`, `org.spice-space.webdav.0`, canonical 루트 샌드박스 및 읽기 전용 토글).
@@ -43,7 +43,7 @@ JDK 및 Android SDK CLI 도구만으로 빌드합니다(Gradle, AndroidX, GMS, N
 sh scripts/test.sh                 # 순수 Java 단위·코덱·루프백·소크 테스트
 sh scripts/build.sh                # 2-pass javac, api-check (minSdk 9 / Android 2.3), 단일 dex 디버그 APK
 sh scripts/build.sh --unsigned     # 재현성 검증용 미서명 APK 빌드
-sh scripts/emulator.sh <avd-name> dist/retespice-0.1.8-debug.apk
+sh scripts/emulator.sh <avd-name> dist/retespice-0.1.9-debug.apk
 ```
 
 ## 게스트 설정 안내

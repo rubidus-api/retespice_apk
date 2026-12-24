@@ -20,10 +20,6 @@ public final class PointerModern {
 
     private PointerModern() {}
 
-    /** Hover events over a control above the guest screen. */
-    public interface HudHover {
-        void onHudHover(int toolType, int action, float x, float y, int buttonState);
-    }
 
     public static int getToolType(MotionEvent ev, int idx) {
         if (ev == null || Build.VERSION.SDK_INT < 14) return 1;
@@ -74,19 +70,12 @@ public final class PointerModern {
         });
     }
 
-    /**
-     * Keeps mouse events over a control away from the guest screen behind it (API 14+).
-     * onHover, when given, receives hover events in the coordinates of the parent view.
-     */
-    public static void installHudListeners(View view, final HudHover onHover) {
+    /** Keeps mouse events over a control away from the guest screen behind it (API 14+). */
+    public static void installHudListeners(View view) {
         if (view == null || Build.VERSION.SDK_INT < 14) return;
         view.setOnHoverListener(new View.OnHoverListener() {
             @Override
             public boolean onHover(View v, MotionEvent ev) {
-                if (onHover != null) {
-                    onHover.onHudHover(pointerTool(ev), ev.getActionMasked(),
-                            v.getLeft() + ev.getX(), v.getTop() + ev.getY(), ev.getButtonState());
-                }
                 return true;
             }
         });

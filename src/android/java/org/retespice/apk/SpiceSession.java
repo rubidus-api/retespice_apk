@@ -134,6 +134,8 @@ final class SpiceSession implements Closeable {
     }
 
     final Profile profile;
+    /** True when the server took the connection without a password. */
+    volatile boolean openAccess;
     final GlobalSettings settings;
     final LogRing logRing;
     final DisplayBudget budget;

@@ -11,6 +11,9 @@
     <string name="btn_export_ini">Export .ini</string>
     <string name="btn_connect">Connect</string>
     <string name="btn_save">Save</string>
+    <string name="btn_reconnect">Reconnect</string>
+    <string name="btn_leave">Leave</string>
+    <string name="btn_retry">Try again</string>
     <string name="btn_cancel">Cancel</string>
     <string name="btn_ok">OK</string>
     <string name="btn_close">Close</string>
@@ -76,8 +79,8 @@
     <string name="btn_theme_fmt">Theme: %1$s</string>
     <string name="btn_pref_comp_fmt">Compression: %1$s</string>
     <string name="btn_kb_mode_fmt">Keyboard: %1$s</string>
-    <string name="menu_kb_auto">KB: Auto (IME+Raw)</string>
-    <string name="menu_kb_direct">KB: Direct Keys</string>
+    <string name="menu_kb_auto">KB: Auto</string>
+    <string name="menu_kb_direct">KB: Direct</string>
     <string name="chk_file_xfer_enabled">Enable vdagent file transfer</string>
     <string name="btn_dl_policy_fmt">Incoming files: %1$s</string>
     <string name="chk_default_tls">Default for new profiles: Verify TLS</string>
@@ -119,9 +122,9 @@
     <string name="viewer_status_blank">Guest display is blank (waiting for redraw)...</string>
     <string name="viewer_status_disconnected_fmt">Disconnected: %1$s</string>
     <string name="viewer_menu_title">Session Menu</string>
-    <string name="viewer_menu_info">Session Info / Stats</string>
-    <string name="viewer_menu_monitor_fmt">Switch Monitor (Head %1$d/%2$d)</string>
-    <string name="viewer_menu_log">Messages &amp; Log</string>
+    <string name="viewer_menu_info">Info</string>
+    <string name="viewer_menu_monitor_fmt">Monitor %1$d/%2$d</string>
+    <string name="viewer_menu_log">Log</string>
     <string name="viewer_menu_disconnect">Disconnect</string>
     <string name="viewer_disconnect_title">Disconnect Session</string>
     <string name="viewer_disconnect_msg">Close this SPICE connection and return to Connections?</string>
@@ -133,19 +136,19 @@
     <string name="menu_section_diag">Diagnostics &amp; Session</string>
     <string name="menu_keyboard">Keyboard</string>
     <string name="menu_input_touchpad">Input: Touchpad</string>
-    <string name="menu_input_direct">Input: Direct Touch</string>
+    <string name="menu_input_direct">Input: Touch</string>
     <string name="menu_cursor_remote">Cursor: Remote</string>
-    <string name="menu_cursor_crosshair">Cursor: Crosshair (+)</string>
+    <string name="menu_cursor_crosshair">Cursor: Cross</string>
     <string name="chk_stream_report">Report video arrival so the server adapts quality (experimental)</string>
     <string name="chk_local_crosshair_cursor">Redraw cursor locally as crosshair (+)</string>
-    <string name="menu_zoom_control">Zoom Control</string>
-    <string name="menu_pan_btn_fmt">Pan Button: %1$s</string>
-    <string name="menu_quick_keys_fmt">Quick Keys: %1$s</string>
+    <string name="menu_zoom_control">Zoom</string>
+    <string name="menu_pan_btn_fmt">Pan: %1$s</string>
+    <string name="menu_quick_keys_fmt">Quick keys: %1$s</string>
     <string name="menu_cad">Ctrl+Alt+Del</string>
-    <string name="menu_redraw">Redraw Guest Screen</string>
-    <string name="menu_guest_resolution">Guest Resolution...</string>
-    <string name="menu_guest_resolution_fixed_fmt">Resolution: %1$dx%2$d (Fixed)</string>
-    <string name="menu_display_margins">Display &amp; Margins...</string>
+    <string name="menu_redraw">Redraw</string>
+    <string name="menu_guest_resolution">Resolution...</string>
+    <string name="menu_guest_resolution_fixed_fmt">Fixed %1$dx%2$d</string>
+    <string name="menu_display_margins">Margins...</string>
     <string name="dlg_resolution_title">Guest Resolution</string>
     <string name="res_current_fmt">Current guest: %1$dx%2$d</string>
     <string name="res_current_unknown">Current guest: unknown</string>
@@ -158,7 +161,7 @@
     <string name="toast_res_range">Enter valid size: width 320-7680, height 200-4320.</string>
     <string name="toast_res_applied_fmt">Requested guest resolution: %1$dx%2$d</string>
     <string name="toast_res_fixed_saved_fmt">Saved fixed resolution: %1$dx%2$d (applies when vdagent connects)</string>
-    <string name="menu_reset_fab">Reset Floating Box</string>
+    <string name="menu_reset_fab">Reset buttons</string>
     <string name="menu_on">ON</string>
     <string name="menu_off">OFF</string>
     <string name="scale_fit">Fit</string>
@@ -182,13 +185,13 @@
     <string name="margins_apply">Apply</string>
     <string name="toast_redraw_requested">Redraw requested via vdagent.</string>
     <string name="toast_agent_required">Guest agent (vdagent) is not connected.</string>
-    <string name="toast_fab_reset">Floating box position reset.</string>
+    <string name="toast_fab_reset">Floating buttons are back in their default places.</string>
     <string name="toast_pointer_capture_legacy">Relative pointer capture requires Android 8.0 (API 26+).</string>
 
     <!-- P4 vdagent Clipboard & File Transfer -->
-    <string name="menu_clipboard_fmt">Clipboard: %1$s</string>
-    <string name="menu_paste_guest">Paste -&gt; Guest</string>
-    <string name="menu_upload_file">Upload File...</string>
+    <string name="menu_clipboard_fmt">Clip %1$s</string>
+    <string name="menu_paste_guest">Paste</string>
+    <string name="menu_upload_file">Upload...</string>
     <string name="toast_clip_sent">Sent host clipboard to guest.</string>
     <string name="toast_clip_empty">Host clipboard is empty.</string>
     <string name="toast_clip_blocked">Clipboard mode blocks sending to guest.</string>
@@ -213,7 +216,7 @@
     <string name="menu_audio_on">Audio: ON</string>
     <string name="menu_audio_muted">Audio: MUTED</string>
     <string name="menu_audio_off">Audio: OFF</string>
-    <string name="menu_guest_help">Guest Help (\?)</string>
+    <string name="menu_guest_help">Help</string>
     <string name="toast_info_copied">Copied session info to clipboard.</string>
     <string name="dlg_guest_help_title">Guest Setup &amp; Shortcuts</string>
     <string name="guest_help_body">1. Auto-resize, Clipboard &amp; File Transfer\nInstall and start spice-vdagent inside the guest:\n- Linux: spice-vdagent\n- Windows: SPICE Guest Tools (vdservice / vdagent)\n\n2. Shared Folder (WebDAV)\nEnable WebDAV in Global Settings, reconnect, and run spice-webdavd in the guest (port org.spice-space.webdav.0). Keep Read-Only enabled unless guest write access is needed.\n\n3. Video &amp; Audio\nAndroid 4.1+ probes MediaCodec H.264/VP9/VP8/HEVC automatically with MJPEG fallback (drops a failing codec after 3 errors with 0 frames). Android 5.0+ supports Opus audio when available; older versions use raw PCM.\n\n4. Mobile &amp; Samsung DeX Controls\n- Tap the Floating Box [\u2261] (or press Ctrl+Alt+M / Alt+F10) to open the full-screen menu.\n- Drag the Floating Box to snap it to any screen edge.\n- Direct Touch vs Touchpad mode can be switched inside the menu; floating HUD buttons always take direct finger touch.\n- Use Zoom Control in the menu to zoom/pan; use the Floating Pan button [\u2725] to scroll zoomed views.\n- Display &amp; Margins lets you tune Auto Insets, Immersive Mode, and extra top/bottom/left/right dp guards independently for Samsung DeX.</string>
@@ -252,4 +255,10 @@
     <string name="toast_vault_dropped">Saved password removed because the connection was deleted or its server changed</string>
     <string name="desc_pin_backspace">Delete the last digit</string>
     <string name="desc_pin_digits_fmt">%1$d digits entered</string>
+    <string name="btn_open_settings">Open settings</string>
+    <string name="menu_system_keys_fmt">Alt+Tab: %1$s</string>
+    <string name="system_keys_label">ReteSpice system keys</string>
+    <string name="system_keys_description">Sends Alt+Tab, the Windows key and similar shortcuts to the remote computer while the ReteSpice viewer is in front. It reads no screen content and stores nothing. Other keys and apps are not affected.</string>
+    <string name="system_keys_on_msg">Alt+Tab, the Windows key and similar shortcuts go to the remote computer while the viewer is full screen or the keyboard is in Direct mode.\n\nYou can turn this off in the Android accessibility settings.</string>
+    <string name="system_keys_off_msg">Android handles Alt+Tab and similar shortcuts before apps see them. To send them to the remote computer, turn on \"ReteSpice system keys\" in the accessibility settings.\n\nIf Android 13 or later refuses, open the app info of ReteSpice, choose \"Allow restricted settings\" in its menu and try again.</string>
 </resources>

@@ -19,9 +19,9 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Process;
-import android.os.SystemClock;
 import android.text.InputType;
 import android.util.DisplayMetrics;
+import android.util.SparseBooleanArray;
 import android.util.SparseIntArray;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -39,6 +39,7 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.FrameLayout;
+import android.widget.Button;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.PopupWindow;
@@ -47,12 +48,12 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import org.retespice.core.AppPalette;
-import org.retespice.core.EdgeReveal;
 import org.retespice.core.ViewportMath;
 import org.retespice.core.config.GlobalSettings;
 import org.retespice.core.cursor.CursorState;
 import org.retespice.core.display.DisplayState;
 import org.retespice.core.input.ImeTextBridge;
+import org.retespice.core.input.SystemShortcuts;
 import org.retespice.core.input.XtScancode;
 import org.retespice.core.proto.SpiceProto;
 
@@ -85,7 +86,14 @@ public class ViewerActivity extends Activity implements
     private TextView composingChip;
     private FloatingHudViews.FloatingBoxView floatingBox;
     private FloatingHudViews.PanButtonView panButton;
-    private EdgeReveal edgeReveal;
+    private final int[] panXY = new int[2];
+    private ViewportMath.RectI panArea;
+    private LinearLayout disconnectBar;
+    private TextView disconnectText;
+    private int pointerLogs;
+    private boolean systemKeysOn;
+    private Object systemKeyTarget;
+    private final SparseBooleanArray systemKeysDown = new SparseBooleanArray();
     private LinearLayout zoomHud;
     private TextView[] zoomPctHolder = new TextView[1];
     private HorizontalScrollView quickKeysScroll;
@@ -272,15 +280,6 @@ public class ViewerActivity extends Activity implements
         }
     };
 
-    private final Runnable edgeRevealRunnable = new Runnable() {
-        @Override public void run() {
-            if (isFinishing() || menuOverlay != null) return;
-            long now = SystemClock.uptimeMillis();
-            if (edgeReveal.tick(now)) positionHudViews();
-            scheduleEdgeReveal(now);
-        }
-    };
-
     private final Runnable blankCheckRunnable = new Runnable() {
         @Override public void run() {
             blankTimerArmed = false;
@@ -315,6 +314,10 @@ public class ViewerActivity extends Activity implements
         session.setListener(this);
         updateStatusOverlay();
         handler.postDelayed(connectWakeRunnable, CONNECT_WAKE_DELAYS_MS[0]);
+        if (Build.VERSION.SDK_INT >= 18) {
+            systemKeyTarget = makeSystemKeyTarget();
+            SystemKeys.setTarget((SystemKeyService.Target) systemKeyTarget);
+        }
     }
 
     /** The user's own touch or key wakes the guest; an extra Shift could change what they type. */
@@ -403,7 +406,6 @@ public class ViewerActivity extends Activity implements
         if (panButton != null) panButton.setPalette(pal);
         applyImmersiveForCurrentFormFactor();
         fabPlaced = false;
-        if (edgeReveal != null) edgeReveal.reset();
         imeProbeMaxHeight = 0;
         if (menuOverlay != null) {
             closeMenu();
@@ -428,6 +430,7 @@ public class ViewerActivity extends Activity implements
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
+        updateSystemKeys();
         if (!hasFocus && session != null) {
             if (imeBridgeCore != null) imeBridgeCore.reset();
             syntheticModsByXt.clear();
@@ -471,7 +474,64 @@ public class ViewerActivity extends Activity implements
         return session.settings.layoutFor(currentFormFactor());
     }
 
+    /** While true, system shortcuts belong to the guest: full screen, or the direct keyboard mode (R4.7). */
+    private boolean wantsSystemKeys() {
+        return session != null && lastDisconnect == null && !session.isClosed()
+                && menuOverlay == null && !zoomMode && hasWindowFocus()
+                && (currentLayoutCfg().immersive || "direct".equals(session.settings.keyboardMode));
+    }
+
+    private void updateSystemKeys() {
+        if (Build.VERSION.SDK_INT < 18) return;
+        boolean on = wantsSystemKeys();
+        if (on == systemKeysOn) return;
+        systemKeysOn = on;
+        SystemKeys.setCapture(this, on);
+    }
+
+    /** From the key filter service. A release follows its press even if the state changed between. */
+    private boolean takeSystemKey(KeyEvent ev) {
+        int code = ev.getKeyCode();
+        if (ev.getAction() == KeyEvent.ACTION_UP) {
+            if (!systemKeysDown.get(code)) return false;
+            systemKeysDown.delete(code);
+            handleKeyEvent(ev);
+            return true;
+        }
+        if (ev.getAction() != KeyEvent.ACTION_DOWN || !wantsSystemKeys()
+                || !SystemShortcuts.isTaken(code, ev.getMetaState())) return false;
+        handler.removeCallbacks(connectWakeRunnable);
+        systemKeysDown.put(code, true);
+        handleKeyEvent(ev);
+        return true;
+    }
+
+    private Object makeSystemKeyTarget() {
+        return new SystemKeyService.Target() {
+            @Override public boolean onSystemKey(KeyEvent event) { return takeSystemKey(event); }
+        };
+    }
+
+    private void showSystemKeysDialog() {
+        boolean on = SystemKeys.isServiceRunning();
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.system_keys_label)
+                .setMessage(on ? R.string.system_keys_on_msg : R.string.system_keys_off_msg)
+                .setNegativeButton(R.string.btn_close, null)
+                .setPositiveButton(R.string.btn_open_settings, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        try {
+                            startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                        } catch (Exception e) {
+                            Toast.makeText(ViewerActivity.this, String.valueOf(e.getMessage()), Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                })
+                .show();
+    }
+
     private void applyImmersiveForCurrentFormFactor() {
+        updateSystemKeys();
         if (Build.VERSION.SDK_INT >= 19) {
             ImmersiveModern.applyImmersive(this, currentLayoutCfg().immersive);
         }
@@ -681,6 +741,38 @@ public class ViewerActivity extends Activity implements
         root.addView(statusBanner, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
 
+        disconnectBar = new LinearLayout(this);
+        disconnectBar.setOrientation(LinearLayout.VERTICAL);
+        disconnectBar.setGravity(Gravity.CENTER_HORIZONTAL);
+        disconnectBar.setPadding(bp, bp, bp, bp);
+        disconnectBar.setClickable(true);
+        UiTheme.setBg(disconnectBar, UiTheme.boxDrawable(this, pal.bg2, pal.lineStrong, 1));
+        disconnectText = UiTheme.makeLabel(this, pal, "", false, 14, false);
+        disconnectText.setGravity(Gravity.CENTER);
+        disconnectText.setMaxWidth(UiTheme.dp(this, 280));
+        disconnectBar.addView(disconnectText, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout choices = new LinearLayout(this);
+        choices.setPadding(0, bp, 0, 0);
+        Button again = UiTheme.makeButton(this, pal, getString(R.string.btn_reconnect), 1);
+        again.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { reconnect(); }
+        });
+        Button leave = UiTheme.makeButton(this, pal, getString(R.string.btn_leave), 0);
+        leave.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { disconnectAndFinish(); }
+        });
+        choices.addView(again);
+        LinearLayout.LayoutParams leaveLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        leaveLp.leftMargin = UiTheme.dp(this, 8);
+        choices.addView(leave, leaveLp);
+        disconnectBar.addView(choices, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        disconnectBar.setVisibility(View.GONE);
+        root.addView(disconnectBar, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+
         // Quick keys strip (above IME)
         quickKeysScroll = new HorizontalScrollView(this);
         quickKeysScroll.setHorizontalScrollBarEnabled(false);
@@ -711,6 +803,23 @@ public class ViewerActivity extends Activity implements
             @Override public void onPanDelta(float dx, float dy) {
                 setZoomAndPan(zoom, panX + dx, panY + dy);
             }
+            @Override public void onMoveBy(int dx, int dy) {
+                panXY[0] += dx;
+                panXY[1] += dy;
+                applyPanMargins();
+            }
+            @Override public void onMoveEnd() {
+                if (panArea != null) {
+                    int[] pos = new int[2];
+                    ViewportMath.positionInArea(panXY[0], panXY[1], panArea,
+                            panButton.getWidth(), panButton.getHeight(), pos);
+                    GlobalSettings.FormFactorLayout fl = currentLayoutCfg();
+                    fl.panX = pos[0];
+                    fl.panY = pos[1];
+                    session.persistSettings();
+                }
+                positionHudViews();
+            }
         });
         int panSz = UiTheme.dp(this, 48);
         FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(panSz, panSz, Gravity.TOP | Gravity.LEFT);
@@ -723,7 +832,6 @@ public class ViewerActivity extends Activity implements
             @Override public void onMenuTap() { openMenu(); }
             @Override public void onKeyboardTap() { toggleSoftKeyboard(); }
             @Override public void onDragMove(int dx, int dy) {
-                edgeReveal.reset();
                 fabXY[0] += dx;
                 fabXY[1] += dy;
                 applyFabMargins();
@@ -741,19 +849,12 @@ public class ViewerActivity extends Activity implements
                 positionHudViews();
             }
         });
-        edgeReveal = new EdgeReveal(Math.max(2, UiTheme.dp(this, 3)), UiTheme.dp(this, 48),
-                fabCellSz * 2, fabCellSz + hoverBarPx());
         if (Build.VERSION.SDK_INT >= 14) {
-            PointerModern.installHudListeners(floatingBox, new PointerModern.HudHover() {
-                @Override public void onHudHover(int tool, int action, float x, float y, int buttons) {
-                    if (action == MotionEvent.ACTION_HOVER_EXIT) onUserInteractionEnd();
-                    else if (action == MotionEvent.ACTION_HOVER_ENTER) floatingBox.setOpacityPercent(95);
-                    onPointerHover(tool, action, x, y, buttons);
-                }
-            });
-            PointerModern.installHudListeners(panButton, null);
-            PointerModern.installHudListeners(quickKeysScroll, null);
-            PointerModern.installHudListeners(zoomHud, null);
+            PointerModern.installHudListeners(floatingBox);
+            PointerModern.installHudListeners(panButton);
+            PointerModern.installHudListeners(quickKeysScroll);
+            PointerModern.installHudListeners(zoomHud);
+            PointerModern.installHudListeners(disconnectBar);
         }
         root.addView(floatingBox, new FrameLayout.LayoutParams(
                 fabCellSz * 2, fabCellSz, Gravity.TOP | Gravity.LEFT));
@@ -869,11 +970,13 @@ public class ViewerActivity extends Activity implements
         int[] cut = cutoutPx();
         int fabCellSz = UiTheme.dp(this, 48);
         GlobalSettings.FormFactorLayout fl = currentLayoutCfg();
-        boolean atPointer = edgeReveal.isRevealed();
-        String fabEdge = atPointer ? "top" : fl.floatingEdge;
+        String fabEdge = fl.floatingEdge;
         boolean fabVert = "left".equals(fabEdge) || "right".equals(fabEdge);
         int fabW = fabVert ? fabCellSz : (fabCellSz * 2);
-        int barPx = atPointer ? hoverBarPx() : 0;
+        // Samsung DeX shows its title bar over the top of the window to a mouse there, and that bar
+        // takes the clicks. The box is taller on that edge and keeps its buttons below the bar.
+        int barPx = "top".equals(fabEdge) && GlobalSettings.FF_DEX_EXTERNAL.equals(currentFormFactor())
+                ? UiTheme.dp(this, 40) : 0;
         int fabH = fabVert ? (fabCellSz * 2) : (fabCellSz + barPx);
         floatingBox.setBarPx(barPx);
         floatingBox.setEdge(fabEdge);
@@ -885,8 +988,9 @@ public class ViewerActivity extends Activity implements
             flp.height = fabH;
             floatingBox.setLayoutParams(flp);
         }
-        ViewportMath.placeFloatingBox(fabEdge, fl.floatingPos, boxAreaPx(), fabW, fabH, 0, fabXY);
-        if (atPointer) fabXY[0] = edgeReveal.boxX();
+        if (!floatingBox.isHeld()) {
+            ViewportMath.placeFloatingBox(fabEdge, fl.floatingPos, boxAreaPx(), fabW, fabH, 0, fabXY);
+        }
         fabPlaced = true;
         applyFabMargins();
 
@@ -916,17 +1020,19 @@ public class ViewerActivity extends Activity implements
             int qkH = quickKeysVisible ? UiTheme.dp(this, 48) : 0;
             ViewportMath.Insets panEff = imeB > 0
                     ? new ViewportMath.Insets(eff.left, eff.top, eff.right, 0) : eff;
-            ViewportMath.RectI panArea = ViewportMath.computeSafeViewport(
+            panArea = ViewportMath.computeSafeViewport(
                     rw, Math.max(1, rh - dockBottom - qkH), panEff);
-            FrameLayout.LayoutParams plp = (FrameLayout.LayoutParams) panButton.getLayoutParams();
-            if (imeB > 0) {
-                plp.leftMargin = panArea.left + Math.max(0, (panArea.width() - panSz) / 2);
-                plp.topMargin = panArea.top + Math.max(0, (panArea.height() - panSz) / 2);
-            } else {
-                plp.leftMargin = Math.max(panArea.left, panArea.right - panSz - UiTheme.dp(this, 12));
-                plp.topMargin = panArea.top + Math.max(0, (panArea.height() - panSz) / 2);
+            if (!panButton.isHeld()) {
+                if (fl.panX >= 0 && fl.panY >= 0) {
+                    ViewportMath.placeInArea(fl.panX, fl.panY, panArea, panSz, panSz, panXY);
+                } else {
+                    panXY[0] = imeB > 0
+                            ? panArea.left + Math.max(0, (panArea.width() - panSz) / 2)
+                            : Math.max(panArea.left, panArea.right - panSz - UiTheme.dp(this, 12));
+                    panXY[1] = panArea.top + Math.max(0, (panArea.height() - panSz) / 2);
+                }
+                applyPanMargins();
             }
-            panButton.setLayoutParams(plp);
         }
         if (zoomPctHolder[0] != null) {
             zoomPctHolder[0].setText(getString(R.string.zoom_pct_fmt, Math.round(zoom * 100f)));
@@ -946,41 +1052,10 @@ public class ViewerActivity extends Activity implements
                 new ViewportMath.Insets(bars[0], bars[1], bars[2], bars[3]));
     }
 
-    /**
-     * A mouse resting on the top edge also calls up the hidden status bar or the DeX title bar,
-     * which covers the top of the window and takes the clicks. No callback reports it, so the box
-     * brought to the pointer is this much taller and keeps its buttons below the bar.
-     */
-    private int hoverBarPx() {
-        int id = getResources().getIdentifier("status_bar_height", "dimen", "android");
-        int h = id > 0 ? getResources().getDimensionPixelSize(id) : 0;
-        return GlobalSettings.FF_DEX_EXTERNAL.equals(currentFormFactor())
-                ? Math.max(h, UiTheme.dp(this, 40)) : h;
-    }
-
     private int[] cutoutPx() {
         int[] cut = new int[4];
         if (Build.VERSION.SDK_INT >= 28 && root != null) InsetsModern.readCutoutInsets(root, cut);
         return cut;
-    }
-
-    @Override
-    public void onPointerHover(int toolType, int action, float x, float y, int buttonState) {
-        if (toolType != 2 && toolType != 3) return; /* stylus, mouse */
-        long now = SystemClock.uptimeMillis();
-        if (action == MotionEvent.ACTION_HOVER_EXIT) {
-            edgeReveal.onPointerLeft((int) x, (int) y, hoverBarPx(), root.getWidth(), now);
-        } else {
-            edgeReveal.onPointer((int) x, (int) y - boxAreaPx().top, buttonState != 0,
-                    root.getWidth(), now);
-        }
-        scheduleEdgeReveal(now);
-    }
-
-    private void scheduleEdgeReveal(long now) {
-        handler.removeCallbacks(edgeRevealRunnable);
-        long wait = edgeReveal.nextTickIn(now);
-        if (wait >= 0L) handler.postDelayed(edgeRevealRunnable, wait);
     }
 
     private void applyFabMargins() {
@@ -988,6 +1063,29 @@ public class ViewerActivity extends Activity implements
         lp.leftMargin = fabXY[0];
         lp.topMargin = fabXY[1];
         floatingBox.setLayoutParams(lp);
+    }
+
+    private void applyPanMargins() {
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) panButton.getLayoutParams();
+        lp.leftMargin = panXY[0];
+        lp.topMargin = panXY[1];
+        panButton.setLayoutParams(lp);
+    }
+
+    /** Shows in the app log where presses of a mouse or pen land (coordinates only). */
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (Build.VERSION.SDK_INT >= 14 && ev.getActionMasked() == MotionEvent.ACTION_DOWN
+                && session != null && floatingBox != null && pointerLogs < 20
+                && PointerModern.getToolType(ev, 0) != 1) {
+            pointerLogs++;
+            session.logRing.append("[Pointer] press tool=" + PointerModern.getToolType(ev, 0)
+                    + " source=0x" + Integer.toHexString(ev.getSource())
+                    + " at " + (int) ev.getX() + "," + (int) ev.getY()
+                    + " box " + fabXY[0] + "," + fabXY[1] + " " + floatingBox.getWidth() + "x"
+                    + floatingBox.getHeight() + " window " + root.getWidth() + "x" + root.getHeight());
+        }
+        return super.dispatchTouchEvent(ev);
     }
 
     private void updatePanButtonVisibility() {
@@ -1003,6 +1101,7 @@ public class ViewerActivity extends Activity implements
 
     private void setZoomMode(boolean enabled) {
         this.zoomMode = enabled;
+        updateSystemKeys();
         if (zoomHud != null) zoomHud.setVisibility(enabled ? View.VISIBLE : View.GONE);
         updatePanButtonVisibility();
         positionHudViews();
@@ -1017,7 +1116,7 @@ public class ViewerActivity extends Activity implements
             heads = session.display.headCount();
         }
         menuOverlay = new ViewerMenuOverlay(this, pal, session, currentFormFactor(),
-                quickKeysVisible, activeHeadIdx, heads, new ViewerMenuOverlay.Actions() {
+                quickKeysVisible, activeHeadIdx, heads, lastDisconnect != null, new ViewerMenuOverlay.Actions() {
             @Override public void onClose() { closeMenu(); }
             @Override public void onToggleKeyboard() { closeMenu(); toggleSoftKeyboard(); }
             @Override public void onToggleKeyboardMode() {
@@ -1183,6 +1282,8 @@ public class ViewerActivity extends Activity implements
                 GlobalSettings.FormFactorLayout fl = currentLayoutCfg();
                 fl.floatingEdge = "top";
                 fl.floatingPos = 900;
+                fl.panX = -1;
+                fl.panY = -1;
                 session.persistSettings();
                 closeMenu();
                 positionHudViews();
@@ -1190,9 +1291,12 @@ public class ViewerActivity extends Activity implements
                         getString(R.string.toast_fab_reset), Toast.LENGTH_SHORT).show();
             }
             @Override public void onDisconnect() { closeMenu(); confirmDisconnect(); }
+            @Override public void onReconnect() { reconnect(); }
+            @Override public void onSystemKeys() { closeMenu(); showSystemKeysDialog(); }
         });
-        if (Build.VERSION.SDK_INT >= 14) PointerModern.installHudListeners(menuOverlay, null);
+        if (Build.VERSION.SDK_INT >= 14) PointerModern.installHudListeners(menuOverlay);
         root.addView(menuOverlay, menuLayoutParams());
+        updateSystemKeys();
         updatePanButtonVisibility();
         syncRenderParams(false);
     }
@@ -1210,6 +1314,7 @@ public class ViewerActivity extends Activity implements
             root.removeView(menuOverlay);
             menuOverlay = null;
         }
+        updateSystemKeys();
         updatePanButtonVisibility();
         syncRenderParams(false);
     }
@@ -1280,7 +1385,11 @@ public class ViewerActivity extends Activity implements
             }
         }
         // Swallow all keys while menu or zoom mode is active (zero leak to guest!)
-        if (menuOverlay != null || zoomMode) {
+        if (menuOverlay != null) {
+            return false; // no guest input; the menu buttons take arrows and Enter
+        }
+        if (lastDisconnect != null) return false;
+        if (zoomMode) {
             return true;
         }
 
@@ -1418,7 +1527,10 @@ public class ViewerActivity extends Activity implements
     public void onDisconnected(final String reason) {
         lastDisconnect = reason;
         handler.post(new Runnable() {
-            @Override public void run() { updateStatusOverlay(); }
+            @Override public void run() {
+                updateStatusOverlay();
+                updateSystemKeys();
+            }
         });
     }
 
@@ -1594,7 +1706,9 @@ public class ViewerActivity extends Activity implements
     @Override public float panX() { return panX; }
     @Override public float panY() { return panY; }
     @Override public boolean isZoomMode() { return zoomMode; }
-    @Override public boolean isMenuOpen() { return menuOverlay != null; }
+    @Override public boolean isPointerTaken() {
+        return menuOverlay != null || floatingBox.isHeld() || panButton.isHeld();
+    }
 
     @Override public boolean isTouchpadMode() {
         return session != null && "touchpad".equals(session.settings.inputMode);
@@ -1629,7 +1743,6 @@ public class ViewerActivity extends Activity implements
 
     @Override
     public void onUserInteractionStart() {
-        edgeReveal.onPress();
         if (floatingBox != null) floatingBox.setOpacityPercent(35);
     }
 
@@ -2091,8 +2204,13 @@ public class ViewerActivity extends Activity implements
     private void applyStatusText(DisplayState.HeadState hState, boolean blank) {
         if (statusBanner == null) return;
         String msg = null;
-        if (lastDisconnect != null) msg = getString(R.string.viewer_status_disconnected_fmt, lastDisconnect);
-        else if (hState == DisplayState.HeadState.NO_SURFACE) msg = getString(R.string.viewer_status_connecting);
+        if (lastDisconnect != null) {
+            if (disconnectBar.getVisibility() != View.VISIBLE) {
+                disconnectText.setText(getString(R.string.viewer_status_disconnected_fmt, lastDisconnect));
+                disconnectBar.setVisibility(View.VISIBLE);
+                disconnectBar.getChildAt(1).requestFocus();
+            }
+        } else if (hState == DisplayState.HeadState.NO_SURFACE) msg = getString(R.string.viewer_status_connecting);
         else if (hState == DisplayState.HeadState.OFF) msg = getString(R.string.viewer_status_off);
         else if (hState == DisplayState.HeadState.CHANGING) msg = getString(R.string.viewer_status_changing);
         else if (blank && !blankTimerArmed) msg = getString(R.string.viewer_status_blank);
@@ -2176,6 +2294,17 @@ public class ViewerActivity extends Activity implements
                 .show();
     }
 
+    /** Goes through the connections screen, which asks for the PIN or password: none is kept (R2.3). */
+    private void reconnect() {
+        if (session == null) return;
+        ConnectionsActivity.requestReconnect(session);
+        session.setListener(null);
+        session.close();
+        startActivity(new Intent(this, ConnectionsActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+        finish();
+    }
+
     private void disconnectAndFinish() {
         if (session != null) {
             session.setListener(null);
@@ -2187,7 +2316,7 @@ public class ViewerActivity extends Activity implements
     @Override
     @SuppressWarnings("deprecation")
     protected void onDestroy() {
-        handler.removeCallbacks(edgeRevealRunnable);
+        if (systemKeyTarget != null) SystemKeys.clearTarget((SystemKeyService.Target) systemKeyTarget);
         handler.removeCallbacks(blankCheckRunnable);
         handler.removeCallbacks(autoResizeRunnable);
         handler.removeCallbacks(imeRecheckRunnable);

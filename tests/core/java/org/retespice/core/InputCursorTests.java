@@ -7,6 +7,7 @@ import java.util.Arrays;
 import org.retespice.core.codec.CodecException;
 import org.retespice.core.cursor.CursorState;
 import org.retespice.core.input.ImeTextBridge;
+import org.retespice.core.input.SystemShortcuts;
 import org.retespice.core.input.InputTracker;
 import org.retespice.core.input.InputsState;
 import org.retespice.core.input.XtScancode;
@@ -25,7 +26,9 @@ final class InputCursorTests {
         testInputTracker(c);
         testInputsEncodersAndState(c);
         testCursorAllFormatsAndCache(c);
-        testEdgeReveal(c);
+        testSystemShortcuts(c);
+        testTapThenDrag(c);
+        testFreePlacement(c);
         testBoxOnDisplayEdge(c);
         testViewportLayoutAndSnap(c);
         testCursorLargeCacheAndInputPacing(c);
@@ -214,51 +217,63 @@ final class InputCursorTests {
         c.check("CURSOR dim > 256 rejected", threw);
     }
 
-    private static void testEdgeReveal(DisplayCodecTests.Checker c) {
-        EdgeReveal r = new EdgeReveal(3, 40, 96, 48);
-        r.onPointer(500, 4, false, 1000, 0L);
-        c.checkEq("reveal: below the edge nothing is pending", -1L, r.nextTickIn(0L));
-        r.onPointer(500, 0, false, 1000, 10L);
-        c.checkEq("reveal: waits the dwell time", EdgeReveal.DWELL_MS, r.nextTickIn(10L));
-        r.onPointer(505, 0, false, 1000, 60L);
-        c.checkEq("reveal: sliding does not restart the wait", EdgeReveal.DWELL_MS - 50L, r.nextTickIn(60L));
-        c.check("reveal: not before the dwell time", !r.tick(159L) && !r.isRevealed());
-        c.check("reveal: after the dwell time", r.tick(160L) && r.isRevealed());
-        c.checkEq("reveal: pointer in the middle of the menu cell", 505 - 24, r.boxX());
+    private static void testSystemShortcuts(DisplayCodecTests.Checker c) {
+        int alt = 0x12, ctrl = 0x3000, shift = 0x41, meta = 0x30000;
+        c.check("system: Alt+Tab", SystemShortcuts.isTaken(61, alt) && SystemShortcuts.isTaken(61, alt | shift));
+        c.check("system: Tab alone stays", !SystemShortcuts.isTaken(61, 0) && !SystemShortcuts.isTaken(61, shift));
+        c.check("system: Windows key", SystemShortcuts.isTaken(117, 0) && SystemShortcuts.isTaken(118, 0));
+        c.check("system: Windows key with a letter", SystemShortcuts.isTaken(32, meta));
+        c.check("system: Alt+F4, Alt+Esc, Ctrl+Esc, Ctrl+Alt+Del", SystemShortcuts.isTaken(134, alt)
+                && SystemShortcuts.isTaken(111, alt) && SystemShortcuts.isTaken(111, ctrl)
+                && SystemShortcuts.isTaken(112, alt | ctrl));
+        c.check("system: Ctrl+Space", SystemShortcuts.isTaken(62, ctrl));
+        c.check("system: Print Screen", SystemShortcuts.isTaken(120, 0));
+        c.check("system: typing stays with the input method", !SystemShortcuts.isTaken(29, 0)
+                && !SystemShortcuts.isTaken(29, shift) && !SystemShortcuts.isTaken(62, shift)
+                && !SystemShortcuts.isTaken(31, ctrl) && !SystemShortcuts.isTaken(57, alt));
+        c.check("system: Home, Back, volume and power stay", !SystemShortcuts.isTaken(3, 0)
+                && !SystemShortcuts.isTaken(4, 0) && !SystemShortcuts.isTaken(24, 0) && !SystemShortcuts.isTaken(26, 0));
+    }
 
-        r.onPointer(560, 0, false, 1000, 200L);
-        c.checkEq("reveal: box stays while the pointer is on it", -1L, r.nextTickIn(200L));
-        r.onPointer(800, 0, false, 1000, 300L);
-        c.check("reveal: follows along the edge", r.tick(450L));
-        c.checkEq("reveal: new place", 776, r.boxX());
-        r.onPointer(999, 0, false, 1000, 500L);
-        r.tick(650L);
-        c.checkEq("reveal: kept inside on the right", 904, r.boxX());
-        r.onPointer(2, 0, false, 1000, 700L);
-        r.tick(850L);
-        c.checkEq("reveal: kept inside on the left", 0, r.boxX());
+    private static void testTapThenDrag(DisplayCodecTests.Checker c) {
+        TapThenDrag t = new TapThenDrag();
+        c.check("tap-drag: first press pans", !t.onDown(1000L));
+        t.onUp(true, 1100L);
+        c.check("tap-drag: a drag is not a tap", !t.onDown(1200L));
+        t.onUp(false, 1250L);
+        c.check("tap-drag: second press moves", t.onDown(1250L + TapThenDrag.TAP_MS));
+        t.onUp(true, 2000L);
+        c.check("tap-drag: only once", !t.onDown(2100L));
+        t.onUp(false, 2150L);
+        c.check("tap-drag: too slow for a double tap", !t.onDown(2151L + TapThenDrag.TAP_MS));
+        t.onUp(false, 2600L);
+        t.onDown(2700L);
+        c.check("tap-drag: not armed before the second tap ends", !t.isArmed(2700L));
+        t.onUp(false, 2750L);
+        c.check("tap-drag: armed after a double tap", t.isArmed(2750L));
+        c.check("tap-drag: a later press moves", t.onDown(2750L + TapThenDrag.ARMED_MS));
+        t.onUp(false, 6000L);
+        c.check("tap-drag: armed time ends", !t.isArmed(9001L) && !t.onDown(9001L));
+        t.onUp(false, 9050L);
+        t.cancel();
+        c.check("tap-drag: cancel forgets the tap", !t.onDown(9100L));
+    }
 
-        r.onPointer(60, 80, false, 1000, 900L);
-        c.checkEq("reveal: near the box it stays", -1L, r.nextTickIn(900L));
-        r.onPointer(500, 400, false, 1000, 1000L);
-        r.onPointer(500, 410, false, 1000, 1800L);
-        c.check("reveal: stays a while after leaving", !r.tick(2499L) && r.isRevealed());
-        r.onPointer(60, 30, false, 1000, 2499L);
-        c.checkEq("reveal: coming back cancels the return", -1L, r.nextTickIn(2499L));
-        r.onPointer(500, 400, false, 1000, 3000L);
-        c.check("reveal: returns to the saved place", r.tick(4500L) && !r.isRevealed());
-
-        r.onPointer(500, 0, true, 1000, 5000L);
-        c.checkEq("reveal: not while a button is held", -1L, r.nextTickIn(5000L));
-        r.onPointer(500, 0, false, 1000, 5100L);
-        r.onPress();
-        c.check("reveal: not after a press", !r.tick(9000L) && !r.isRevealed());
-
-        r.onPointerLeft(500, 45, 40, 1000, 9100L);
-        c.checkEq("reveal: leaving below the bar is not the edge", -1L, r.nextTickIn(9100L));
-        r.onPointerLeft(500, 38, 40, 1000, 9200L);
-        c.check("reveal: leaving onto a system bar is the edge", r.tick(9350L) && r.isRevealed());
-        c.checkEq("reveal: at the place where it left", 476, r.boxX());
+    private static void testFreePlacement(DisplayCodecTests.Checker c) {
+        ViewportMath.RectI area = new ViewportMath.RectI(100, 50, 1100, 650);
+        int[] at = new int[2];
+        int[] saved = new int[2];
+        ViewportMath.placeInArea(0, 1000, area, 48, 48, at);
+        c.checkEq("place in area left", 100, at[0]);
+        c.checkEq("place in area bottom", 602, at[1]);
+        ViewportMath.positionInArea(576, 326, area, 48, 48, saved);
+        c.checkEq("position in area x", 500, saved[0]);
+        c.checkEq("position in area y", 500, saved[1]);
+        ViewportMath.positionInArea(-40, 9000, area, 48, 48, saved);
+        c.checkEq("position clamped x", 0, saved[0]);
+        c.checkEq("position clamped y", 1000, saved[1]);
+        ViewportMath.placeInArea(1000, 1000, new ViewportMath.RectI(0, 0, 30, 20), 48, 48, at);
+        c.check("area smaller than the button", at[0] == 0 && at[1] == 0);
     }
 
     private static void testBoxOnDisplayEdge(DisplayCodecTests.Checker c) {
