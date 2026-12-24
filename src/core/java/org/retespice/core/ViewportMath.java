@@ -147,7 +147,7 @@ public final class ViewportMath {
     /** Shorter side below which a guest desktop is hard to use. */
     public static final int FIT_MIN_SIDE = 600;
 
-    /** The guest size for Fit: the area itself, or the same shape enlarged when the area is very small. */
+    /** The guest size for Auto: the area itself, or the same shape enlarged when the area is very small. */
     public static SizeI fitGuestSize(SizeI area) {
         int side = Math.min(area.width, area.height);
         if (side >= FIT_MIN_SIDE) return area;
@@ -217,7 +217,7 @@ public final class ViewportMath {
                 contentH = guestH * fitScale * z;
             }
         } else {
-            /* "fit" */
+            /* "fit" or "auto_resize" */
             float fitScale = Math.min((float) availW / guestW, (float) availH / guestH);
             contentW = guestW * fitScale;
             contentH = guestH * fitScale;

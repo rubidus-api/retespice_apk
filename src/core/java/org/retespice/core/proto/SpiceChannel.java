@@ -101,6 +101,10 @@ public final class SpiceChannel implements Closeable {
     private final OutputStream out;
     private final int maxMsgBytes;
     private final Object writeLock = new Object();
+    private final Object codecLock = new Object();
+    private byte[] heldVideoCodecs;  /* guarded by codecLock */
+    private boolean displayStarted;  /* guarded by codecLock */
+    private volatile long videoCodecsSentNanos;
     private final byte[] rxHdrBuf = new byte[SpiceProto.FULL_HEADER_SIZE];
     private final byte[] txHdrBuf = new byte[SpiceProto.FULL_HEADER_SIZE];
 
@@ -541,6 +545,14 @@ public final class SpiceChannel implements Closeable {
                 writeMsg(SpiceProto.MSGC_ACK, null);
             }
         }
+        if (!displayStarted && channelType == SpiceProto.CH_DISPLAY
+                && outHdr.type >= SpiceProto.MSG_DISPLAY_MODE) {
+            synchronized (codecLock) {
+                displayStarted = true;
+                if (heldVideoCodecs != null) writeVideoCodecs(heldVideoCodecs);
+                heldVideoCodecs = null;
+            }
+        }
         return body;
     }
 
@@ -737,6 +749,11 @@ public final class SpiceChannel implements Closeable {
         writeMsg(SpiceProto.MSGC_DISPLAY_STREAM_REPORT, report);
     }
 
+    /**
+     * Held back until the first message of the display channel itself has come. spice-server
+     * 0.15 and 0.16 can crash, and the VM with it, when the preference arrives while they still
+     * set up a new client and a video is already playing.
+     */
     public void sendPreferredVideoCodecs(byte[] codecs) throws IOException {
         if (codecs == null || codecs.length == 0 || codecs.length > 255) {
             throw new IllegalArgumentException("invalid video codecs array");
@@ -744,7 +761,21 @@ public final class SpiceChannel implements Closeable {
         byte[] buf = new byte[codecs.length + 1];
         buf[0] = (byte) codecs.length;
         System.arraycopy(codecs, 0, buf, 1, codecs.length);
+        synchronized (codecLock) {
+            if (displayStarted) writeVideoCodecs(buf);
+            else heldVideoCodecs = buf;
+        }
+    }
+
+    private void writeVideoCodecs(byte[] buf) throws IOException {
         writeMsg(SpiceProto.MSGC_DISPLAY_PREFERRED_VIDEO_CODEC_TYPE, buf);
+        videoCodecsSentNanos = System.nanoTime();
+    }
+
+    /** False while a stream may still be one that the server chose without the codec preference. */
+    public boolean videoCodecsApplied() {
+        long sent = videoCodecsSentNanos;
+        return sent != 0L && System.nanoTime() - sent > 1000000000L;
     }
 
     private byte[] readExact(int len) throws IOException {

@@ -92,17 +92,19 @@ public final class E2eSpiceServer {
                 | (1L << SpiceProto.COMMON_CAP_AUTH_SPICE)
                 | (1L << SpiceProto.COMMON_CAP_MINI_HEADER);
 
-        byte[] reply = new byte[16 + 178 + 4];
+        byte[] reply = new byte[16 + 178 + 8];
         SpiceProto.putU32LE(reply, 0, SpiceProto.MAGIC);
         SpiceProto.putU32LE(reply, 4, SpiceProto.VERSION_MAJOR);
         SpiceProto.putU32LE(reply, 8, SpiceProto.VERSION_MINOR);
-        SpiceProto.putU32LE(reply, 12, 178 + 4);
+        SpiceProto.putU32LE(reply, 12, 178 + 8);
         SpiceProto.putU32LE(reply, 16, SpiceProto.LINK_ERR_OK);
         System.arraycopy(spki162, 0, reply, 20, 162);
         SpiceProto.putU32LE(reply, 182, 1);
-        SpiceProto.putU32LE(reply, 186, 0);
+        SpiceProto.putU32LE(reply, 186, 1);
         SpiceProto.putU32LE(reply, 190, 178);
         SpiceProto.putU32LE(reply, 194, srvCommonCaps);
+        SpiceProto.putU32LE(reply, 198, chType == SpiceProto.CH_DISPLAY
+                ? 1L << SpiceProto.DISPLAY_CAP_PREF_VIDEO_CODEC_TYPE : 0L);
         out.write(reply);
         out.flush();
 
@@ -203,7 +205,14 @@ public final class E2eSpiceServer {
                     System.out.println(r);
                     System.out.flush();
                 }
+                if (hdr[0] == SpiceProto.MSGC_DISPLAY_PREFERRED_VIDEO_CODEC_TYPE) {
+                    System.out.println("[E2E] codec preference, " + (body[0] & 0xFF) + " codecs");
+                    System.out.flush();
+                }
                 if (hdr[0] == SpiceProto.MSGC_DISPLAY_INIT) {
+                    Thread.sleep(500L); // the real server is still setting up here (R3.9)
+                    System.out.println("[E2E] display starts, early client bytes=" + in.available());
+                    System.out.flush();
                     asleep = sleepMode != null;
                     if ("black".equals(sleepMode)) renderBlack(out, 1280, 720);
                     else if (!asleep) renderDesktop(out, 1280, 720);

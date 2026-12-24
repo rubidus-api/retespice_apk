@@ -946,7 +946,7 @@ public class ViewerActivity extends Activity implements
             floatingBox.setKeyboardActive(curVis);
         }
         if (!curVis && zoom <= 1.01f
-                && "fit".equals(session.settings.scaleMode)) {
+                && ("fit".equals(session.settings.scaleMode) || "auto_resize".equals(session.settings.scaleMode))) {
             panY = 0f;
         }
         positionHudViews();
@@ -1192,7 +1192,7 @@ public class ViewerActivity extends Activity implements
             }
             @Override public void onSetScaleMode(String mode) {
                 session.settings.scaleMode = mode;
-                if ("fit".equals(mode)) {
+                if ("auto_resize".equals(mode)) {
                     session.settings.forceResolution = false;
                     lastAutoTarget = null;
                 }
@@ -1583,10 +1583,10 @@ public class ViewerActivity extends Activity implements
         });
     }
 
-    /** Fit asks the guest for the size of the area inside the margins, also after a rotation (R5.2). */
+    /** Auto asks the guest for the size of the area inside the margins, also after a rotation (R5.2). */
     private boolean resizesGuest() {
         return session != null && !session.settings.forceResolution
-                && "fit".equals(session.settings.scaleMode);
+                && "auto_resize".equals(session.settings.scaleMode);
     }
 
     private void scheduleAutoResize() {

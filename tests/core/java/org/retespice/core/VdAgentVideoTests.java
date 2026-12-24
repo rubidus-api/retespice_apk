@@ -363,7 +363,7 @@ final class VdAgentVideoTests {
                 main.close();
             }
 
-            // Second connection: Display channel sending PREFERRED_VIDEO_CODEC_TYPE before DISPLAY_INIT
+            // Second connection: Display channel holds PREFERRED_VIDEO_CODEC_TYPE back until SURFACE_CREATE
             int hwMask = VideoNegotiator.bit(SpiceProto.VIDEO_CODEC_H264);
             SpiceChannel disp = new SpiceChannel(
                     SpiceChannel.openTcp("127.0.0.1", srv.port(), 5000),

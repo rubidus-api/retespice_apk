@@ -6,6 +6,20 @@ This project follows Keep a Changelog.
 
 ## [Unreleased]
 
+## [0.1.11] - 2026-12-24
+
+### Added
+
+- The **Auto** display mode is back: the guest resolution follows the area inside the margins, also after a rotation or size change. This is what **Fit** did in 0.1.10. If you used **Auto** before 0.1.10, choose it again in the menu.
+
+### Changed
+
+- **Fit** only scales the picture again and leaves the guest resolution alone. A fixed resolution is released with **Auto**, not with **Fit**.
+
+### Fixed
+
+- Connecting while a video was playing in the guest could crash the SPICE server (0.15 and 0.16) and the VM with it. ReteSpice now sends its video codec preference only after the server has set up the display.
+
 ## [0.1.10] - 2026-12-24
 
 ### Changed

@@ -1,4 +1,4 @@
-**한국어** | [English](README.md) · [Pages](https://rubidus-api.github.io/retespice_apk/ko/) · [Releases](https://github.com/rubidus-api/retespice_apk/releases) · [APK v0.1.10](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.10/retespice-0.1.10.apk) · [매뉴얼](https://rubidus-api.github.io/retespice_apk/ko/manual/) · [PDF(ko)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.10/retespice-manual-0.1.10-ko.pdf) · [PDF(en)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.10/retespice-manual-0.1.10-en.pdf)
+**한국어** | [English](README.md) · [Pages](https://rubidus-api.github.io/retespice_apk/ko/) · [Releases](https://github.com/rubidus-api/retespice_apk/releases) · [APK v0.1.11](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.11/retespice-0.1.11.apk) · [매뉴얼](https://rubidus-api.github.io/retespice_apk/ko/manual/) · [PDF(ko)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.11/retespice-manual-0.1.11-ko.pdf) · [PDF(en)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.11/retespice-manual-0.1.11-en.pdf)
 
 # ReteSpice
 
@@ -12,7 +12,7 @@ RubraSpice를 참고하여 만든 MIT 라이선스의 경량 순수 Java Android
 
 ## 상태
 
-ReteSpice `v0.1.10`은 화면을 돌려도 게스트 해상도를 여백 안쪽 크기에 맞추고, 플로팅 박스와 메뉴를 디스플레이 가장자리에 붙입니다.
+ReteSpice `v0.1.11`은 동영상 재생 중에 접속할 때 SPICE 서버와 VM이 꺼질 수 있던 문제를 피합니다. **Auto** 모드는 게스트 해상도를 화면에 맞추고, **Fit**은 그림 크기만 맞춥니다.
 
 ## 주요 기능
 
@@ -43,7 +43,7 @@ JDK 및 Android SDK CLI 도구만으로 빌드합니다(Gradle, AndroidX, GMS, N
 sh scripts/test.sh                 # 순수 Java 단위·코덱·루프백·소크 테스트
 sh scripts/build.sh                # 2-pass javac, api-check (minSdk 9 / Android 2.3), 단일 dex 디버그 APK
 sh scripts/build.sh --unsigned     # 재현성 검증용 미서명 APK 빌드
-sh scripts/emulator.sh <avd-name> dist/retespice-0.1.10-debug.apk
+sh scripts/emulator.sh <avd-name> dist/retespice-0.1.11-debug.apk
 ```
 
 ## 게스트 설정 안내

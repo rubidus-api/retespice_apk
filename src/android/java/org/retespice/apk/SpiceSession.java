@@ -1589,7 +1589,10 @@ final class SpiceSession implements Closeable {
     }
 
     private void checkVideoNegotiation(int codec, int errs) {
-        if (codec != lastJudgedStreamCodec) {
+        // A stream that was playing at connect does not show yet which codec the server chose for us.
+        boolean chosen = displayCh.videoCodecsApplied()
+                || (displayCh.channelCaps() & (1L << SpiceProto.DISPLAY_CAP_PREF_VIDEO_CODEC_TYPE)) == 0L;
+        if (chosen && codec != lastJudgedStreamCodec) {
             lastJudgedStreamCodec = codec;
             VideoNegotiator.Verdict v = VideoNegotiator.judgeStream(codec, videoPreferredFirst);
             videoVerdict = v;

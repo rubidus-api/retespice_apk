@@ -236,17 +236,17 @@ final class InputCursorTests {
                 && !SystemShortcuts.isTaken(4, 0) && !SystemShortcuts.isTaken(24, 0) && !SystemShortcuts.isTaken(26, 0));
     }
 
-    /** Fit inside margins: the guest gets the size of the area, and the picture leaves no bars. */
+    /** Auto inside margins: the guest gets the size of the area, and the picture leaves no bars. */
     private static void testFitFillsMargins(DisplayCodecTests.Checker c) {
         ViewportMath.Insets margins = new ViewportMath.Insets(30, 60, 30, 78);
         int[][] windows = { { 1920, 1080 }, { 1080, 1920 }, { 1366, 768 } };
         for (int[] w : windows) {
             ViewportMath.RectI safe = ViewportMath.computeSafeViewport(w[0], w[1], margins);
             ViewportMath.SizeI want = ViewportMath.computeAutoResizeTarget(w[0], w[1], margins, null);
-            c.check("fit: request is the area inside the margins " + w[0], want.width == w[0] - 60 && want.height == w[1] - 138);
+            c.check("auto: request is the area inside the margins " + w[0], want.width == w[0] - 60 && want.height == w[1] - 138);
             ViewportMath.RectI dst = ViewportMath.computeViewerLayout(
-                    "fit", safe, want.width & ~7, want.height & ~7, 1f, 0f, 0f).dstRect;
-            c.check("fit: a size rounded by the guest still fills the area " + w[0], dst.left == safe.left
+                    "auto_resize", safe, want.width & ~7, want.height & ~7, 1f, 0f, 0f).dstRect;
+            c.check("auto: a size rounded by the guest still fills the area " + w[0], dst.left == safe.left
                     && dst.top == safe.top && dst.right == safe.right && dst.bottom == safe.bottom);
         }
         ViewportMath.RectI safe = ViewportMath.computeSafeViewport(1920, 1080, margins);
@@ -254,13 +254,13 @@ final class InputCursorTests {
         c.check("fit: a guest that keeps its size keeps its shape", dst.height() == safe.height()
                 && Math.abs(dst.width() - safe.height() * 4 / 3) <= 1);
         ViewportMath.SizeI small = ViewportMath.fitGuestSize(new ViewportMath.SizeI(320, 480));
-        c.check("fit: a very small display gets a usable desktop of its shape", small.width == 600 && small.height == 900);
+        c.check("auto: a very small display gets a usable desktop of its shape", small.width == 600 && small.height == 900);
         ViewportMath.SizeI same = ViewportMath.fitGuestSize(new ViewportMath.SizeI(974, 1678));
-        c.check("fit: other displays get their exact size", same.width == 974 && same.height == 1678);
+        c.check("auto: other displays get their exact size", same.width == 974 && same.height == 1678);
         org.retespice.core.config.GlobalSettings s = new org.retespice.core.config.GlobalSettings();
         s.scaleMode = "auto_resize";
         s.normalize();
-        c.check("fit: the old auto mode becomes fit", "fit".equals(s.scaleMode));
+        c.check("auto: the saved mode is kept", "auto_resize".equals(s.scaleMode));
     }
 
     private static void testTapThenDrag(DisplayCodecTests.Checker c) {

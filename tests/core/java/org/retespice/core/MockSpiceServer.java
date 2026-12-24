@@ -390,15 +390,20 @@ final class MockSpiceServer implements AutoCloseable {
     }
 
     private void handleDisplayClient(InputStream in, OutputStream out) throws Exception {
-        if (expectPrefVideoCodecs) {
-            byte[] pref = readMsgBody(in, sendMiniHeader, SpiceProto.MSGC_DISPLAY_PREFERRED_VIDEO_CODEC_TYPE);
-            if (pref.length >= 1) {
-                int cnt = pref[0] & 0xFF;
-                lastPrefVideoCodecs = Arrays.copyOfRange(pref, 1, Math.min(pref.length, 1 + cnt));
-            }
-        }
         int[] initMsg = readMsg(in, sendMiniHeader);
         gotDisplayInit = (initMsg[0] == SpiceProto.MSGC_DISPLAY_INIT);
+        if (expectPrefVideoCodecs) {
+            // spice-server can crash on a codec preference that comes before it has set up the
+            // display. A message common to all channels does not mean that it has.
+            byte[] ack = new byte[8];
+            SpiceProto.putU32LE(ack, 0, 1);
+            SpiceProto.putU32LE(ack, 4, 1000);
+            writeMsg(out, sendMiniHeader, SpiceProto.MSG_SET_ACK, ack);
+            for (int i = 0; i < 20; i++) {
+                Thread.sleep(10L);
+                if (in.available() > 0) throw new IOException("client message before the display was set up");
+            }
+        }
 
         // SURFACE_CREATE primary 16x12
         byte[] sc = new byte[20];
@@ -407,6 +412,13 @@ final class MockSpiceServer implements AutoCloseable {
         SpiceProto.putU32LE(sc, 12, SpiceProto.SURFACE_FMT_32_xRGB);
         SpiceProto.putU32LE(sc, 16, SpiceProto.SURFACE_FLAG_PRIMARY);
         writeMsg(out, sendMiniHeader, SpiceProto.MSG_DISPLAY_SURFACE_CREATE, sc);
+        if (expectPrefVideoCodecs) {
+            byte[] pref = readMsgBody(in, sendMiniHeader, SpiceProto.MSGC_DISPLAY_PREFERRED_VIDEO_CODEC_TYPE);
+            if (pref.length >= 1) {
+                int cnt = pref[0] & 0xFF;
+                lastPrefVideoCodecs = Arrays.copyOfRange(pref, 1, Math.min(pref.length, 1 + cnt));
+            }
+        }
 
         // DRAW_FILL 0x00123456 across 16x12
         byte[] fill = new byte[41];

@@ -125,6 +125,7 @@ final class ViewerMenuOverlay extends FrameLayout {
 
         FlowLayout disp = section(act, pal, panel, R.string.menu_section_display);
         addScale(disp, pal, st, "fit", R.string.scale_fit, actions);
+        addScale(disp, pal, st, "auto_resize", R.string.scale_auto, actions);
         addScale(disp, pal, st, "1:1", R.string.scale_one_to_one, actions);
         addScale(disp, pal, st, "stretch", R.string.scale_stretch, actions);
         addScale(disp, pal, st, "integer", R.string.scale_integer, actions);

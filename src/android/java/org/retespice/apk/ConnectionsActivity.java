@@ -1325,7 +1325,7 @@ public class ConnectionsActivity extends Activity {
                             if (oi > 0) orderSb.append('>');
                             orderSb.append(VideoNegotiator.codecName(order[oi] & 0xFF));
                         }
-                        logRing.append("[Video] Sent preferred codecs: " + orderSb.toString());
+                        logRing.append("[Video] Preferred codecs, sent once the display starts: " + orderSb.toString());
                     } else {
                         logRing.append("[Video] Server does not advertise PREF_VIDEO_CODEC_TYPE");
                     }
