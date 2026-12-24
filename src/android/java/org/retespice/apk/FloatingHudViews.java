@@ -61,12 +61,8 @@ final class FloatingHudViews {
                 if (isKeyboard && keyboardActive) {
                     paint.setStyle(Paint.Style.FILL);
                     paint.setColor(withAlpha(pal.accent, Math.min(255, alpha255 + 70)));
-                    int pad = insetPx;
-                    if (vertical) {
-                        c.drawRect(pad, 0, w - pad, h - pad, paint);
-                    } else {
-                        c.drawRect(0, pad, w - pad, h - pad, paint);
-                    }
+                    c.drawRect(vertical ? inset("left") : 0, vertical ? 0 : inset("top"),
+                            w - inset("right"), h - inset("bottom"), paint);
                 }
 
                 int fgColor = (isKeyboard && keyboardActive) ? pal.accentFg : pal.fg;
@@ -75,8 +71,8 @@ final class FloatingHudViews {
                 paint.setColor(withAlpha(fgColor, Math.min(255, alpha255 + 65)));
 
                 float cx = w * 0.5f;
-                float cy = h * 0.5f;
-                float span = Math.min(w, h) - insetPx * 2f;
+                float cy = (h + barPx) * 0.5f;
+                float span = Math.min(w, h - barPx) - insetPx * 2f;
 
                 if (!isKeyboard) {
                     // Crisp 3-line menu glyph (≡)
@@ -130,6 +126,8 @@ final class FloatingHudViews {
         private final int strokePx;
         private final int dragSlopPx;
         private int alpha255 = 140; /* ~55% idle */
+        private String edge = "top";
+        private int barPx;
         private boolean vertical;
         private boolean keyboardActive;
         private float downRawX, downRawY, lastRawX, lastRawY;
@@ -153,7 +151,27 @@ final class FloatingHudViews {
             addView(kbCell, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         }
 
-        void setVertical(boolean vert) {
+        /** The frame touches the display on the side the box is attached to. */
+        private int inset(String side) { return side.equals(edge) ? strokePx / 2 : insetPx; }
+
+        void setEdge(String newEdge) {
+            if (newEdge.equals(edge)) return;
+            this.edge = newEdge;
+            setVertical("left".equals(newEdge) || "right".equals(newEdge));
+            invalidate();
+            menuCell.invalidate();
+            kbCell.invalidate();
+        }
+
+        /** Height at the top that a system bar may cover; the glyphs are drawn below it. */
+        void setBarPx(int px) {
+            if (px == barPx) return;
+            this.barPx = px;
+            menuCell.invalidate();
+            kbCell.invalidate();
+        }
+
+        private void setVertical(boolean vert) {
             if (this.vertical == vert) return;
             this.vertical = vert;
             setOrientation(vert ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
@@ -235,10 +253,10 @@ final class FloatingHudViews {
         protected void onDraw(Canvas c) {
             int w = getWidth();
             int h = getHeight();
-            int l = insetPx;
-            int t = insetPx;
-            int r = w - insetPx;
-            int b = h - insetPx;
+            int l = inset("left");
+            int t = inset("top");
+            int r = w - inset("right");
+            int b = h - inset("bottom");
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(withAlpha(pal.bg2, alpha255));
             c.drawRect(l, t, r, b, paint);
@@ -249,10 +267,10 @@ final class FloatingHudViews {
             super.dispatchDraw(c);
             int w = getWidth();
             int h = getHeight();
-            int l = insetPx;
-            int t = insetPx;
-            int r = w - insetPx;
-            int b = h - insetPx;
+            int l = inset("left");
+            int t = inset("top");
+            int r = w - inset("right");
+            int b = h - inset("bottom");
 
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(Math.max(1f, strokePx / 2f));

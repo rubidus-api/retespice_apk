@@ -6,6 +6,21 @@ This project follows Keep a Changelog.
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-12-24
+
+### Added
+
+- Save the password of a connection on the device and connect with a PIN of 6 to 19 digits. Each connection has its own PIN and a hardware-backed key. Available for TLS connections and for plaintext connections to private IP addresses, on Android 8.0 or later.
+- Rest a mouse, touchpad or stylus pointer on the top edge of the screen and the Floating Box moves to it, on Samsung DeX and any other device. Its buttons stay below the system bar that Android shows to the pointer there. It returns to its own place after the pointer leaves.
+
+### Changed
+
+- The Floating Box touches the display edge, whatever the margins of the guest screen are, also beside a display cutout.
+
+### Fixed
+
+- Mouse clicks and movement on the Floating Box, the other floating controls and the full-screen menu no longer also reach the guest.
+
 ## [0.1.7] - 2026-12-23
 
 ### Added

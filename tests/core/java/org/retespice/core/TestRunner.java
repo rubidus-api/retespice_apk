@@ -86,6 +86,16 @@ public final class TestRunner {
             @Override public void checkEq(String name, Object e, Object a) { TestRunner.checkEq(name, e, a); }
         });
 
+        /* Password vault */
+        final org.retespice.core.vault.VaultTests.Checker vc = new org.retespice.core.vault.VaultTests.Checker() {
+            @Override public void check(String name, boolean cond) { TestRunner.check(name, cond); }
+            @Override public void checkEq(String name, Object e, Object a) { TestRunner.checkEq(name, e, a); }
+        };
+        org.retespice.core.vault.VaultTests.runAll(vc);
+        List<X509Cert> certs = PemCerts.parsePemCertificates(
+                java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("src/android/res/raw/trusted_roots.pem")));
+        org.retespice.core.vault.VaultTests.binding(vc, certs.get(0), certs.get(1));
+
         System.out.println("TestRunner: " + passed + " passed, " + failed + " failed");
         if (failed > 0) {
             System.exit(1);
@@ -93,7 +103,7 @@ public final class TestRunner {
     }
 
     private static void testVersion() {
-        checkEq("Version.displayTitle", "ReteSpice 0.1.7", Version.displayTitle());
+        checkEq("Version.displayTitle", "ReteSpice 0.1.8", Version.displayTitle());
     }
 
     private static void testThemeMode() {

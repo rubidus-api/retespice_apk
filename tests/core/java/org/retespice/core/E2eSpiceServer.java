@@ -490,6 +490,9 @@ public final class E2eSpiceServer {
             if (hdr[0] == SpiceProto.MSGC_INPUTS_KEY_DOWN && body.length >= 4) {
                 System.out.println("[E2E] KEY_DOWN=0x" + Integer.toHexString(SpiceProto.getI32LE(body, 0)));
                 System.out.flush();
+            } else if (hdr[0] == SpiceProto.MSGC_INPUTS_MOUSE_PRESS) {
+                System.out.println("[E2E] MOUSE_PRESS=" + body[0]);
+                System.out.flush();
             } else if (hdr[0] == SpiceProto.MSGC_INPUTS_KEY_UP && body.length >= 4) {
                 System.out.println("[E2E] KEY_UP=0x" + Integer.toHexString(SpiceProto.getI32LE(body, 0)));
                 System.out.flush();

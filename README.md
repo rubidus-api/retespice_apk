@@ -1,4 +1,4 @@
-[한국어](README.ko.md) | **English** · [Pages](https://rubidus-api.github.io/retespice_apk/) · [Releases](https://github.com/rubidus-api/retespice_apk/releases) · [APK v0.1.7](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.7/retespice-0.1.7.apk) · [Manual](https://rubidus-api.github.io/retespice_apk/en/manual/) · [PDF(en)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.7/retespice-manual-0.1.7-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.7/retespice-manual-0.1.7-ko.pdf)
+[한국어](README.ko.md) | **English** · [Pages](https://rubidus-api.github.io/retespice_apk/) · [Releases](https://github.com/rubidus-api/retespice_apk/releases) · [APK v0.1.8](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.8/retespice-0.1.8.apk) · [Manual](https://rubidus-api.github.io/retespice_apk/en/manual/) · [PDF(en)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.8/retespice-manual-0.1.8-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.8/retespice-manual-0.1.8-ko.pdf)
 
 # ReteSpice
 
@@ -12,12 +12,12 @@ A lightweight, pure-Java SPICE client for Android under the MIT license, inspire
 
 ## Status
 
-ReteSpice `v0.1.7` wakes a sleeping guest display on connect, lets you reorder saved connections, accepts up to 64 video streams, and adds an experimental setting that helps the server adapt video to slow links.
+ReteSpice `v0.1.8` can save the password of a connection behind a PIN, and brings the Floating Box to a mouse pointer on the top edge of the screen, for Samsung DeX and external mice.
 
 ## Features
 
 - **Pure-Java SPICE v2.2 Core (`src/core/`, zero `android.*`)**: Main, Display, Inputs, Cursor, `vdagent`, Audio Playback, Audio Record, and WebDAV channels; unified `MSG_LIST` handling; checked surface validation; `SET_ACK`/`ACK`/`PING`/`PONG` framing.
-- **Security-First Transport**: verified TLS 1.3/1.2 by default via pure-Java TLS (`org.reteget.core.tls`, read-only vendor copy), custom CA PEM loading, SHA-256 certificate pinning (unknown/changed certificate prompts), explicit plaintext opt-in with no silent fallback, 1024-bit RSA-OAEP-SHA1 ticket encryption, TLS-only SASL `PLAIN`, and zero password storage or logging.
+- **Security-First Transport**: verified TLS 1.3/1.2 by default via pure-Java TLS (`org.reteget.core.tls`, read-only vendor copy), custom CA PEM loading, SHA-256 certificate pinning (unknown/changed certificate prompts), explicit plaintext opt-in with no silent fallback, 1024-bit RSA-OAEP-SHA1 ticket encryption, TLS-only SASL `PLAIN`, no password logging, and optional PIN-protected password saving with a hardware-backed key (Android 8.0+).
 - **Image & Video Codecs**: pure-Java `BITMAP` (all 10 formats), `LZ_RGB`, `LZ_PLT`, `GLZ`, `ZLIB_GLZ_RGB`, `LZ4`, and `QUIC`; JPEG/MJPEG via `BitmapFactory`; hardware/software `MediaCodec` H.264/VP9/VP8/HEVC decoding (API 16+ / Android 4.1+) with capability probing, `MULTI_CODEC`, server GStreamer verdict logging, and 3-failure auto-drop back to MJPEG.
 - **Mobile-First & Samsung DeX UI**: `document` light/dark palette (follows system theme by default with manual light/dark lock), full-viewport Direct Touch or Touchpad (relative cursor) mode, draggable edge-snapping Floating Box (`[≡]`) that always accepts direct finger touch, full-screen menu overlay (`Ctrl+Alt+M` / `Alt+F10`), RDP-style Floating Pan button (`[✥]`), menu-triggered Zoom Control Mode, Quick Keys bar, soft keyboard (IME) exclusion, S Pen hover/side button, physical mouse (+ API 26+ / Android 8.0+ `requestPointerCapture`), and XT Set 1 hardware keyboard (including Hangul/Hanja keys).
 - **Independent DeX & Form-Factor Margins**: per-form-factor (`phone_portrait`, `phone_landscape`, `tablet`, `dex_external`) composable `autoInsets`, `immersive`, and `extraGuard` (`top/bottom/left/right` dp) with live preview shading and post-margin `MONITORS_CONFIG` auto-resize.
@@ -43,7 +43,7 @@ Requires JDK and Android SDK command-line tools only (no Gradle, no AndroidX, no
 sh scripts/test.sh                 # Pure-Java unit, codec, loopback & soak tests
 sh scripts/build.sh                # Two-pass javac, api-check (minSdk 9 / Android 2.3), single-dex debug APK
 sh scripts/build.sh --unsigned     # Deterministic unsigned APK for reproducibility verification
-sh scripts/emulator.sh <avd-name> dist/retespice-0.1.7-debug.apk
+sh scripts/emulator.sh <avd-name> dist/retespice-0.1.8-debug.apk
 ```
 
 ## Guest Setup

@@ -30,7 +30,7 @@ sh scripts/build.sh --release
 
 ## Configuration File (`retespice.ini`)
 
-Profiles and global settings are stored in app-private internal storage as `retespice.ini`. When you save a change, ReteSpice updates only modified keys in place while preserving comments, blank lines, unknown keys (including WireGuard keys imported from RubraSpice), and line endings. Passwords and authentication tickets are never persisted.
+Profiles and global settings are stored in app-private internal storage as `retespice.ini`. When you save a change, ReteSpice updates only modified keys in place while preserving comments, blank lines, unknown keys (including WireGuard keys imported from RubraSpice), and line endings. This file never contains passwords or authentication tickets. A password you choose to save is kept encrypted in a separate folder that is left out of backups.
 
 Example profile entry:
 

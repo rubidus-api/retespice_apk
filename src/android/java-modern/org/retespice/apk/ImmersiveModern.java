@@ -7,6 +7,7 @@ import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.view.WindowManager;
 
 /**
  * Modern immersive system-bar controller compiled against android-34.
@@ -21,6 +22,19 @@ public final class ImmersiveModern {
         if (act == null) return;
         Window win = act.getWindow();
         if (win == null) return;
+
+        if (Build.VERSION.SDK_INT >= 28) {
+            // The window reaches the display edge beside a cutout; the viewer keeps the guest
+            // screen and menus out of the cutout with InsetsModern.readCutoutInsets.
+            WindowManager.LayoutParams lp = win.getAttributes();
+            int mode = immersive
+                    ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
+            if (lp.layoutInDisplayCutoutMode != mode) {
+                lp.layoutInDisplayCutoutMode = mode;
+                win.setAttributes(lp);
+            }
+        }
 
         if (Build.VERSION.SDK_INT >= 30) {
             win.setDecorFitsSystemWindows(!immersive);

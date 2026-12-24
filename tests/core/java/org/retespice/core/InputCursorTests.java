@@ -25,6 +25,8 @@ final class InputCursorTests {
         testInputTracker(c);
         testInputsEncodersAndState(c);
         testCursorAllFormatsAndCache(c);
+        testEdgeReveal(c);
+        testBoxOnDisplayEdge(c);
         testViewportLayoutAndSnap(c);
         testCursorLargeCacheAndInputPacing(c);
         testEvdevHangulAndImeTextBridge(c);
@@ -210,6 +212,68 @@ final class InputCursorTests {
             threw = true;
         }
         c.check("CURSOR dim > 256 rejected", threw);
+    }
+
+    private static void testEdgeReveal(DisplayCodecTests.Checker c) {
+        EdgeReveal r = new EdgeReveal(3, 40, 96, 48);
+        r.onPointer(500, 4, false, 1000, 0L);
+        c.checkEq("reveal: below the edge nothing is pending", -1L, r.nextTickIn(0L));
+        r.onPointer(500, 0, false, 1000, 10L);
+        c.checkEq("reveal: waits the dwell time", EdgeReveal.DWELL_MS, r.nextTickIn(10L));
+        r.onPointer(505, 0, false, 1000, 60L);
+        c.checkEq("reveal: sliding does not restart the wait", EdgeReveal.DWELL_MS - 50L, r.nextTickIn(60L));
+        c.check("reveal: not before the dwell time", !r.tick(159L) && !r.isRevealed());
+        c.check("reveal: after the dwell time", r.tick(160L) && r.isRevealed());
+        c.checkEq("reveal: pointer in the middle of the menu cell", 505 - 24, r.boxX());
+
+        r.onPointer(560, 0, false, 1000, 200L);
+        c.checkEq("reveal: box stays while the pointer is on it", -1L, r.nextTickIn(200L));
+        r.onPointer(800, 0, false, 1000, 300L);
+        c.check("reveal: follows along the edge", r.tick(450L));
+        c.checkEq("reveal: new place", 776, r.boxX());
+        r.onPointer(999, 0, false, 1000, 500L);
+        r.tick(650L);
+        c.checkEq("reveal: kept inside on the right", 904, r.boxX());
+        r.onPointer(2, 0, false, 1000, 700L);
+        r.tick(850L);
+        c.checkEq("reveal: kept inside on the left", 0, r.boxX());
+
+        r.onPointer(60, 80, false, 1000, 900L);
+        c.checkEq("reveal: near the box it stays", -1L, r.nextTickIn(900L));
+        r.onPointer(500, 400, false, 1000, 1000L);
+        r.onPointer(500, 410, false, 1000, 1800L);
+        c.check("reveal: stays a while after leaving", !r.tick(2499L) && r.isRevealed());
+        r.onPointer(60, 30, false, 1000, 2499L);
+        c.checkEq("reveal: coming back cancels the return", -1L, r.nextTickIn(2499L));
+        r.onPointer(500, 400, false, 1000, 3000L);
+        c.check("reveal: returns to the saved place", r.tick(4500L) && !r.isRevealed());
+
+        r.onPointer(500, 0, true, 1000, 5000L);
+        c.checkEq("reveal: not while a button is held", -1L, r.nextTickIn(5000L));
+        r.onPointer(500, 0, false, 1000, 5100L);
+        r.onPress();
+        c.check("reveal: not after a press", !r.tick(9000L) && !r.isRevealed());
+
+        r.onPointerLeft(500, 45, 40, 1000, 9100L);
+        c.checkEq("reveal: leaving below the bar is not the edge", -1L, r.nextTickIn(9100L));
+        r.onPointerLeft(500, 38, 40, 1000, 9200L);
+        c.check("reveal: leaving onto a system bar is the edge", r.tick(9350L) && r.isRevealed());
+        c.checkEq("reveal: at the place where it left", 476, r.boxX());
+    }
+
+    private static void testBoxOnDisplayEdge(DisplayCodecTests.Checker c) {
+        // Guard bands move the guest screen, never the box.
+        ViewportMath.RectI display = new ViewportMath.RectI(0, 0, 1000, 600);
+        int[] xy = new int[2];
+        ViewportMath.placeFloatingBox("top", 900, display, 96, 48, 0, xy);
+        c.checkEq("box top flush", 0, xy[1]);
+        ViewportMath.placeFloatingBox("bottom", 1000, display, 96, 48, 0, xy);
+        c.checkEq("box bottom flush", 552, xy[1]);
+        c.checkEq("box bottom right corner", 904, xy[0]);
+        ViewportMath.placeFloatingBox("left", 500, display, 48, 96, 0, xy);
+        c.checkEq("box left flush", 0, xy[0]);
+        ViewportMath.placeFloatingBox("right", 500, display, 48, 96, 0, xy);
+        c.checkEq("box right flush", 952, xy[0]);
     }
 
     private static void testViewportLayoutAndSnap(DisplayCodecTests.Checker c) {

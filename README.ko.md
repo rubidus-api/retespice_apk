@@ -1,4 +1,4 @@
-**한국어** | [English](README.md) · [Pages](https://rubidus-api.github.io/retespice_apk/ko/) · [Releases](https://github.com/rubidus-api/retespice_apk/releases) · [APK v0.1.7](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.7/retespice-0.1.7.apk) · [매뉴얼](https://rubidus-api.github.io/retespice_apk/ko/manual/) · [PDF(ko)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.7/retespice-manual-0.1.7-ko.pdf) · [PDF(en)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.7/retespice-manual-0.1.7-en.pdf)
+**한국어** | [English](README.md) · [Pages](https://rubidus-api.github.io/retespice_apk/ko/) · [Releases](https://github.com/rubidus-api/retespice_apk/releases) · [APK v0.1.8](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.8/retespice-0.1.8.apk) · [매뉴얼](https://rubidus-api.github.io/retespice_apk/ko/manual/) · [PDF(ko)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.8/retespice-manual-0.1.8-ko.pdf) · [PDF(en)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.8/retespice-manual-0.1.8-en.pdf)
 
 # ReteSpice
 
@@ -12,12 +12,12 @@ RubraSpice를 참고하여 만든 MIT 라이선스의 경량 순수 Java Android
 
 ## 상태
 
-ReteSpice `v0.1.7`은 접속할 때 꺼져 있는 게스트 화면을 깨우고, 저장된 접속의 순서를 바꿀 수 있으며, 비디오 스트림을 64개까지 받습니다. 느린 회선에서 서버가 영상을 조절하도록 돕는 실험적 설정도 추가했습니다.
+ReteSpice `v0.1.8`은 접속 암호를 PIN으로 보호해 저장할 수 있습니다. 삼성 DeX나 외부 마우스를 쓸 때는 포인터를 화면 위쪽 경계선에 대면 플로팅 박스가 그 자리로 옵니다.
 
 ## 주요 기능
 
 - **순수 Java SPICE v2.2 코어 (`src/core/`, `android.*` 없음)**: Main, Display, Inputs, Cursor, `vdagent`, Audio Playback, Audio Record, WebDAV 7개 채널 지원, 통합 `MSG_LIST` 처리, 서피스 검증, `SET_ACK`/`ACK`/`PING`/`PONG` 프레이밍.
-- **보안 우선 전송**: 순수 Java TLS(`org.reteget.core.tls`, 읽기 전용 벤더)를 통한 TLS 1.3/1.2 기본 검증, 사용자 지정 CA PEM 로드, SHA-256 인증서 피닝(미확인/변경 시 프롬프트), 명시적 평문 옵트인(조용한 폴백 없음), 1024-bit RSA-OAEP-SHA1 티켓 암호화, TLS 전용 SASL `PLAIN`, 비밀번호 미저장·미로그.
+- **보안 우선 전송**: 순수 Java TLS(`org.reteget.core.tls`, 읽기 전용 벤더)를 통한 TLS 1.3/1.2 기본 검증, 사용자 지정 CA PEM 로드, SHA-256 인증서 피닝(미확인/변경 시 프롬프트), 명시적 평문 옵트인(조용한 폴백 없음), 1024-bit RSA-OAEP-SHA1 티켓 암호화, TLS 전용 SASL `PLAIN`, 비밀번호 로그 기록 없음, 하드웨어 키와 PIN으로 보호하는 선택형 암호 저장(Android 8.0 이상).
 - **이미지 및 비디오 코덱**: 순수 Java `BITMAP`(10종 포맷), `LZ_RGB`, `LZ_PLT`, `GLZ`, `ZLIB_GLZ_RGB`, `LZ4`, `QUIC`; `BitmapFactory` JPEG/MJPEG; Android `MediaCodec` H.264/VP9/VP8/HEVC(API 16+ / Android 4.1+, 기능 탐색, `MULTI_CODEC`, GStreamer 판정 로그, 0프레임 3회 오류 시 MJPEG 자동 폴백).
 - **모바일·삼성 DeX UX**: `document` 라이트/다크 테마(시스템 자동 추종 + 수동 고정 옵션), 전체 화면 직접 터치 / 터치패드(상대 커서) 선택, 터치패드 모드에서도 항상 직접 터치로 동작하는 드래그 스냅 플로팅 박스(`[≡]`), 전체 화면 메뉴 오버레이(`Ctrl+Alt+M` / `Alt+F10`), RDP 스타일 플로팅 이동 버튼(`[✥]`), 메뉴 진입 확대 조절 모드, 퀵키 바, 소프트 키보드(IME) 영역 입력 제외, S Pen 호버/사이드 버튼, 물리 마우스(API 26+ / Android 8.0+ 포인터 캡처), XT Set 1 하드웨어 키보드(한영/한자 포함).
 - **독립 DeX·폼팩터 여백 가드**: `phone_portrait`, `phone_landscape`, `tablet`, `dex_external` 별로 `autoInsets`, `immersive`, `extraGuard`(상/하/좌/우 dp)를 독립적으로 조합하고 실시간 미리보기 음영 및 여백 차감 후 `MONITORS_CONFIG` 자동 리사이즈 수행.
@@ -43,7 +43,7 @@ JDK 및 Android SDK CLI 도구만으로 빌드합니다(Gradle, AndroidX, GMS, N
 sh scripts/test.sh                 # 순수 Java 단위·코덱·루프백·소크 테스트
 sh scripts/build.sh                # 2-pass javac, api-check (minSdk 9 / Android 2.3), 단일 dex 디버그 APK
 sh scripts/build.sh --unsigned     # 재현성 검증용 미서명 APK 빌드
-sh scripts/emulator.sh <avd-name> dist/retespice-0.1.7-debug.apk
+sh scripts/emulator.sh <avd-name> dist/retespice-0.1.8-debug.apk
 ```
 
 ## 게스트 설정 안내

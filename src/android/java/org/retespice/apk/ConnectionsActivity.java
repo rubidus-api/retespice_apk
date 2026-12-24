@@ -55,6 +55,10 @@ import org.retespice.core.proto.PemCerts;
 import org.retespice.core.proto.SpiceChannel;
 import org.retespice.core.proto.SpiceProto;
 import org.retespice.core.proto.SpiceTls;
+import org.retespice.core.vault.DeviceKeys;
+import org.retespice.core.vault.VaultPolicy;
+import org.retespice.core.vault.VaultRecord;
+import org.retespice.core.vault.VaultStore;
 import org.retespice.core.video.VideoNegotiator;
 
 /**
@@ -92,12 +96,20 @@ public class ConnectionsActivity extends Activity {
     private boolean caPickerTargetWide;
     private EditText activeCaField;
 
+    /** Null where the device cannot keep passwords (below API 26). */
+    private VaultStore vault;
+    private boolean vaultProbed;
+    private AlertDialog secretDialog;
+    /** Changes when the activity leaves the screen; work started before that must not connect. */
+    private int visit;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         loadBundledRoots();
         loadConfig();
         loadPins();
+        vault = VaultKeys.store(this);
         logRing.append(Version.displayTitle() + " started (Android " + Build.VERSION.RELEASE + " API " + Build.VERSION.SDK_INT + ")");
         buildUi();
     }
@@ -106,6 +118,16 @@ public class ConnectionsActivity extends Activity {
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         buildUi();
+    }
+
+    @Override
+    protected void onStop() {
+        visit++;
+        if (secretDialog != null) {
+            secretDialog.dismiss();
+            secretDialog = null;
+        }
+        super.onStop();
     }
 
     private File iniFile() {
@@ -162,10 +184,10 @@ public class ConnectionsActivity extends Activity {
         }
     }
 
-    private void saveConfig() {
+    private boolean saveConfig() {
         if (iniLoadFailed) {
             toast(getString(R.string.toast_ini_protected));
-            return;
+            return false;
         }
         try {
             String updated = originalIniText.length() == 0
@@ -174,10 +196,23 @@ public class ConnectionsActivity extends Activity {
             writeFileUtf8(iniFile(), updated);
             originalIniText = updated;
             droppedKept.clear();
+            return true;
         } catch (Exception e) {
             logRing.append("INI save failed: " + e.getMessage());
             toast(getString(R.string.toast_save_failed_fmt, e.getMessage()));
+            return false;
         }
+    }
+
+    /** After an edit that reached the disk: drops saved passwords whose connection is gone or changed its server. */
+    private void saveEditedProfiles(Profile renamedFrom, Profile renamedTo) {
+        if (!saveConfig() || vault == null) return;
+        try {
+            if (renamedFrom != null) vault.rename(renamedFrom, renamedTo);
+        } catch (IOException e) {
+            logRing.append("Vault rename failed: " + e.getMessage());
+        }
+        if (vault.prune(profiles) > 0) toast(getString(R.string.toast_vault_dropped));
     }
 
     private void loadPins() {
@@ -379,7 +414,7 @@ public class ConnectionsActivity extends Activity {
         btnSave.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 Profile p = readWideDraft();
-                if (p != null) upsertProfile(p);
+                if (p != null) upsertProfile(p, null);
             }
         });
         addWithMargin(btns, btnConnect, 0, 0, UiTheme.dp(this, 6), 0);
@@ -447,6 +482,7 @@ public class ConnectionsActivity extends Activity {
             info.addView(UiTheme.makeLabel(this, pal, p.name, false, 15, true));
             String modeTag = p.useTls ? getString(R.string.tag_tls) : getString(R.string.tag_plain);
             if (p.hasWireGuardTunnel()) modeTag += " · " + getString(R.string.tag_wg_unsupported);
+            if (vault != null && vault.find(p) != null) modeTag += " · " + getString(R.string.tag_saved_password);
             TextView sub = UiTheme.makeLabel(this, pal, p.host + ":" + p.port + " · " + modeTag, false, 12, false);
             if (!p.useTls) sub.setTextColor(pal.danger);
             info.addView(sub);
@@ -582,19 +618,21 @@ public class ConnectionsActivity extends Activity {
                         }
                         if (existing != null && !existing.name.equals(np.name)) {
                             profiles.remove(existing);
+                            upsertProfile(np, existing);
+                            return;
                         }
-                        upsertProfile(np);
+                        upsertProfile(np, null);
                     }
                 })
                 .show();
     }
 
-    private void upsertProfile(Profile np) {
+    private void upsertProfile(Profile np, Profile renamedFrom) {
         for (int i = 0; i < profiles.size(); i++) {
             if (profiles.get(i).name.equalsIgnoreCase(np.name)) {
                 profiles.set(i, np);
                 selectedName = np.name;
-                saveConfig();
+                saveEditedProfiles(renamedFrom, np);
                 buildUi();
                 toast(getString(R.string.toast_saved_fmt, np.name));
                 return;
@@ -606,7 +644,7 @@ public class ConnectionsActivity extends Activity {
         }
         profiles.add(np);
         selectedName = np.name;
-        saveConfig();
+        saveEditedProfiles(renamedFrom, np);
         buildUi();
         toast(getString(R.string.toast_saved_fmt, np.name));
     }
@@ -679,7 +717,7 @@ public class ConnectionsActivity extends Activity {
         }
         Profile dup = src.copy();
         dup.name = copyName;
-        upsertProfile(dup);
+        upsertProfile(dup, null);
     }
 
     private void confirmDeleteProfile(final Profile p) {
@@ -693,7 +731,7 @@ public class ConnectionsActivity extends Activity {
                         if (p.name.equals(selectedName)) {
                             selectedName = profiles.isEmpty() ? null : profiles.get(0).name;
                         }
-                        saveConfig();
+                        saveEditedProfiles(null, null);
                         buildUi();
                     }
                 })
@@ -771,7 +809,7 @@ public class ConnectionsActivity extends Activity {
             if (originalIniText.length() == 0) {
                 originalIniText = text;
             }
-            saveConfig();
+            saveEditedProfiles(null, null);
             buildUi();
             logRing.append("Imported " + added + " profile(s) from INI");
             toast(getString(R.string.toast_imported_fmt, added));
@@ -844,7 +882,243 @@ public class ConnectionsActivity extends Activity {
         showAuthDialog(p);
     }
 
-    private void showAuthDialog(final Profile p) {
+    private void showAuthDialog(Profile chosen) {
+        Profile p = chosen.copy();
+        VaultRecord saved = vault == null ? null : vault.find(p);
+        if (saved != null) showPinDialog(p, saved, null); else showPasswordDialog(p);
+    }
+
+    private String describe(Profile p) {
+        return p.name + "\n" + p.host + ":" + p.port + " · "
+                + getString(p.useTls ? R.string.auth_tls_badge : R.string.auth_plain_badge);
+    }
+
+    private void showPinDialog(final Profile p, final VaultRecord saved, String problem) {
+        LinearLayout manage = new LinearLayout(this);
+        Button change = UiTheme.makeButton(this, pal, getString(R.string.btn_change_pin), 0);
+        Button forget = UiTheme.makeButton(this, pal, getString(R.string.btn_forget_password), 2);
+        manage.addView(change, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        addWithMargin(manage, forget, UiTheme.dp(this, 4), 0, 0, 0);
+        final AlertDialog dlg = PinDialog.show(this, pal, getString(R.string.dlg_pin_title), describe(p), problem,
+                getString(R.string.btn_connect), getString(R.string.btn_type_password), new Runnable() {
+                    @Override public void run() { showPasswordDialog(p); }
+                }, manage, new PinDialog.Listener() {
+                    @Override public void onPin(char[] pin) { openSaved(p, saved, pin, false); }
+                    @Override public void onCancel() {}
+                });
+        secretDialog = dlg;
+        change.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                dlg.dismiss();
+                askCurrentPin(p, saved);
+            }
+        });
+        forget.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                dlg.dismiss();
+                new AlertDialog.Builder(ConnectionsActivity.this)
+                        .setTitle(R.string.btn_forget_password)
+                        .setMessage(getString(R.string.dlg_forget_msg_fmt, p.name))
+                        .setNegativeButton(R.string.btn_cancel, null)
+                        .setPositiveButton(R.string.btn_delete, new DialogInterface.OnClickListener() {
+                            @Override public void onClick(DialogInterface d, int w) {
+                                vault.delete(p);
+                                rebuildKeepingDraft();
+                            }
+                        })
+                        .show();
+            }
+        });
+    }
+
+    private void askCurrentPin(final Profile p, final VaultRecord saved) {
+        secretDialog = PinDialog.show(this, pal, getString(R.string.dlg_pin_current_title), describe(p), null,
+                getString(R.string.btn_ok), null, null, null, new PinDialog.Listener() {
+                    @Override public void onPin(char[] pin) { openSaved(p, saved, pin, true); }
+                    @Override public void onCancel() {}
+                });
+    }
+
+    /** Opens the saved password off the UI thread, then connects or, for a PIN change, asks for the new PIN. */
+    private void openSaved(final Profile p, final VaultRecord saved, final char[] pin, final boolean changePin) {
+        final ProgressDialog pd = ProgressDialog.show(this, null, getString(R.string.pin_checking), true, false);
+        final int started = visit;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                VaultRecord.Secret opened = null;
+                Exception failure = null;
+                long t0 = System.nanoTime();
+                try {
+                    opened = vault.open(pin, p, System.currentTimeMillis());
+                } catch (Exception e) {
+                    failure = e;
+                } finally {
+                    Arrays.fill(pin, '\0');
+                }
+                logRing.append("PIN check took " + (System.nanoTime() - t0) / 1000000L + " ms");
+                final VaultRecord.Secret secret = opened;
+                final Exception ex = failure;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        dismissQuietly(pd);
+                        if (started != visit || isFinishing()) {
+                            if (secret != null) secret.wipe();
+                        } else if (secret == null) {
+                            showOpenFailure(p, saved, ex);
+                        } else if (changePin) {
+                            askNewPin(p, null, false, new NewPin() {
+                                @Override public void onPin(char[] fresh) { changePin(p, saved, secret, fresh); }
+                                @Override public void onSkip() { secret.wipe(); }
+                                @Override public void onCancel() { secret.wipe(); }
+                            });
+                        } else {
+                            startLinkWorker(p, secret.username, secret.password, null, saved);
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void showOpenFailure(final Profile p, VaultRecord saved, Exception ex) {
+        if (ex instanceof VaultRecord.WrongPinException) {
+            long wait = vault.waitMs(p, System.currentTimeMillis());
+            showPinDialog(p, saved, wait > 0L ? waitText(wait) : getString(R.string.pin_wrong));
+        } else if (ex instanceof VaultStore.DelayException) {
+            showPinDialog(p, saved, waitText(((VaultStore.DelayException) ex).waitMs));
+        } else {
+            boolean lost = ex instanceof DeviceKeys.KeyLostException;
+            logRing.append("Saved password not opened: " + ex.getClass().getSimpleName());
+            offerTyping(p, getString(lost ? R.string.vault_key_lost : R.string.vault_open_failed));
+        }
+    }
+
+    private String waitText(long ms) {
+        return getString(R.string.pin_wait_fmt, (int) ((ms + 999L) / 1000L));
+    }
+
+    private void offerTyping(final Profile p, String why) {
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.dlg_saved_unusable_title)
+                .setMessage(why)
+                .setNegativeButton(R.string.btn_cancel, null)
+                .setPositiveButton(R.string.btn_type_password, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) { showPasswordDialog(p); }
+                })
+                .show();
+    }
+
+    private void changePin(final Profile p, final VaultRecord saved, final VaultRecord.Secret secret, final char[] fresh) {
+        final ProgressDialog pd = ProgressDialog.show(this, null, getString(R.string.pin_checking), true, false);
+        new Thread(new Runnable() {
+            @Override public void run() {
+                boolean done = false;
+                try {
+                    vault.save(fresh, p, saved.fingerprint, secret.username, secret.password);
+                    done = true;
+                } catch (Exception e) {
+                    logRing.append("PIN change failed: " + e.getClass().getSimpleName());
+                } finally {
+                    Arrays.fill(fresh, '\0');
+                    secret.wipe();
+                }
+                final int msg = done ? R.string.toast_pin_changed : R.string.toast_password_not_saved;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        dismissQuietly(pd);
+                        toast(getString(msg));
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private interface NewPin {
+        void onPin(char[] pin);
+        void onSkip();
+        void onCancel();
+    }
+
+    /** Asks for a new PIN twice. */
+    private void askNewPin(final Profile p, String problem, final boolean canSkip, final NewPin then) {
+        String msg = describe(p) + "\n\n" + getString(R.string.pin_new_msg)
+                + (p.useTls ? "" : "\n\n" + getString(R.string.pin_plain_warning));
+        final Runnable skip = new Runnable() {
+            @Override public void run() { then.onSkip(); }
+        };
+        final String skipLabel = canSkip ? getString(R.string.btn_connect_without_saving) : null;
+        secretDialog = PinDialog.show(this, pal, getString(R.string.dlg_pin_new_title), msg, problem,
+                getString(R.string.btn_next), skipLabel, skip, null, new PinDialog.Listener() {
+                    @Override public void onPin(final char[] first) {
+                        secretDialog = PinDialog.show(ConnectionsActivity.this, pal,
+                                getString(R.string.dlg_pin_repeat_title), describe(p), null,
+                                getString(R.string.btn_ok), null, null, null, new PinDialog.Listener() {
+                                    @Override public void onPin(char[] second) {
+                                        boolean same = Arrays.equals(first, second);
+                                        Arrays.fill(second, '\0');
+                                        if (same) {
+                                            then.onPin(first);
+                                        } else {
+                                            Arrays.fill(first, '\0');
+                                            askNewPin(p, getString(R.string.pin_mismatch), canSkip, then);
+                                        }
+                                    }
+                                    @Override public void onCancel() {
+                                        Arrays.fill(first, '\0');
+                                        then.onCancel();
+                                    }
+                                });
+                    }
+                    @Override public void onCancel() { then.onCancel(); }
+                });
+    }
+
+    /** The checkbox that saves the typed password, or a line that says why this connection has none. */
+    private CheckBox addSaveOption(LinearLayout box, Profile p) {
+        if (vault == null) return null;
+        Profile listed = findProfile(p.name);
+        boolean isListed = listed != null && listed.host.equalsIgnoreCase(p.host)
+                && listed.port == p.port && listed.useTls == p.useTls;
+        if (!VaultPolicy.canStore(p) || !isListed) {
+            box.addView(UiTheme.makeLabel(this, pal, getString(VaultPolicy.canStore(p)
+                    ? R.string.save_needs_profile : R.string.save_needs_tls), true, 12, false), matchWrap(0, 0));
+            return null;
+        }
+        final CheckBox chk = new CheckBox(this);
+        chk.setText(vault.find(p) == null ? R.string.chk_save_password : R.string.chk_replace_password);
+        chk.setTextColor(pal.fg);
+        chk.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (!chk.isChecked()) return;
+                if (!VaultKeysModern.hasScreenLock(ConnectionsActivity.this)) {
+                    chk.setChecked(false);
+                    toast(getString(R.string.save_needs_screen_lock));
+                    return;
+                }
+                if (vaultProbed) return;
+                chk.setEnabled(false);
+                new Thread(new Runnable() {
+                    @Override public void run() {
+                        final boolean ok = VaultKeys.deviceCanProtect();
+                        runOnUiThread(new Runnable() {
+                            @Override public void run() {
+                                vaultProbed = ok;
+                                chk.setEnabled(true);
+                                if (!ok) {
+                                    chk.setChecked(false);
+                                    toast(getString(R.string.save_needs_hardware));
+                                }
+                            }
+                        });
+                    }
+                }).start();
+            }
+        });
+        box.addView(chk, matchWrap(0, 0));
+        return chk;
+    }
+
+    private void showPasswordDialog(final Profile p) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setBackgroundColor(pal.bg);
@@ -873,6 +1147,7 @@ public class ConnectionsActivity extends Activity {
         });
         box.addView(chkSasl, matchWrap(0, UiTheme.dp(this, 4)));
         box.addView(edtUser, matchWrap(0, 0));
+        final CheckBox chkSave = addSaveOption(box, p);
 
         new AlertDialog.Builder(this)
                 .setTitle(getString(R.string.dlg_auth_title_fmt, p.name))
@@ -886,13 +1161,39 @@ public class ConnectionsActivity extends Activity {
                         edtPw.setText("");
                         String user = (chkSasl.isChecked() && p.useTls)
                                 ? edtUser.getText().toString().trim() : "";
-                        startLinkWorker(p, user, pw);
+                        if (chkSave != null && chkSave.isChecked() && vaultProbed && len > 0) {
+                            askPinThenConnect(p, user, pw);
+                        } else {
+                            if (chkSave != null && chkSave.isChecked()) toast(getString(R.string.toast_password_not_saved));
+                            startLinkWorker(p, user, pw, null, null);
+                        }
                     }
                 })
                 .show();
     }
 
-    private void startLinkWorker(final Profile p, final String username, final char[] pwChars) {
+    private void askPinThenConnect(final Profile p, final String user, final char[] pw) {
+        askNewPin(p, null, true, new NewPin() {
+            @Override public void onPin(char[] pin) { startLinkWorker(p, user, pw, pin, null); }
+            @Override public void onSkip() { startLinkWorker(p, user, pw, null, null); }
+            @Override public void onCancel() { Arrays.fill(pw, '\0'); }
+        });
+    }
+
+    /** An optional channel may fail, but not because another server answered. */
+    private static void stopIfOtherServer(Exception ex) throws Exception {
+        if (SpiceTls.isCertBindingFailure(ex)) throw ex;
+    }
+
+    /**
+     * Owns pwChars and savePin and clears both.
+     * @param savePin saves the password under this PIN once every channel is in; null does not save
+     * @param saved   the record the password came from, or null when it was typed
+     */
+    private void startLinkWorker(final Profile p, final String username, final char[] pwChars,
+                                 final char[] savePin, final VaultRecord saved) {
+        final SpiceTls.CertBinding certs = !p.useTls || savePin == null && saved == null ? null
+                : new SpiceTls.CertBinding(saved == null ? null : saved.fingerprint);
         final ProgressDialog pd = ProgressDialog.show(
                 this,
                 getString(R.string.dlg_connecting_title),
@@ -916,7 +1217,7 @@ public class ConnectionsActivity extends Activity {
                     String pin = p.useTls ? pinStore.get(p.host, p.port) : null;
                     SpiceChannel.SpiceTransport mainTr = p.useTls
                             ? SpiceTls.connectTransport(p.host, p.port, 8000,
-                                    SpiceTls.createPolicy(anchors, null, pin, true))
+                                    SpiceTls.bind(SpiceTls.createPolicy(anchors, null, pin, true), certs))
                             : SpiceChannel.openTcp(p.host, p.port, 8000);
 
                     mainCh = new SpiceChannel(mainTr, SpiceProto.defaultMaxMsgBytes(SpiceProto.CH_MAIN));
@@ -967,7 +1268,7 @@ public class ConnectionsActivity extends Activity {
 
                     SpiceChannel.SpiceTransport dispTr = p.useTls
                             ? SpiceTls.connectTransport(p.host, p.port, 8000,
-                                    SpiceTls.createPolicy(anchors, null, pin, true))
+                                    SpiceTls.bind(SpiceTls.createPolicy(anchors, null, pin, true), certs))
                             : SpiceChannel.openTcp(p.host, p.port, 8000);
                     dispCh = new SpiceChannel(dispTr, SpiceProto.defaultMaxMsgBytes(SpiceProto.CH_DISPLAY));
                     SpiceChannel.HandshakeOptions dispOpts = new SpiceChannel.HandshakeOptions();
@@ -1012,7 +1313,7 @@ public class ConnectionsActivity extends Activity {
                         try {
                             SpiceChannel.SpiceTransport inTr = p.useTls
                                     ? SpiceTls.connectTransport(p.host, p.port, 8000,
-                                            SpiceTls.createPolicy(anchors, null, pin, false))
+                                            SpiceTls.bind(SpiceTls.createPolicy(anchors, null, pin, false), certs))
                                     : SpiceChannel.openTcp(p.host, p.port, 8000);
                             inputsCh = new SpiceChannel(inTr, SpiceProto.defaultMaxMsgBytes(SpiceProto.CH_INPUTS));
                             SpiceChannel.HandshakeOptions inOpts = new SpiceChannel.HandshakeOptions();
@@ -1025,6 +1326,7 @@ public class ConnectionsActivity extends Activity {
                             inputsCh.handshake(inOpts);
                         } catch (Exception ex) {
                             closeQuietly(inputsCh);
+                            stopIfOtherServer(ex);
                             inputsCh = null;
                             logRing.append("Inputs channel skipped: " + ex.getMessage());
                         }
@@ -1034,7 +1336,7 @@ public class ConnectionsActivity extends Activity {
                         try {
                             SpiceChannel.SpiceTransport cuTr = p.useTls
                                     ? SpiceTls.connectTransport(p.host, p.port, 8000,
-                                            SpiceTls.createPolicy(anchors, null, pin, false))
+                                            SpiceTls.bind(SpiceTls.createPolicy(anchors, null, pin, false), certs))
                                     : SpiceChannel.openTcp(p.host, p.port, 8000);
                             cursorCh = new SpiceChannel(cuTr, SpiceProto.defaultMaxMsgBytes(SpiceProto.CH_CURSOR));
                             SpiceChannel.HandshakeOptions cuOpts = new SpiceChannel.HandshakeOptions();
@@ -1047,6 +1349,7 @@ public class ConnectionsActivity extends Activity {
                             cursorCh.handshake(cuOpts);
                         } catch (Exception ex) {
                             closeQuietly(cursorCh);
+                            stopIfOtherServer(ex);
                             cursorCh = null;
                             logRing.append("Cursor channel skipped: " + ex.getMessage());
                         }
@@ -1062,7 +1365,7 @@ public class ConnectionsActivity extends Activity {
                             }
                             SpiceChannel.SpiceTransport pbTr = p.useTls
                                     ? SpiceTls.connectTransport(p.host, p.port, 8000,
-                                            SpiceTls.createPolicy(anchors, null, pin, false))
+                                            SpiceTls.bind(SpiceTls.createPolicy(anchors, null, pin, false), certs))
                                     : SpiceChannel.openTcp(p.host, p.port, 8000);
                             playbackCh = new SpiceChannel(pbTr, SpiceProto.defaultMaxMsgBytes(SpiceProto.CH_PLAYBACK));
                             SpiceChannel.HandshakeOptions pbOpts = new SpiceChannel.HandshakeOptions();
@@ -1076,6 +1379,7 @@ public class ConnectionsActivity extends Activity {
                             playbackCh.handshake(pbOpts);
                         } catch (Exception ex) {
                             closeQuietly(playbackCh);
+                            stopIfOtherServer(ex);
                             playbackCh = null;
                             logRing.append("Playback channel skipped: " + ex.getMessage());
                         }
@@ -1088,7 +1392,7 @@ public class ConnectionsActivity extends Activity {
                         try {
                             SpiceChannel.SpiceTransport rcTr = p.useTls
                                     ? SpiceTls.connectTransport(p.host, p.port, 8000,
-                                            SpiceTls.createPolicy(anchors, null, pin, false))
+                                            SpiceTls.bind(SpiceTls.createPolicy(anchors, null, pin, false), certs))
                                     : SpiceChannel.openTcp(p.host, p.port, 8000);
                             recordCh = new SpiceChannel(rcTr, SpiceProto.defaultMaxMsgBytes(SpiceProto.CH_RECORD));
                             SpiceChannel.HandshakeOptions rcOpts = new SpiceChannel.HandshakeOptions();
@@ -1102,6 +1406,7 @@ public class ConnectionsActivity extends Activity {
                             recordCh.handshake(rcOpts);
                         } catch (Exception ex) {
                             closeQuietly(recordCh);
+                            stopIfOtherServer(ex);
                             recordCh = null;
                             logRing.append("Record channel skipped: " + ex.getMessage());
                         }
@@ -1117,7 +1422,7 @@ public class ConnectionsActivity extends Activity {
                             if (!sharedDir.exists()) sharedDir.mkdirs();
                             SpiceChannel.SpiceTransport wdTr = p.useTls
                                     ? SpiceTls.connectTransport(p.host, p.port, 8000,
-                                            SpiceTls.createPolicy(anchors, null, pin, false))
+                                            SpiceTls.bind(SpiceTls.createPolicy(anchors, null, pin, false), certs))
                                     : SpiceChannel.openTcp(p.host, p.port, 8000);
                             webdavCh = new SpiceChannel(wdTr, SpiceProto.defaultMaxMsgBytes(SpiceProto.CH_WEBDAV));
                             SpiceChannel.HandshakeOptions wdOpts = new SpiceChannel.HandshakeOptions();
@@ -1130,9 +1435,26 @@ public class ConnectionsActivity extends Activity {
                             webdavCh.handshake(wdOpts);
                         } catch (Exception ex) {
                             closeQuietly(webdavCh);
+                            stopIfOtherServer(ex);
                             webdavCh = null;
                             logRing.append("WebDAV channel skipped: " + ex.getMessage());
                         }
+                    }
+                    if (savePin != null) {
+                        boolean kept = false;
+                        try {
+                            vault.save(savePin, p, certs == null ? "" : certs.fingerprint(), username, pwChars);
+                            kept = true;
+                        } catch (Exception ex) {
+                            logRing.append("Password not saved: " + ex.getClass().getSimpleName());
+                        }
+                        final int note = kept ? R.string.toast_password_saved : R.string.toast_password_not_saved;
+                        runOnUiThread(new Runnable() {
+                            @Override public void run() {
+                                toast(getString(note));
+                                rebuildKeepingDraft();
+                            }
+                        });
                     }
                     Arrays.fill(pwChars, '\0');
 
@@ -1179,14 +1501,25 @@ public class ConnectionsActivity extends Activity {
                     });
                 } catch (final Exception ex) {
                     final SpiceTls.PinRequiredException pinEx = SpiceTls.findPinException(ex);
+                    if (saved != null && (pinEx != null || SpiceTls.isCertBindingFailure(ex))) {
+                        logRing.append("Saved password withheld: certificate of " + p.host + ":" + p.port + " changed");
+                        runOnUiThread(new Runnable() {
+                            @Override public void run() {
+                                dismissQuietly(pd);
+                                if (!isFinishing()) offerTyping(p, getString(R.string.vault_cert_changed));
+                            }
+                        });
+                        return;
+                    }
                     if (pinEx != null) {
+                        final char[] retryPin = savePin == null ? null : savePin.clone();
                         final char[] retryPw = pwChars.clone();
                         Arrays.fill(pwChars, '\0');
                         logRing.append("TLS cert prompt for " + p.host + ":" + p.port + " changed=" + pinEx.changed);
                         runOnUiThread(new Runnable() {
                             @Override public void run() {
                                 dismissQuietly(pd);
-                                showTlsPinDialog(p, username, retryPw, pinEx);
+                                showTlsPinDialog(p, username, retryPw, retryPin, pinEx);
                             }
                         });
                         return;
@@ -1205,6 +1538,7 @@ public class ConnectionsActivity extends Activity {
                     });
                 } finally {
                     Arrays.fill(pwChars, '\0');
+                    if (savePin != null) Arrays.fill(savePin, '\0');
                     if (!handedOff) {
                         closeQuietly(webdavCh);
                         closeQuietly(recordCh);
@@ -1220,7 +1554,8 @@ public class ConnectionsActivity extends Activity {
     }
 
     private void showTlsPinDialog(
-            final Profile p, final String username, final char[] pwChars, final SpiceTls.PinRequiredException pinEx) {
+            final Profile p, final String username, final char[] pwChars, final char[] savePin,
+            final SpiceTls.PinRequiredException pinEx) {
         int titleId = pinEx.changed ? R.string.dlg_pin_changed_title : R.string.dlg_pin_unknown_title;
         String msg = pinEx.changed
                 ? getString(R.string.dlg_pin_changed_msg_fmt, p.host, p.port, pinEx.fingerprint)
@@ -1232,13 +1567,14 @@ public class ConnectionsActivity extends Activity {
                 .setNegativeButton(R.string.btn_cancel, new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int w) {
                         Arrays.fill(pwChars, '\0');
+                        if (savePin != null) Arrays.fill(savePin, '\0');
                     }
                 })
                 .setPositiveButton(R.string.btn_trust_save, new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int w) {
                         pinStore.put(p.host, p.port, pinEx.fingerprint);
                         savePins();
-                        startLinkWorker(p, username, pwChars);
+                        startLinkWorker(p, username, pwChars, savePin, null);
                     }
                 });
         AlertDialog dlg = ab.show();

@@ -73,6 +73,32 @@ public final class InsetsModern {
         out4[3] = b;
     }
 
+    /** Writes the [left, top, right, bottom] insets of the display cutout alone into out4 (API 28+). */
+    public static void readCutoutInsets(View view, int[] out4) {
+        java.util.Arrays.fill(out4, 0);
+        if (Build.VERSION.SDK_INT < 28) return;
+        WindowInsets wi = latestOrRoot(view);
+        DisplayCutout cut = wi == null ? null : wi.getDisplayCutout();
+        if (cut == null) return;
+        out4[0] = cut.getSafeInsetLeft();
+        out4[1] = cut.getSafeInsetTop();
+        out4[2] = cut.getSafeInsetRight();
+        out4[3] = cut.getSafeInsetBottom();
+    }
+
+    /** Writes the insets of system bars that are on screen now into out4 (API 30+, else zero). */
+    public static void readVisibleBarInsets(View view, int[] out4) {
+        java.util.Arrays.fill(out4, 0);
+        if (Build.VERSION.SDK_INT < 30) return;
+        WindowInsets wi = latestOrRoot(view);
+        if (wi == null) return;
+        android.graphics.Insets bars = wi.getInsets(WindowInsets.Type.systemBars());
+        out4[0] = bars.left;
+        out4[1] = bars.top;
+        out4[2] = bars.right;
+        out4[3] = bars.bottom;
+    }
+
     /** Returns bottom height occluded by the soft keyboard (IME) in pixels. */
     public static int readImeBottomInset(View view) {
         if (view == null) return 0;

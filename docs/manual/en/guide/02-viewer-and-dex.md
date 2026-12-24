@@ -19,7 +19,9 @@ In **both** modes:
 
 ## Floating Box and Full-Screen Menu Overlay
 
-The Floating Box has two direct-touch cells: **`[≡]`** (full-screen menu) and **`[⌨]`** (one-tap soft keyboard toggle). Drag it anywhere along the screen edges; it snaps neatly to the nearest edge when released (horizontal on top/bottom edges, vertical on left/right edges) and stays translucent while idle. Tap `[≡]` — or press **`Ctrl+Alt+M`** / **`Alt+F10`** on a hardware keyboard — to open the full-screen menu overlay:
+The Floating Box has two direct-touch cells: **`[≡]`** (full-screen menu) and **`[⌨]`** (one-tap soft keyboard toggle). Drag it anywhere along the screen edges; it snaps neatly to the nearest edge when released (horizontal on top/bottom edges, vertical on left/right edges) and stays translucent while idle. Tap `[≡]` — or press **`Ctrl+Alt+M`** / **`Alt+F10`** on a hardware keyboard — to open the full-screen menu overlay.
+
+The box touches the display edge even when the guest screen has margins. **With a mouse, touchpad or stylus**, on Samsung DeX or any other device, rest the pointer on the **top edge** of the screen: the box moves to the pointer so you can click it. It returns to its own place about 1.5 seconds after the pointer leaves.
 
 ![ReteSpice full-screen menu overlay](../../../../docs/screenshots/viewer-menu.png)
 

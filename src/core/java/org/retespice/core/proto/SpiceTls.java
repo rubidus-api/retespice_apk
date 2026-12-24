@@ -55,6 +55,45 @@ public final class SpiceTls {
         return null;
     }
 
+    /** One server certificate that every channel of a connection must show. */
+    public static final class CertBinding {
+        private String fingerprint;
+
+        /** @param expected the certificate a saved password belongs to, or null to take the first one seen. */
+        public CertBinding(String expected) { fingerprint = expected; }
+
+        public synchronized String fingerprint() { return fingerprint; }
+
+        private synchronized boolean accept(String seen) {
+            if (fingerprint == null) fingerprint = seen;
+            return fingerprint.equals(seen);
+        }
+    }
+
+    public static final class CertBindingException extends CertificateException {
+        CertBindingException() { super("the server certificate is not the one this password was saved for"); }
+    }
+
+    /** Adds the binding to a policy. The base check comes first, so a binding never makes a certificate acceptable. */
+    public static CertificatePolicy bind(final CertificatePolicy base, final CertBinding binding) {
+        if (binding == null) return base;
+        return new CertificatePolicy() {
+            @Override
+            public void check(String host, X509Cert[] chain, X509Certificate[] platformChain)
+                    throws CertificateException {
+                base.check(host, chain, platformChain);
+                if (!binding.accept(CertificatePolicy.fingerprint(chain[0].der))) throw new CertBindingException();
+            }
+        };
+    }
+
+    public static boolean isCertBindingFailure(Throwable t) {
+        for (int i = 0; i < 8 && t != null; i++, t = t.getCause()) {
+            if (t instanceof CertBindingException) return true;
+        }
+        return false;
+    }
+
     private SpiceTls() {}
 
     public static CertificatePolicy createPolicy(

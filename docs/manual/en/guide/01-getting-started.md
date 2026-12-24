@@ -13,7 +13,7 @@ ReteSpice is a standalone, MIT-licensed SPICE v2.2 client for Android written in
 
 ## Installing
 
-Download `retespice-0.1.7.apk` from the [GitHub Releases](https://github.com/rubidus-api/retespice_apk/releases) page, verify its checksum against `SHA256SUMS` if desired, and install it on your device. No separate libraries or services are required.
+Download `retespice-0.1.8.apk` from the [GitHub Releases](https://github.com/rubidus-api/retespice_apk/releases) page, verify its checksum against `SHA256SUMS` if desired, and install it on your device. No separate libraries or services are required.
 
 ## Connections Screen
 
@@ -40,6 +40,22 @@ Security is enabled by default:
 2. **SHA-256 Certificate Pinning**: Unknown or changed server certificates prompt for explicit confirmation before connecting.
 3. **Explicit Plaintext Opt-In**: Plaintext TCP requires unchecking **Verify TLS** explicitly. ReteSpice never silently downgrades a failed TLS connection to plaintext.
 4. **Authentication**: Supports standard SPICE ticket password encryption (1024-bit `RSA-OAEP-SHA1`) and TLS-only SASL `PLAIN`. Passwords are never saved to `retespice.ini` or written to logs, and temporary buffers are wiped after handshake.
+
+### Saving a Password with a PIN
+
+You can enter a short PIN instead of the server password. This needs Android 8.0 or later, a screen lock, and a device that protects keys in hardware.
+
+1. Save the connection, tap **Connect**, type the password and check **Save password on this device with a PIN**.
+2. Choose a PIN of 6 to 19 digits and repeat it. Each connection has its own PIN.
+3. The password is saved once the connection succeeds. From then on, ReteSpice asks for the PIN every time.
+
+The PIN screen also has **Change PIN**, **Delete saved password** and **Type password**.
+
+- Saving works for TLS connections, and for plaintext connections to a private IP address such as `192.168.x.x` or `10.x.x.x`. Plaintext cannot verify the server: on another network, a device with the same address could receive the password.
+- **There is no recovery.** If you forget the PIN, delete the saved password and save it again. The password on the server does not change.
+- After five wrong PINs you must wait 30 seconds, and longer after each further one, up to 15 minutes.
+- The saved password is removed when you delete the connection or change its host, port or TLS setting. If the server certificate changes, the password is not sent; type it and save it again.
+- Saved passwords are not part of `retespice.ini`, exports or backups, and do not move to a new device.
 
 ![ReteSpice Connections screen in light mode](../../../../docs/screenshots/connections-light.png)
 

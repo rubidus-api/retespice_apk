@@ -19,6 +19,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Process;
+import android.os.SystemClock;
 import android.text.InputType;
 import android.util.DisplayMetrics;
 import android.util.SparseIntArray;
@@ -46,6 +47,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import org.retespice.core.AppPalette;
+import org.retespice.core.EdgeReveal;
 import org.retespice.core.ViewportMath;
 import org.retespice.core.config.GlobalSettings;
 import org.retespice.core.cursor.CursorState;
@@ -83,6 +85,7 @@ public class ViewerActivity extends Activity implements
     private TextView composingChip;
     private FloatingHudViews.FloatingBoxView floatingBox;
     private FloatingHudViews.PanButtonView panButton;
+    private EdgeReveal edgeReveal;
     private LinearLayout zoomHud;
     private TextView[] zoomPctHolder = new TextView[1];
     private HorizontalScrollView quickKeysScroll;
@@ -269,6 +272,15 @@ public class ViewerActivity extends Activity implements
         }
     };
 
+    private final Runnable edgeRevealRunnable = new Runnable() {
+        @Override public void run() {
+            if (isFinishing() || menuOverlay != null) return;
+            long now = SystemClock.uptimeMillis();
+            if (edgeReveal.tick(now)) positionHudViews();
+            scheduleEdgeReveal(now);
+        }
+    };
+
     private final Runnable blankCheckRunnable = new Runnable() {
         @Override public void run() {
             blankTimerArmed = false;
@@ -391,6 +403,7 @@ public class ViewerActivity extends Activity implements
         if (panButton != null) panButton.setPalette(pal);
         applyImmersiveForCurrentFormFactor();
         fabPlaced = false;
+        if (edgeReveal != null) edgeReveal.reset();
         imeProbeMaxHeight = 0;
         if (menuOverlay != null) {
             closeMenu();
@@ -468,7 +481,9 @@ public class ViewerActivity extends Activity implements
         GlobalSettings.FormFactorLayout fl = currentLayoutCfg();
         int[] osArr = new int[4];
         if (Build.VERSION.SDK_INT >= 20 && root != null) {
-            InsetsModern.readSystemInsets(root, osArr);
+            // The guest screen stays out of a display cutout even with automatic insets off.
+            if (fl.autoInsets) InsetsModern.readSystemInsets(root, osArr);
+            else osArr = cutoutPx();
         }
         ViewportMath.Insets os = new ViewportMath.Insets(osArr[0], osArr[1], osArr[2], osArr[3]);
         ViewportMath.Insets extra = new ViewportMath.Insets(
@@ -477,7 +492,7 @@ public class ViewerActivity extends Activity implements
                 UiTheme.dp(this, fl.guardRight),
                 UiTheme.dp(this, fl.guardBottom));
         return ViewportMath.computeEffectiveInsets(os,
-                new ViewportMath.BarGuardConfig(fl.autoInsets, fl.immersive, extra));
+                new ViewportMath.BarGuardConfig(true, fl.immersive, extra));
     }
 
     private final class SpiceInputConnection extends BaseInputConnection {
@@ -708,20 +723,17 @@ public class ViewerActivity extends Activity implements
             @Override public void onMenuTap() { openMenu(); }
             @Override public void onKeyboardTap() { toggleSoftKeyboard(); }
             @Override public void onDragMove(int dx, int dy) {
+                edgeReveal.reset();
                 fabXY[0] += dx;
                 fabXY[1] += dy;
                 applyFabMargins();
             }
             @Override public void onDragEnd() {
-                int imeB = imeBottomPx();
-                ViewportMath.RectI hudSafe = ViewportMath.computeSafeViewport(
-                        Math.max(1, root.getWidth()),
-                        Math.max(1, root.getHeight() - imeB),
-                        effectiveInsetsPx());
+                ViewportMath.RectI boxArea = boxAreaPx();
                 int curW = Math.max(fabCellSz, floatingBox.getWidth());
                 int curH = Math.max(fabCellSz, floatingBox.getHeight());
                 ViewportMath.FloatingPlacement fp = ViewportMath.snapFloatingBox(
-                        fabXY[0] + curW / 2, fabXY[1] + curH / 2, hudSafe, curW, curH);
+                        fabXY[0] + curW / 2, fabXY[1] + curH / 2, boxArea, curW, curH);
                 GlobalSettings.FormFactorLayout fl = currentLayoutCfg();
                 fl.floatingEdge = fp.edge;
                 fl.floatingPos = fp.posPermille;
@@ -729,6 +741,20 @@ public class ViewerActivity extends Activity implements
                 positionHudViews();
             }
         });
+        edgeReveal = new EdgeReveal(Math.max(2, UiTheme.dp(this, 3)), UiTheme.dp(this, 48),
+                fabCellSz * 2, fabCellSz + hoverBarPx());
+        if (Build.VERSION.SDK_INT >= 14) {
+            PointerModern.installHudListeners(floatingBox, new PointerModern.HudHover() {
+                @Override public void onHudHover(int tool, int action, float x, float y, int buttons) {
+                    if (action == MotionEvent.ACTION_HOVER_EXIT) onUserInteractionEnd();
+                    else if (action == MotionEvent.ACTION_HOVER_ENTER) floatingBox.setOpacityPercent(95);
+                    onPointerHover(tool, action, x, y, buttons);
+                }
+            });
+            PointerModern.installHudListeners(panButton, null);
+            PointerModern.installHudListeners(quickKeysScroll, null);
+            PointerModern.installHudListeners(zoomHud, null);
+        }
         root.addView(floatingBox, new FrameLayout.LayoutParams(
                 fabCellSz * 2, fabCellSz, Gravity.TOP | Gravity.LEFT));
 
@@ -784,7 +810,8 @@ public class ViewerActivity extends Activity implements
                         imeProbeMaxHeight = cand;
                     }
                     int refH = Math.max(imeProbeMaxHeight, rootH);
-                    int diff = Math.max(refH - h, refH - r.bottom);
+                    /* The probe window stays below a cutout, the viewer window does not. */
+                    int diff = Math.max(refH - cutoutPx()[1] - h, refH - r.bottom);
                     int measured = (refH > 0 && diff > (refH / 6)) ? diff : 0;
                     if (measured != popupImeBottomPx) {
                         popupImeBottomPx = measured;
@@ -839,14 +866,17 @@ public class ViewerActivity extends Activity implements
             floatingBox.setKeyboardActive(imeVis);
         }
         ViewportMath.Insets eff = effectiveInsetsPx();
-        ViewportMath.RectI hudSafe = ViewportMath.computeSafeViewport(
-                rw, Math.max(1, rh - imeB), eff);
+        int[] cut = cutoutPx();
         int fabCellSz = UiTheme.dp(this, 48);
         GlobalSettings.FormFactorLayout fl = currentLayoutCfg();
-        boolean fabVert = "left".equals(fl.floatingEdge) || "right".equals(fl.floatingEdge);
+        boolean atPointer = edgeReveal.isRevealed();
+        String fabEdge = atPointer ? "top" : fl.floatingEdge;
+        boolean fabVert = "left".equals(fabEdge) || "right".equals(fabEdge);
         int fabW = fabVert ? fabCellSz : (fabCellSz * 2);
-        int fabH = fabVert ? (fabCellSz * 2) : fabCellSz;
-        floatingBox.setVertical(fabVert);
+        int barPx = atPointer ? hoverBarPx() : 0;
+        int fabH = fabVert ? (fabCellSz * 2) : (fabCellSz + barPx);
+        floatingBox.setBarPx(barPx);
+        floatingBox.setEdge(fabEdge);
         if (lastUiFabW != fabW || lastUiFabH != fabH) {
             lastUiFabW = fabW;
             lastUiFabH = fabH;
@@ -855,8 +885,8 @@ public class ViewerActivity extends Activity implements
             flp.height = fabH;
             floatingBox.setLayoutParams(flp);
         }
-        ViewportMath.placeFloatingBox(fl.floatingEdge, fl.floatingPos, hudSafe, fabW, fabH,
-                UiTheme.dp(this, 4), fabXY);
+        ViewportMath.placeFloatingBox(fabEdge, fl.floatingPos, boxAreaPx(), fabW, fabH, 0, fabXY);
+        if (atPointer) fabXY[0] = edgeReveal.boxX();
         fabPlaced = true;
         applyFabMargins();
 
@@ -864,9 +894,12 @@ public class ViewerActivity extends Activity implements
         if (quickKeysScroll != null) {
             FrameLayout.LayoutParams qlp = (FrameLayout.LayoutParams) quickKeysScroll.getLayoutParams();
             qlp.bottomMargin = dockBottom;
+            qlp.leftMargin = cut[0];
+            qlp.rightMargin = cut[2];
             quickKeysScroll.setLayoutParams(qlp);
             quickKeysScroll.setVisibility(quickKeysVisible ? View.VISIBLE : View.GONE);
         }
+        if (menuOverlay != null) menuOverlay.setLayoutParams(menuLayoutParams());
         if (zoomHud != null) {
             FrameLayout.LayoutParams zlp = (FrameLayout.LayoutParams) zoomHud.getLayoutParams();
             zlp.bottomMargin = dockBottom + UiTheme.dp(this, quickKeysVisible ? 56 : 16);
@@ -900,6 +933,54 @@ public class ViewerActivity extends Activity implements
         }
         updatePanButtonVisibility();
         syncRenderParams(false);
+    }
+
+    /** Where the Floating Box may be: up to the display edges, whatever the margins are (R4.3). */
+    private ViewportMath.RectI boxAreaPx() {
+        int[] bars = new int[4];
+        if (Build.VERSION.SDK_INT >= 30 && currentLayoutCfg().immersive) {
+            InsetsModern.readVisibleBarInsets(root, bars); /* a bar on screen would take the taps */
+        }
+        return ViewportMath.computeSafeViewport(
+                Math.max(1, root.getWidth()), Math.max(1, root.getHeight() - imeBottomPx()),
+                new ViewportMath.Insets(bars[0], bars[1], bars[2], bars[3]));
+    }
+
+    /**
+     * A mouse resting on the top edge also calls up the hidden status bar or the DeX title bar,
+     * which covers the top of the window and takes the clicks. No callback reports it, so the box
+     * brought to the pointer is this much taller and keeps its buttons below the bar.
+     */
+    private int hoverBarPx() {
+        int id = getResources().getIdentifier("status_bar_height", "dimen", "android");
+        int h = id > 0 ? getResources().getDimensionPixelSize(id) : 0;
+        return GlobalSettings.FF_DEX_EXTERNAL.equals(currentFormFactor())
+                ? Math.max(h, UiTheme.dp(this, 40)) : h;
+    }
+
+    private int[] cutoutPx() {
+        int[] cut = new int[4];
+        if (Build.VERSION.SDK_INT >= 28 && root != null) InsetsModern.readCutoutInsets(root, cut);
+        return cut;
+    }
+
+    @Override
+    public void onPointerHover(int toolType, int action, float x, float y, int buttonState) {
+        if (toolType != 2 && toolType != 3) return; /* stylus, mouse */
+        long now = SystemClock.uptimeMillis();
+        if (action == MotionEvent.ACTION_HOVER_EXIT) {
+            edgeReveal.onPointerLeft((int) x, (int) y, hoverBarPx(), root.getWidth(), now);
+        } else {
+            edgeReveal.onPointer((int) x, (int) y - boxAreaPx().top, buttonState != 0,
+                    root.getWidth(), now);
+        }
+        scheduleEdgeReveal(now);
+    }
+
+    private void scheduleEdgeReveal(long now) {
+        handler.removeCallbacks(edgeRevealRunnable);
+        long wait = edgeReveal.nextTickIn(now);
+        if (wait >= 0L) handler.postDelayed(edgeRevealRunnable, wait);
     }
 
     private void applyFabMargins() {
@@ -1110,10 +1191,18 @@ public class ViewerActivity extends Activity implements
             }
             @Override public void onDisconnect() { closeMenu(); confirmDisconnect(); }
         });
-        root.addView(menuOverlay, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        if (Build.VERSION.SDK_INT >= 14) PointerModern.installHudListeners(menuOverlay, null);
+        root.addView(menuOverlay, menuLayoutParams());
         updatePanButtonVisibility();
         syncRenderParams(false);
+    }
+
+    private FrameLayout.LayoutParams menuLayoutParams() {
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        int[] cut = cutoutPx();
+        lp.setMargins(cut[0], cut[1], cut[2], cut[3]);
+        return lp;
     }
 
     private void closeMenu() {
@@ -1397,20 +1486,7 @@ public class ViewerActivity extends Activity implements
         int rw = root.getWidth();
         int rh = root.getHeight();
         if (rw < 320 || rh < 200) return null;
-        GlobalSettings.FormFactorLayout fl = currentLayoutCfg();
-        int[] osArr = new int[4];
-        if (Build.VERSION.SDK_INT >= 20) {
-            InsetsModern.readSystemInsets(root, osArr);
-        }
-        ViewportMath.Insets os = new ViewportMath.Insets(osArr[0], osArr[1], osArr[2], osArr[3]);
-        ViewportMath.Insets extra = new ViewportMath.Insets(
-                UiTheme.dp(this, fl.guardLeft),
-                UiTheme.dp(this, fl.guardTop),
-                UiTheme.dp(this, fl.guardRight),
-                UiTheme.dp(this, fl.guardBottom));
-        return ViewportMath.computeAutoResizeTarget(
-                rw, rh, os,
-                new ViewportMath.BarGuardConfig(fl.autoInsets, fl.immersive, extra));
+        return ViewportMath.computeAutoResizeTarget(rw, rh, effectiveInsetsPx(), null);
     }
 
     private void sendAutoResizeNow() {
@@ -1518,6 +1594,8 @@ public class ViewerActivity extends Activity implements
     @Override public float panX() { return panX; }
     @Override public float panY() { return panY; }
     @Override public boolean isZoomMode() { return zoomMode; }
+    @Override public boolean isMenuOpen() { return menuOverlay != null; }
+
     @Override public boolean isTouchpadMode() {
         return session != null && "touchpad".equals(session.settings.inputMode);
     }
@@ -1551,6 +1629,7 @@ public class ViewerActivity extends Activity implements
 
     @Override
     public void onUserInteractionStart() {
+        edgeReveal.onPress();
         if (floatingBox != null) floatingBox.setOpacityPercent(35);
     }
 
@@ -2108,6 +2187,7 @@ public class ViewerActivity extends Activity implements
     @Override
     @SuppressWarnings("deprecation")
     protected void onDestroy() {
+        handler.removeCallbacks(edgeRevealRunnable);
         handler.removeCallbacks(blankCheckRunnable);
         handler.removeCallbacks(autoResizeRunnable);
         handler.removeCallbacks(imeRecheckRunnable);
