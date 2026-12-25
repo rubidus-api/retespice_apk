@@ -6,6 +6,16 @@ This project follows Keep a Changelog.
 
 ## [Unreleased]
 
+## [0.1.13] - 2026-12-25
+
+### Fixed
+
+- Shared folder with write access: moving or copying a file or folder onto itself, over its parent folder or into itself deleted files or filled the storage. These requests are now refused. Changing only upper and lower case in a name works.
+- Shared folder: when a replacement fails, for example because the storage is full, the old file stays. One failed request no longer ends sharing for the whole session. Symbolic links are not followed.
+- Parts of the guest screen could keep an old picture after a large image was drawn, because cached images took far more memory than they needed.
+- Connections and trusted certificates are no longer lost when the app or the device stops while saving. If the certificate records cannot be read, the app says so and leaves the file alone.
+- Unusual drawing coordinates from a server no longer end the session.
+
 ## [0.1.12] - 2026-12-25
 
 ### Changed

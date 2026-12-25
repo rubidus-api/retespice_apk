@@ -28,7 +28,6 @@ import android.widget.Toast;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.Charset;
@@ -41,6 +40,7 @@ import java.util.Set;
 import org.reteget.core.tls.CertificatePolicy;
 import org.reteget.core.tls.TlsConnection;
 import org.reteget.core.tls.X509Cert;
+import org.retespice.core.AtomicFiles;
 import org.retespice.core.AppPalette;
 import org.retespice.core.ThemeMode;
 import org.retespice.core.Version;
@@ -82,6 +82,7 @@ public class ConnectionsActivity extends Activity {
     private String originalIniText = "";
     private boolean iniLoadFailed = false;
     private TlsPinStore pinStore = new TlsPinStore();
+    private boolean pinsLoadFailed;
     private List<X509Cert> bundledRoots = new ArrayList<X509Cert>();
 
     private String selectedName;
@@ -193,7 +194,7 @@ public class ConnectionsActivity extends Activity {
             String updated = originalIniText.length() == 0
                     ? ConfigStore.formatNew(profiles, settings)
                     : ConfigStore.updateInPlace(originalIniText, profiles, settings, droppedKept);
-            writeFileUtf8(iniFile(), updated);
+            AtomicFiles.write(iniFile(), updated.getBytes(UTF8), true);
             originalIniText = updated;
             droppedKept.clear();
             return true;
@@ -224,16 +225,24 @@ public class ConnectionsActivity extends Activity {
         try {
             pinStore = TlsPinStore.parse(readFileUtf8(f, 256 * 1024));
         } catch (Exception e) {
-            logRing.append("TLS pin store load error: " + e.getMessage());
+            /* Kept on disk: overwriting it would make changed certificates look like new servers. */
+            pinsLoadFailed = true;
             pinStore = new TlsPinStore();
+            logRing.append("TLS pin store load error (file protected from overwrite): " + e.getMessage());
+            toast(getString(R.string.toast_pins_protected));
         }
     }
 
     private void savePins() {
+        if (pinsLoadFailed) {
+            toast(getString(R.string.toast_pins_protected));
+            return;
+        }
         try {
-            writeFileUtf8(pinsFile(), pinStore.format());
+            AtomicFiles.write(pinsFile(), pinStore.format().getBytes(UTF8), true);
         } catch (Exception e) {
             logRing.append("TLS pin store save error: " + e.getMessage());
+            toast(getString(R.string.toast_save_failed_fmt, e.getMessage()));
         }
     }
 
@@ -676,7 +685,7 @@ public class ConnectionsActivity extends Activity {
                     : ConfigStore.updateInPlace(originalIniText, profiles, settings, droppedKept);
             String moved = ConfigStore.moveProfile(current, p.name, dir);
             List<Profile> order = ConfigStore.parseKeep(moved).profiles;
-            writeFileUtf8(iniFile(), moved);
+            AtomicFiles.write(iniFile(), moved.getBytes(UTF8), true);
             originalIniText = moved;
             droppedKept.clear();
             profiles.clear();
@@ -848,7 +857,7 @@ public class ConnectionsActivity extends Activity {
                 File caDir = new File(getFilesDir(), "ca");
                 if (!caDir.exists()) caDir.mkdirs();
                 File dst = new File(caDir, "ca-" + System.currentTimeMillis() + ".pem");
-                writeFileBytes(dst, pem);
+                AtomicFiles.write(dst, pem, true);
                 if (activeCaField != null) {
                     activeCaField.setText(dst.getAbsolutePath());
                 } else if (caPickerTargetWide && wideEdtCa != null) {
@@ -1955,21 +1964,6 @@ public class ConnectionsActivity extends Activity {
 
     private static String readFileUtf8(File f, int maxBytes) throws IOException {
         return new String(readFileBytes(f, maxBytes), UTF8);
-    }
-
-    private static void writeFileBytes(File f, byte[] data) throws IOException {
-        FileOutputStream out = null;
-        try {
-            out = new FileOutputStream(f);
-            out.write(data);
-            out.flush();
-        } finally {
-            closeQuietly(out);
-        }
-    }
-
-    private static void writeFileUtf8(File f, String text) throws IOException {
-        writeFileBytes(f, text.getBytes(UTF8));
     }
 
     private static void dismissQuietly(ProgressDialog pd) {

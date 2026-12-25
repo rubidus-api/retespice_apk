@@ -97,6 +97,7 @@
 
     <!-- Toasts / validation -->
     <string name="toast_ini_protected">Config could not be read; overwrite skipped to protect file.</string>
+    <string name="toast_pins_protected">Saved server certificates could not be read. Newly trusted ones are kept only until the app closes.</string>
     <string name="toast_save_failed_fmt">Failed to save config: %1$s</string>
     <string name="toast_saved_fmt">Saved: %1$s</string>
     <string name="toast_port_range">Port must be a number from 1 to 65535.</string>

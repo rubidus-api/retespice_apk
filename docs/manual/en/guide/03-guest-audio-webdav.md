@@ -31,7 +31,7 @@ Choose your clipboard policy in **Settings** (`bidirectional`, `host_to_guest`, 
 2. Reconnect your SPICE session.
 3. Run `spice-webdavd` inside the guest (`org.spice-space.webdav.0`).
 
-The built-in HTTP/1.1 WebDAV server confines all requests inside the configured root using canonical path sandboxing.
+The built-in HTTP/1.1 WebDAV server confines all requests inside the configured root using canonical path sandboxing. Requests to move or copy something onto itself, over its parent folder or into itself are refused. If the app stops in the middle of a replacement, the old file is in the same folder under a name that starts with `.retespice-old-`.
 
 ## Image and Video Codecs
 

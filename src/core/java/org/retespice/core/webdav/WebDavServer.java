@@ -13,6 +13,7 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.TimeZone;
@@ -32,6 +33,7 @@ public final class WebDavServer {
     public static final int MUX_MAX_PAYLOAD = 65535;
     public static final int TX_CHUNK = 32768;
     public static final int MAX_CLIENTS = 8;
+    private static final int MAX_DRAINING = 32;
     public static final int HDR_MAX = 16384;
     public static final int LIST_CAP = 4096;
     public static final long MAX_PUT_BYTES = 128L * 1024L * 1024L;
@@ -343,8 +345,13 @@ public final class WebDavServer {
 
     /** Sandboxed local directory backend verifying canonical paths remain inside rootDir. */
     public static final class LocalFileBackend implements FsBackend {
+        private static final String TMP_PREFIX = ".retespice-tmp-";
+        /** Holds what is being replaced. Not hidden or cleaned up: after a crash it is the only copy. */
+        private static final String OLD_PREFIX = ".retespice-old-";
+
         private final File rootDir;
         private final String rootCanon;
+        private Boolean ignoresCase;
 
         public LocalFileBackend(File rootDir) throws IOException {
             if (rootDir == null) throw new IllegalArgumentException("rootDir required");
@@ -371,6 +378,42 @@ public final class WebDavServer {
             return new File(cPath);
         }
 
+        /** Like resolve, but a symbolic link in the last place stays the link itself. */
+        private File resolveEntry(String relPath) throws IOException {
+            int slash = relPath.lastIndexOf('/');
+            return new File(resolve(slash < 0 ? "" : relPath.substring(0, slash)), relPath.substring(slash + 1));
+        }
+
+        private static boolean isLink(File f) throws IOException {
+            File real = new File(f.getParentFile().getCanonicalFile(), f.getName());
+            return !real.getCanonicalFile().equals(real.getAbsoluteFile());
+        }
+
+        private static File sibling(File f, String prefix) {
+            return new File(f.getParentFile(), prefix + System.nanoTime());
+        }
+
+        /** Shared storage of Android treats "A" and "a" as one name. */
+        private boolean ignoresCase(File dir) throws IOException {
+            if (ignoresCase == null) {
+                File probe = sibling(new File(dir, "x"), TMP_PREFIX + "a");
+                if (!probe.createNewFile()) throw new FsException(500, "cannot write to the folder");
+                try {
+                    ignoresCase = Boolean.valueOf(new File(dir, probe.getName().toUpperCase(Locale.US)).exists());
+                } finally {
+                    probe.delete();
+                }
+            }
+            return ignoresCase.booleanValue();
+        }
+
+        /** True when one path is the other or lies inside it. */
+        public static boolean overlaps(String a, String b, boolean ignoreCase) {
+            String x = a + File.separator;
+            String y = b + File.separator;
+            return x.regionMatches(ignoreCase, 0, y, 0, Math.min(x.length(), y.length()));
+        }
+
         private static Entry toEntry(String name, File f) {
             boolean dir = f.isDirectory();
             return new Entry(name, dir, dir ? 0L : f.length(), f.lastModified() / 1000L);
@@ -395,7 +438,7 @@ public final class WebDavServer {
             Arrays.sort(files);
             for (int i = 0; i < files.length && out.size() < cap; i++) {
                 String n = files[i].getName();
-                if (n.startsWith(".retespice-tmp-")) continue;
+                if (n.startsWith(TMP_PREFIX)) continue;
                 out.add(toEntry(n, files[i]));
             }
             return out;
@@ -428,7 +471,7 @@ public final class WebDavServer {
             if (outExisted != null && outExisted.length > 0) {
                 outExisted[0] = dst.exists();
             }
-            final File tmp = new File(parent, ".retespice-tmp-" + System.nanoTime());
+            final File tmp = sibling(dst, TMP_PREFIX);
             final FileOutputStream fos = new FileOutputStream(tmp);
             return new WriteHandle() {
                 private boolean closed;
@@ -438,25 +481,16 @@ public final class WebDavServer {
                 @Override public void close(boolean commit) throws IOException {
                     if (closed) return;
                     closed = true;
+                    boolean ok = false;
                     try {
-                        fos.flush();
-                    } finally {
-                        closeQuietly(fos);
-                    }
-                    if (!commit) {
-                        tmp.delete();
-                        return;
-                    }
-                    if (dst.exists() && !dst.delete()) {
-                        tmp.delete();
-                        throw new FsException(500, "cannot replace existing file");
-                    }
-                    if (!tmp.renameTo(dst)) {
-                        try {
-                            copyFile(tmp, dst);
-                        } finally {
-                            tmp.delete();
+                        fos.close();
+                        if (commit) {
+                            if (dst.isDirectory()) throw new FsException(405, "target is directory");
+                            replace(tmp, dst);
+                            ok = true;
                         }
+                    } finally {
+                        if (!ok) tmp.delete();
                     }
                 }
             };
@@ -473,40 +507,85 @@ public final class WebDavServer {
 
         @Override
         public void remove(String relPath) throws IOException {
-            File f = resolve(relPath);
-            if (!f.exists()) throw new FsException(404, "not found");
+            File f = resolveEntry(relPath);
+            if (!f.exists() && !isLink(f)) throw new FsException(404, "not found");
             if (!deleteRecursive(f)) throw new FsException(500, "delete failed");
         }
 
         @Override
         public void move(String srcRel, String dstRel, boolean overwrite) throws IOException {
-            File src = resolve(srcRel);
-            File dst = resolve(dstRel);
+            File src = resolveEntry(srcRel);
+            File dst = resolveEntry(dstRel);
             if (!src.exists()) throw new FsException(404, "source not found");
-            if (dst.exists()) {
-                if (!overwrite) throw new FsException(412, "destination exists");
-                if (!deleteRecursive(dst)) throw new FsException(500, "cannot overwrite destination");
+            if (!src.getName().equals(dst.getName()) && src.getName().equalsIgnoreCase(dst.getName())
+                    && src.getParentFile().equals(dst.getParentFile()) && ignoresCase(dst.getParentFile())) {
+                /* One file, new spelling. Renaming it directly reports success and does nothing. */
+                File via = sibling(dst, OLD_PREFIX);
+                if (!src.renameTo(via)) throw new FsException(500, "rename failed");
+                if (!via.renameTo(dst)) {
+                    via.renameTo(src);
+                    throw new FsException(500, "rename failed");
+                }
+                return;
             }
-            if (!src.renameTo(dst)) {
-                copyRecursive(src, dst);
-                deleteRecursive(src);
-            }
+            checkTarget(src, dst, overwrite);
+            if (replaceByRename(src, dst)) return;
+            File tmp = sibling(dst, TMP_PREFIX);
+            copyInto(src, tmp, dst);
+            if (!deleteRecursive(src)) throw new FsException(500, "copied, but the source could not be deleted");
         }
 
         @Override
         public void copy(String srcRel, String dstRel, boolean overwrite) throws IOException {
             File src = resolve(srcRel);
-            File dst = resolve(dstRel);
+            File dst = resolveEntry(dstRel);
             if (!src.exists()) throw new FsException(404, "source not found");
-            if (dst.exists()) {
-                if (!overwrite) throw new FsException(412, "destination exists");
-                if (!deleteRecursive(dst)) throw new FsException(500, "cannot overwrite destination");
-            }
-            copyRecursive(src, dst);
+            checkTarget(src, dst, overwrite);
+            copyInto(src, sibling(dst, TMP_PREFIX), dst);
         }
 
-        private static boolean deleteRecursive(File f) {
-            if (f.isDirectory()) {
+        private void checkTarget(File src, File dst, boolean overwrite) throws IOException {
+            File parent = dst.getParentFile();
+            if (!parent.isDirectory()) throw new FsException(409, "parent directory missing");
+            if (overlaps(src.getPath(), dst.getPath(), ignoresCase(parent))) {
+                throw new FsException(403, "source and destination overlap");
+            }
+            if (dst.exists() && !overwrite) throw new FsException(412, "destination exists");
+        }
+
+        private static void copyInto(File src, File tmp, File dst) throws IOException {
+            boolean ok = false;
+            try {
+                copyRecursive(src, tmp);
+                replace(tmp, dst);
+                ok = true;
+            } finally {
+                if (!ok) deleteRecursive(tmp);
+            }
+        }
+
+        private static void replace(File ready, File dst) throws IOException {
+            if (!replaceByRename(ready, dst)) throw new FsException(500, "cannot replace the destination");
+        }
+
+        /** Puts ready in the place of dst. When this fails, both are still where they were. */
+        private static boolean replaceByRename(File ready, File dst) throws IOException {
+            boolean dirs = ready.isDirectory() || dst.isDirectory();
+            if ((!dirs || !dst.exists()) && ready.renameTo(dst)) return true;
+            if (!dst.exists()) return false;
+            File old = sibling(dst, OLD_PREFIX);
+            if (!dst.renameTo(old)) return false;
+            if (ready.renameTo(dst)) {
+                deleteRecursive(old);
+                return true;
+            }
+            if (!old.renameTo(dst)) throw new FsException(500, "the old file is now " + old.getName());
+            return false;
+        }
+
+        /** Deletes a symbolic link itself, never what it points to. */
+        private static boolean deleteRecursive(File f) throws IOException {
+            if (f.isDirectory() && !isLink(f)) {
                 File[] children = f.listFiles();
                 if (children != null) {
                     for (int i = 0; i < children.length; i++) {
@@ -519,12 +598,12 @@ public final class WebDavServer {
 
         private static void copyRecursive(File src, File dst) throws IOException {
             if (src.isDirectory()) {
-                if (!dst.exists() && !dst.mkdirs()) throw new FsException(500, "mkdir failed");
+                if (!dst.mkdir()) throw new FsException(500, "mkdir failed");
                 File[] children = src.listFiles();
-                if (children != null) {
-                    for (int i = 0; i < children.length; i++) {
-                        copyRecursive(children[i], new File(dst, children[i].getName()));
-                    }
+                if (children == null) throw new FsException(403, "cannot read a folder");
+                for (int i = 0; i < children.length; i++) {
+                    if (isLink(children[i])) throw new FsException(403, "symbolic links are not copied");
+                    copyRecursive(children[i], new File(dst, children[i].getName()));
                 }
             } else {
                 copyFile(src, dst);
@@ -542,7 +621,7 @@ public final class WebDavServer {
                 while ((n = in.read(buf)) >= 0) {
                     if (n > 0) out.write(buf, 0, n);
                 }
-                out.flush();
+                out.close(); /* a full disk may show up only here */
             } finally {
                 closeQuietly(in);
                 closeQuietly(out);
@@ -554,6 +633,9 @@ public final class WebDavServer {
         boolean active;
         long clientId;
         final ByteArrayOutputStream hdrBuf = new ByteArrayOutputStream();
+        boolean headSent;
+        /** The body of an upload is still coming in, whether or not it is wanted. */
+        boolean bodyPending;
         boolean inPut;
         boolean putExisted;
         boolean putChunked;
@@ -575,6 +657,8 @@ public final class WebDavServer {
             active = false;
             clientId = 0L;
             hdrBuf.reset();
+            headSent = false;
+            bodyPending = false;
             inPut = false;
             putExisted = false;
             putChunked = false;
@@ -593,6 +677,8 @@ public final class WebDavServer {
     private final TxCallback txCb;
     private final ClientSlot[] clients = new ClientSlot[MAX_CLIENTS];
     private final byte[] ioBuf = new byte[16384];
+    /** Clients whose upload was refused and whose remaining frames are thrown away. */
+    private final LinkedHashSet<Long> draining = new LinkedHashSet<Long>();
     private long lockSeq;
     private long reqCount;
 
@@ -609,6 +695,7 @@ public final class WebDavServer {
     public long requestCount() { return reqCount; }
 
     public void closeAll() {
+        draining.clear();
         for (int i = 0; i < MAX_CLIENTS; i++) {
             if (clients[i].active || clients[i].putHandle != null) {
                 clients[i].reset();
@@ -629,12 +716,49 @@ public final class WebDavServer {
         return empty;
     }
 
+    /** The channel to the guest failed; everything else is answered to the one client. */
+    private static final class ChannelException extends IOException {
+        private static final long serialVersionUID = 1L;
+        ChannelException(IOException cause) {
+            super(cause.getMessage(), cause);
+        }
+    }
+
+    /** @throws IOException only when the answer could not be sent */
     public void onFrame(long clientId, byte[] payload, int len) throws IOException {
         if (len == 0) {
+            draining.remove(Long.valueOf(clientId));
             ClientSlot c = findOrAlloc(clientId, false);
             if (c != null) c.reset();
             return;
         }
+        if (draining.contains(Long.valueOf(clientId))) return;
+        try {
+            handleFrame(clientId, payload, len);
+        } catch (ChannelException ex) {
+            throw ex;
+        } catch (IOException ex) {
+            fail(clientId, ex);
+        } catch (RuntimeException ex) {
+            fail(clientId, ex);
+        }
+    }
+
+    private void fail(long clientId, Exception ex) throws IOException {
+        ClientSlot c = findOrAlloc(clientId, false);
+        if (c == null) return;
+        if (c.headSent) {
+            closeClient(c);
+            return;
+        }
+        int status = 500;
+        String msg = String.valueOf(ex.getMessage());
+        if (ex instanceof FsException) status = ((FsException) ex).status;
+        else if (msg.indexOf("ENOSPC") >= 0 || msg.indexOf("No space left") >= 0) status = 507;
+        sendSimple(c, status, statusReason(status), null, "");
+    }
+
+    private void handleFrame(long clientId, byte[] payload, int len) throws IOException {
         ClientSlot c = findOrAlloc(clientId, true);
         if (c == null) {
             sendMux(clientId, null, 0, 0);
@@ -734,6 +858,7 @@ public final class WebDavServer {
             return;
         }
         if (readonly) {
+            c.bodyPending = "PUT".equals(method);
             sendSimple(c, 403, "Forbidden", "Content-Type: text/plain\r\n", "Share is read-only\n");
             return;
         }
@@ -783,14 +908,8 @@ public final class WebDavServer {
                 sendSimple(c, 405, "Method Not Allowed", null, "");
                 return;
             }
-            try {
-                fs.mkdir(rel);
-                sendSimple(c, 201, "Created", null, "");
-            } catch (FsException ex) {
-                sendSimple(c, ex.status, statusReason(ex.status), null, "");
-            } catch (IOException ex) {
-                sendSimple(c, 500, "Internal Server Error", null, "");
-            }
+            fs.mkdir(rel);
+            sendSimple(c, 201, "Created", null, "");
             return;
         }
         if ("DELETE".equals(method)) {
@@ -798,14 +917,8 @@ public final class WebDavServer {
                 sendSimple(c, 403, "Forbidden", "Content-Type: text/plain\r\n", "Cannot delete root\n");
                 return;
             }
-            try {
-                fs.remove(rel);
-                sendSimple(c, 204, "No Content", null, "");
-            } catch (FsException ex) {
-                sendSimple(c, ex.status, statusReason(ex.status), null, "");
-            } catch (IOException ex) {
-                sendSimple(c, 500, "Internal Server Error", null, "");
-            }
+            fs.remove(rel);
+            sendSimple(c, 204, "No Content", null, "");
             return;
         }
         if ("MOVE".equals(method) || "COPY".equals(method)) {
@@ -828,32 +941,20 @@ public final class WebDavServer {
             }
             String ovh = findHeader(hdrs, "Overwrite");
             boolean overwrite = (ovh == null || !"F".equalsIgnoreCase(ovh));
-            boolean dstExisted = false;
+            boolean dstExisted = true;
             try {
                 fs.stat(dstRel);
-                dstExisted = true;
-                if (!overwrite) {
-                    sendSimple(c, 412, "Precondition Failed", null, "");
-                    return;
-                }
             } catch (FsException ex) {
-                if (ex.status != 404) {
-                    sendSimple(c, ex.status, statusReason(ex.status), null, "");
-                    return;
-                }
+                if (ex.status != 404) throw ex;
+                dstExisted = false;
             }
-            try {
-                if ("MOVE".equals(method)) fs.move(rel, dstRel, overwrite);
-                else fs.copy(rel, dstRel, overwrite);
-                sendSimple(c, dstExisted ? 204 : 201, dstExisted ? "No Content" : "Created", null, "");
-            } catch (FsException ex) {
-                sendSimple(c, ex.status, statusReason(ex.status), null, "");
-            } catch (IOException ex) {
-                sendSimple(c, 500, "Internal Server Error", null, "");
-            }
+            if ("MOVE".equals(method)) fs.move(rel, dstRel, overwrite);
+            else fs.copy(rel, dstRel, overwrite);
+            sendSimple(c, dstExisted ? 204 : 201, dstExisted ? "No Content" : "Created", null, "");
             return;
         }
         if ("PUT".equals(method)) {
+            c.bodyPending = true;
             if (rel.length() == 0) {
                 sendSimple(c, 405, "Method Not Allowed", null, "");
                 return;
@@ -880,13 +981,7 @@ public final class WebDavServer {
                 }
             }
             boolean[] existed = new boolean[1];
-            WriteHandle wh;
-            try {
-                wh = fs.openWrite(rel, existed);
-            } catch (FsException ex) {
-                sendSimple(c, ex.status, statusReason(ex.status), null, "");
-                return;
-            }
+            WriteHandle wh = fs.openWrite(rel, existed);
             String exp = findHeader(hdrs, "Expect");
             if (exp != null && "100-continue".equalsIgnoreCase(exp)) {
                 byte[] cont = "HTTP/1.1 100 Continue\r\n\r\n".getBytes(UTF8);
@@ -922,13 +1017,7 @@ public final class WebDavServer {
     }
 
     private void handlePropfind(ClientSlot c, String rel, String depthHdr) throws IOException {
-        Entry self;
-        try {
-            self = fs.stat(rel);
-        } catch (FsException ex) {
-            sendSimple(c, ex.status, statusReason(ex.status), null, "");
-            return;
-        }
+        Entry self = fs.stat(rel);
         int depth = 1;
         if (depthHdr != null) {
             if ("0".equals(depthHdr)) depth = 0;
@@ -956,6 +1045,7 @@ public final class WebDavServer {
                 + "Content-Length: " + xb.length + "\r\n"
                 + "Connection: close\r\n\r\n";
         byte[] hb = hdr.getBytes(UTF8);
+        c.headSent = true;
         sendMux(c.clientId, hb, 0, hb.length);
         sendMuxChunked(c.clientId, xb);
         closeClient(c);
@@ -981,13 +1071,7 @@ public final class WebDavServer {
     }
 
     private void handleGetHead(ClientSlot c, String rel, boolean isHead, String rangeHdr) throws IOException {
-        Entry st;
-        try {
-            st = fs.stat(rel);
-        } catch (FsException ex) {
-            sendSimple(c, ex.status, statusReason(ex.status), null, "");
-            return;
-        }
+        Entry st = fs.stat(rel);
         if (st.isDir) {
             sendSimple(c, 405, "Method Not Allowed", "Allow: OPTIONS, PROPFIND, MKCOL, DELETE\r\n", "");
             return;
@@ -1019,6 +1103,7 @@ public final class WebDavServer {
         hdr.append("Content-Length: ").append(sendLen).append("\r\n");
         hdr.append("Connection: close\r\n\r\n");
         byte[] hb = hdr.toString().getBytes(UTF8);
+        c.headSent = true;
         sendMux(c.clientId, hb, 0, hb.length);
         if (!isHead && sendLen > 0L) {
             long cur = rstart;
@@ -1065,16 +1150,11 @@ public final class WebDavServer {
         boolean existed = c.putExisted;
         c.putHandle = null;
         c.inPut = false;
+        c.bodyPending = false;
         c.putChunked = false;
-        try {
-            wh.close(true);
-            if (existed) sendSimple(c, 204, "No Content", null, "");
-            else sendSimple(c, 201, "Created", null, "");
-        } catch (FsException ex) {
-            sendSimple(c, ex.status, statusReason(ex.status), null, "");
-        } catch (IOException ex) {
-            sendSimple(c, 500, "Internal Server Error", null, "");
-        }
+        wh.close(true);
+        if (existed) sendSimple(c, 204, "No Content", null, "");
+        else sendSimple(c, 201, "Created", null, "");
     }
 
     private void feedPutBytes(ClientSlot c, byte[] data, int off, int len) throws IOException {
@@ -1193,6 +1273,7 @@ public final class WebDavServer {
         hdr.append("Content-Length: ").append(bb.length).append("\r\n");
         hdr.append("Connection: close\r\n\r\n");
         byte[] hb = hdr.toString().getBytes(UTF8);
+        c.headSent = true;
         sendMux(c.clientId, hb, 0, hb.length);
         if (bb.length > 0) sendMuxChunked(c.clientId, bb);
         closeClient(c);
@@ -1209,12 +1290,20 @@ public final class WebDavServer {
 
     private void sendMux(long clientId, byte[] data, int off, int len) throws IOException {
         if (txCb != null) {
-            txCb.onTxMuxFrame(encodeMuxFrame(clientId, data, off, len));
+            try {
+                txCb.onTxMuxFrame(encodeMuxFrame(clientId, data, off, len));
+            } catch (IOException ex) {
+                throw new ChannelException(ex);
+            }
         }
     }
 
     private void closeClient(ClientSlot c) throws IOException {
         long cid = c.clientId;
+        if (c.bodyPending) {
+            if (draining.size() >= MAX_DRAINING) draining.remove(draining.iterator().next());
+            draining.add(Long.valueOf(cid));
+        }
         c.reset();
         sendMux(cid, null, 0, 0);
     }
@@ -1229,6 +1318,7 @@ public final class WebDavServer {
             case 412: return "Precondition Failed";
             case 413: return "Payload Too Large";
             case 416: return "Range Not Satisfiable";
+            case 507: return "Insufficient Storage";
             default: return "Internal Server Error";
         }
     }

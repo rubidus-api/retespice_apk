@@ -27,6 +27,13 @@ final class DisplayCodecTests {
         void checkEq(String name, Object expected, Object actual);
     }
 
+    private static boolean appPath;
+
+    private static void send(DisplayState st, int type, byte[] msg) throws CodecException {
+        if (appPath) st.handleMsgAsyncDecode(type, msg);
+        else st.handleMsg(type, msg);
+    }
+
     static void runAll(Checker c) throws Exception {
         testDisplayBudget(c);
         testBitmapAllFormatsAndCache(c);
@@ -34,12 +41,16 @@ final class DisplayCodecTests {
         testGlzRgbaLongOfsAndPltMask(c);
         testLz4MultiBlock(c);
         testQuicRoundTripAllFormats(c);
-        testDisplaySurfaceLifecycleAndKeptPixels(c);
-        testDisplayDrawOpsClipMaskAndCache(c);
-        testDisplayMonitorsAndStreams(c);
-        testFastBlitFillAndScratchReuse(c);
-        testOverlayHelpersAndBudgetPixels(c);
-        testLiveMockDisplaySession(c);
+        /* The app decodes through handleMsgAsyncDecode; both ways must give the same pixels. */
+        for (int i = 0; i < 2; i++) {
+            appPath = i == 1;
+            testDisplaySurfaceLifecycleAndKeptPixels(c);
+            testDisplayDrawOpsClipMaskAndCache(c);
+            testDisplayMonitorsAndStreams(c);
+            testFastBlitFillAndScratchReuse(c);
+            testOverlayHelpersAndBudgetPixels(c);
+            testLiveMockDisplaySession(c);
+        }
     }
 
     private static void putU32BE(byte[] b, int off, int v) {
@@ -767,7 +778,7 @@ final class DisplayCodecTests {
         SpiceProto.putU32LE(scBad, 16, SpiceProto.SURFACE_FLAG_PRIMARY);
         boolean ov = false;
         try {
-            st.handleMsg(SpiceProto.MSG_DISPLAY_SURFACE_CREATE, scBad);
+            send(st, SpiceProto.MSG_DISPLAY_SURFACE_CREATE, scBad);
         } catch (CodecException e) {
             ov = (e.code == CodecException.OVERFLOW);
         }
@@ -779,7 +790,7 @@ final class DisplayCodecTests {
         SpiceProto.putU32LE(scOk, 8, 6);
         SpiceProto.putU32LE(scOk, 12, SpiceProto.SURFACE_FMT_32_xRGB);
         SpiceProto.putU32LE(scOk, 16, SpiceProto.SURFACE_FLAG_PRIMARY);
-        st.handleMsg(SpiceProto.MSG_DISPLAY_SURFACE_CREATE, scOk);
+        send(st, SpiceProto.MSG_DISPLAY_SURFACE_CREATE, scOk);
         c.checkEq("primary generation 1", 1, st.primaryGeneration());
 
         // Solid DRAW_FILL
@@ -789,13 +800,13 @@ final class DisplayCodecTests {
         fill[21] = SpiceProto.BRUSH_SOLID;
         SpiceProto.putU32LE(fill, 22, 0x00112233);
         SpiceProto.putU16LE(fill, 26, SpiceProto.ROPD_OP_PUT);
-        st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_FILL, fill);
+        send(st, SpiceProto.MSG_DISPLAY_DRAW_FILL, fill);
         c.checkEq("DRAW_FILL pixel", 0xFF112233, st.primarySurface().pixels[2 * 8 + 3]);
 
         // Destroy primary -> keeps pixels; recreate same size -> restores kept pixels!
-        st.handleMsg(SpiceProto.MSG_DISPLAY_SURFACE_DESTROY, new byte[4]);
+        send(st, SpiceProto.MSG_DISPLAY_SURFACE_DESTROY, new byte[4]);
         c.check("primary null after destroy", st.primarySurface() == null);
-        st.handleMsg(SpiceProto.MSG_DISPLAY_SURFACE_CREATE, scOk);
+        send(st, SpiceProto.MSG_DISPLAY_SURFACE_CREATE, scOk);
         c.check("keptPixels restored on same-size recreate", st.isPrimaryKept() && st.primaryKeeps() == 1);
         c.checkEq("keptPixels pixel intact", 0xFF112233, st.primarySurface().pixels[2 * 8 + 3]);
         c.check("not primaryBlank when kept", !st.isPrimaryBlank());
@@ -803,9 +814,9 @@ final class DisplayCodecTests {
         // Recreate DIFFERENT size -> new black surface -> primaryBlank is true until draw or MARK
         byte[] scDiff = Arrays.copyOf(scOk, scOk.length);
         SpiceProto.putU32LE(scDiff, 4, 10);
-        st.handleMsg(SpiceProto.MSG_DISPLAY_SURFACE_CREATE, scDiff);
+        send(st, SpiceProto.MSG_DISPLAY_SURFACE_CREATE, scDiff);
         c.check("primaryBlank true after size change", st.isPrimaryBlank());
-        st.handleMsg(SpiceProto.MSG_DISPLAY_MARK, new byte[0]);
+        send(st, SpiceProto.MSG_DISPLAY_MARK, new byte[0]);
         c.check("primaryBlank false after MARK", !st.isPrimaryBlank());
 
         st.destroy();
@@ -822,7 +833,7 @@ final class DisplayCodecTests {
             SpiceProto.putU32LE(sc, 8, 8);
             SpiceProto.putU32LE(sc, 12, sid == 1 ? SpiceProto.SURFACE_FMT_32_ARGB : SpiceProto.SURFACE_FMT_32_xRGB);
             SpiceProto.putU32LE(sc, 16, sid == 0 ? SpiceProto.SURFACE_FLAG_PRIMARY : 0);
-            st.handleMsg(SpiceProto.MSG_DISPLAY_SURFACE_CREATE, sc);
+            send(st, SpiceProto.MSG_DISPLAY_SURFACE_CREATE, sc);
         }
         c.check("24 surfaces created", st.findSurface(23) != null);
         DisplayState.Surface prim = st.primarySurface();
@@ -842,7 +853,7 @@ final class DisplayCodecTests {
         SpiceProto.putU32LE(list, 12, fill.length);
         System.arraycopy(fill, 0, list, 16, fill.length);
         SpiceProto.putU16LE(list, 16 + fill.length, SpiceProto.MSG_DISPLAY_MARK);
-        st.handleMsg(SpiceProto.MSG_LIST, list);
+        send(st, SpiceProto.MSG_LIST, list);
         c.check("MSG_LIST marked", st.isMarked() && prim.pixels[0] == 0xFF102030);
 
         // DRAW_OPAQUE with INVERS_BRUSH + XOR
@@ -863,7 +874,7 @@ final class DisplayCodecTests {
         SpiceProto.putU32LE(opq, 82, 2); SpiceProto.putU32LE(opq, 86, 1); SpiceProto.putU32LE(opq, 90, 8);
         SpiceProto.putU32LE(opq, 98, 0x000F0F0F);
         SpiceProto.putU32LE(opq, 102, 0x00FFFFFF);
-        st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_OPAQUE, opq);
+        send(st, SpiceProto.MSG_DISPLAY_DRAW_OPAQUE, opq);
         c.checkEq("DRAW_OPAQUE px0", 0xFFF00F0F, prim.pixels[0]);
         c.checkEq("DRAW_OPAQUE px1", 0xFF00FFFF, prim.pixels[1]);
 
@@ -880,7 +891,7 @@ final class DisplayCodecTests {
         SpiceProto.putU32LE(tr, 69, 2); SpiceProto.putU32LE(tr, 73, 1); SpiceProto.putU32LE(tr, 77, 8);
         SpiceProto.putU32LE(tr, 85, 0x00FF00FF);
         SpiceProto.putU32LE(tr, 89, 0x00ABCDEF);
-        st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_TRANSPARENT, tr);
+        send(st, SpiceProto.MSG_DISPLAY_DRAW_TRANSPARENT, tr);
         c.checkEq("DRAW_TRANSPARENT keeps colorkey dst", 0xFFF00F0F, prim.pixels[0]);
         c.checkEq("DRAW_TRANSPARENT copies opaque", 0xFFABCDEF, prim.pixels[1]);
 
@@ -895,7 +906,7 @@ final class DisplayCodecTests {
         putRect(ab, 27, 0, 0, 1, 1);
         ab[43 + 8] = SpiceProto.IMAGE_TYPE_SURFACE;
         SpiceProto.putU32LE(ab, 43 + 18, 1);
-        st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_ALPHA_BLEND, ab);
+        send(st, SpiceProto.MSG_DISPLAY_DRAW_ALPHA_BLEND, ab);
         c.checkEq("DRAW_ALPHA_BLEND ignores alpha when flag=0", 0xFF604020, prim.pixels[4 * 8]);
 
         // DRAW_WHITENESS with INVERS QMask
@@ -909,15 +920,15 @@ final class DisplayCodecTests {
         wm[52] = SpiceProto.BITMAP_FMT_1BIT_BE; wm[53] = SpiceProto.BITMAP_FLAG_TOP_DOWN;
         SpiceProto.putU32LE(wm, 54, 2); SpiceProto.putU32LE(wm, 58, 1); SpiceProto.putU32LE(wm, 62, 1);
         wm[70] = 0x40;
-        st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_WHITENESS, wm);
+        send(st, SpiceProto.MSG_DISPLAY_DRAW_WHITENESS, wm);
         c.checkEq("QMask INVERS allows bit0=0", 0xFFFFFFFF, prim.pixels[6 * 8]);
         c.checkEq("QMask INVERS blocks bit1=1", 0, prim.pixels[6 * 8 + 1]);
 
         // COPY_BITS with 2 overlapping clip rects (snapshot required)
         putRect(fill, 4, 0, 0, 1, 2); SpiceProto.putU32LE(fill, 22, 0x00AABBCC);
-        st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_FILL, fill);
+        send(st, SpiceProto.MSG_DISPLAY_DRAW_FILL, fill);
         putRect(fill, 4, 1, 0, 2, 2); SpiceProto.putU32LE(fill, 22, 0x00112233);
-        st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_FILL, fill);
+        send(st, SpiceProto.MSG_DISPLAY_DRAW_FILL, fill);
         byte[] cb2 = new byte[20 + 5 + 32 + 8];
         putRect(cb2, 4, 1, 0, 3, 2);
         cb2[20] = SpiceProto.CLIP_RECTS;
@@ -926,7 +937,7 @@ final class DisplayCodecTests {
         putRect(cb2, 41, 2, 0, 3, 2);
         SpiceProto.putI32LE(cb2, 57, 0);
         SpiceProto.putI32LE(cb2, 61, 0);
-        st.handleMsg(SpiceProto.MSG_DISPLAY_COPY_BITS, cb2);
+        send(st, SpiceProto.MSG_DISPLAY_COPY_BITS, cb2);
         c.checkEq("COPY_BITS multi-clip row1", 0xFFAABBCC, prim.pixels[1 * 8]);
         c.checkEq("COPY_BITS multi-clip row2", 0xFF112233, prim.pixels[2 * 8]);
 
@@ -936,7 +947,7 @@ final class DisplayCodecTests {
         bigClip[20] = SpiceProto.CLIP_RECTS;
         SpiceProto.putU32LE(bigClip, 21, 300);
         putRect(bigClip, 25, 0, 0, 1, 1);
-        st.handleMsg(SpiceProto.MSG_DISPLAY_COPY_BITS, bigClip);
+        send(st, SpiceProto.MSG_DISPLAY_COPY_BITS, bigClip);
         c.check("300 clip rects accepted", true);
 
         // Cache put + FROM_CACHE + INVAL_LIST
@@ -953,7 +964,7 @@ final class DisplayCodecTests {
         dcCache[75] = SpiceProto.BITMAP_FMT_32BIT; dcCache[76] = SpiceProto.BITMAP_FLAG_TOP_DOWN;
         SpiceProto.putU32LE(dcCache, 77, 1); SpiceProto.putU32LE(dcCache, 81, 1); SpiceProto.putU32LE(dcCache, 85, 4);
         SpiceProto.putU32LE(dcCache, 93, 0x00778899);
-        st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_COPY, dcCache);
+        send(st, SpiceProto.MSG_DISPLAY_DRAW_COPY, dcCache);
         c.checkEq("cache stored 1 item", 1, st.cacheCount());
 
         byte[] dcHit = new byte[57 + 18];
@@ -964,7 +975,7 @@ final class DisplayCodecTests {
         SpiceProto.putU16LE(dcHit, 41, SpiceProto.ROPD_OP_PUT);
         SpiceProto.putU64LE(dcHit, 57, 42L);
         dcHit[65] = SpiceProto.IMAGE_TYPE_FROM_CACHE;
-        st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_COPY, dcHit);
+        send(st, SpiceProto.MSG_DISPLAY_DRAW_COPY, dcHit);
         c.checkEq("FROM_CACHE hit", 0xFF778899, prim.pixels[5 * 8 + 6]);
         c.checkEq("cache hits stat", 1L, st.stats.imgCacheHits);
 
@@ -972,7 +983,7 @@ final class DisplayCodecTests {
         SpiceProto.putU16LE(inval, 0, 1);
         inval[2] = 1; // pixmap
         SpiceProto.putU64LE(inval, 3, 42L);
-        st.handleMsg(SpiceProto.MSG_DISPLAY_INVAL_LIST, inval);
+        send(st, SpiceProto.MSG_DISPLAY_INVAL_LIST, inval);
         c.checkEq("INVAL_LIST removed item", 0, st.cacheCount());
 
         st.destroy();
@@ -998,7 +1009,7 @@ final class DisplayCodecTests {
         SpiceProto.putU32LE(sc, 4, 4); SpiceProto.putU32LE(sc, 8, 4);
         SpiceProto.putU32LE(sc, 12, SpiceProto.SURFACE_FMT_32_xRGB);
         SpiceProto.putU32LE(sc, 16, SpiceProto.SURFACE_FLAG_PRIMARY);
-        st.handleMsg(SpiceProto.MSG_DISPLAY_SURFACE_CREATE, sc);
+        send(st, SpiceProto.MSG_DISPLAY_SURFACE_CREATE, sc);
 
         // MONITORS_CONFIG with 2 heads (head 0 shown, head 1 off)
         byte[] mc = new byte[4 + 56];
@@ -1006,7 +1017,7 @@ final class DisplayCodecTests {
         SpiceProto.putU16LE(mc, 2, 2);
         SpiceProto.putU32LE(mc, 4 + 8, 4);
         SpiceProto.putU32LE(mc, 4 + 12, 4);
-        st.handleMsg(SpiceProto.MSG_DISPLAY_MONITORS_CONFIG, mc);
+        send(st, SpiceProto.MSG_DISPLAY_MONITORS_CONFIG, mc);
         c.checkEq("head 0 SHOWN", DisplayState.HeadState.SHOWN, st.headState(0));
         c.checkEq("head 1 OFF", DisplayState.HeadState.OFF, st.headState(1));
 
@@ -1021,13 +1032,13 @@ final class DisplayCodecTests {
         stc[50] = SpiceProto.CLIP_RECTS;
         SpiceProto.putU32LE(stc, 51, 1);
         putRect(stc, 55, 0, 0, 3, 4);
-        st.handleMsg(SpiceProto.MSG_DISPLAY_STREAM_CREATE, stc);
+        send(st, SpiceProto.MSG_DISPLAY_STREAM_CREATE, stc);
 
         byte[] sdata = new byte[13];
         SpiceProto.putU32LE(sdata, 0, 9);
         SpiceProto.putU32LE(sdata, 8, 1);
         sdata[12] = 0x01;
-        st.handleMsg(SpiceProto.MSG_DISPLAY_STREAM_DATA, sdata);
+        send(st, SpiceProto.MSG_DISPLAY_STREAM_DATA, sdata);
         c.checkEq("stream frames 1", 1L, st.stats.streamFrames);
         DisplayState.Surface prim = st.primarySurface();
         c.checkEq("bottom-up row 0 gets G=4", 4, (prim.pixels[0] >>> 8) & 0xFF);
@@ -1037,7 +1048,7 @@ final class DisplayCodecTests {
         // Empty payload counts as error
         byte[] sbad = new byte[12];
         SpiceProto.putU32LE(sbad, 0, 9);
-        st.handleMsg(SpiceProto.MSG_DISPLAY_STREAM_DATA, sbad);
+        send(st, SpiceProto.MSG_DISPLAY_STREAM_DATA, sbad);
         c.checkEq("stream error counted", 1L, st.stats.streamErrorsByCodec[SpiceProto.VIDEO_CODEC_H264]);
 
         st.destroy();
@@ -1054,7 +1065,7 @@ final class DisplayCodecTests {
         SpiceProto.putU32LE(sc, 8, 16);
         SpiceProto.putU32LE(sc, 12, SpiceProto.SURFACE_FMT_32_xRGB);
         SpiceProto.putU32LE(sc, 16, SpiceProto.SURFACE_FLAG_PRIMARY);
-        st.handleMsg(SpiceProto.MSG_DISPLAY_SURFACE_CREATE, sc);
+        send(st, SpiceProto.MSG_DISPLAY_SURFACE_CREATE, sc);
         DisplayState.Surface prim = st.primarySurface();
 
         // Fast fill: PUT, BLACKNESS, WHITENESS
@@ -1064,18 +1075,18 @@ final class DisplayCodecTests {
         fill[21] = SpiceProto.BRUSH_SOLID;
         SpiceProto.putU32LE(fill, 22, 0x00112233);
         SpiceProto.putU16LE(fill, 26, SpiceProto.ROPD_OP_PUT);
-        st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_FILL, fill);
+        send(st, SpiceProto.MSG_DISPLAY_DRAW_FILL, fill);
         c.checkEq("fast fill PUT corner", 0xFF112233, prim.pixels[0]);
         c.checkEq("fast fill PUT end", 0xFF112233, prim.pixels[255]);
 
         byte[] ropOnly = new byte[34];
         putRect(ropOnly, 4, 1, 1, 3, 3);
         ropOnly[20] = SpiceProto.CLIP_NONE;
-        st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_BLACKNESS, ropOnly);
+        send(st, SpiceProto.MSG_DISPLAY_DRAW_BLACKNESS, ropOnly);
         c.checkEq("fast fill BLACKNESS inside", 0xFF000000, prim.pixels[1 * 16 + 1]);
         c.checkEq("fast fill BLACKNESS outside", 0xFF112233, prim.pixels[0]);
         putRect(ropOnly, 4, 4, 4, 6, 6);
-        st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_WHITENESS, ropOnly);
+        send(st, SpiceProto.MSG_DISPLAY_DRAW_WHITENESS, ropOnly);
         c.checkEq("fast fill WHITENESS inside", 0xFFFFFFFF, prim.pixels[4 * 16 + 4]);
 
         // 1:1 RGBA DRAW_COPY forces alpha 0xFF (fast RGBA loop)
@@ -1099,7 +1110,7 @@ final class DisplayCodecTests {
         SpiceProto.putU32LE(dcRgba, 97, 0x00AABBCC);
         SpiceProto.putU32LE(dcRgba, 101, 0x80102030);
         SpiceProto.putU32LE(dcRgba, 105, 0xFF998877);
-        st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_COPY, dcRgba);
+        send(st, SpiceProto.MSG_DISPLAY_DRAW_COPY, dcRgba);
         c.checkEq("fast 1:1 RGBA forces alpha px0", 0xFF445566, prim.pixels[0]);
         c.checkEq("fast 1:1 RGBA forces alpha px1", 0xFFAABBCC, prim.pixels[1]);
         c.checkEq("fast 1:1 RGBA forces alpha row1", 0xFF102030, prim.pixels[16]);
@@ -1126,7 +1137,7 @@ final class DisplayCodecTests {
         for (int i = 0; i < 25; i++) {
             SpiceProto.putU32LE(dcMulti, 129 + i * 4, 0x00100000 + i);
         }
-        st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_COPY, dcMulti);
+        send(st, SpiceProto.MSG_DISPLAY_DRAW_COPY, dcMulti);
         c.checkEq("1:1 multi-clip offset clip0", 0xFF100006, prim.pixels[8 * 16 + 8]); // (1,1) -> idx 6
         c.checkEq("1:1 multi-clip offset clip1", 0xFF10000D, prim.pixels[9 * 16 + 10]); // (3,2) -> idx 13
         c.checkEq("1:1 multi-clip outside untouched", 0xFF112233, prim.pixels[8 * 16 + 10]);
@@ -1140,7 +1151,7 @@ final class DisplayCodecTests {
         SpiceProto.putU16LE(dcSelf, 41, SpiceProto.ROPD_OP_PUT);
         dcSelf[57 + 8] = SpiceProto.IMAGE_TYPE_SURFACE;
         SpiceProto.putU32LE(dcSelf, 57 + 18, 0);
-        st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_COPY, dcSelf);
+        send(st, SpiceProto.MSG_DISPLAY_DRAW_COPY, dcSelf);
         c.checkEq("self-overlap px(1,0)", 0xFF445566, prim.pixels[1]);
         c.checkEq("self-overlap px(2,0)", 0xFFAABBCC, prim.pixels[2]);
 
@@ -1163,7 +1174,7 @@ final class DisplayCodecTests {
         SpiceProto.putU32LE(dcScale, 97, 0x0000FF00);
         SpiceProto.putU32LE(dcScale, 101, 0x000000FF);
         SpiceProto.putU32LE(dcScale, 105, 0x00FFFF00);
-        st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_COPY, dcScale);
+        send(st, SpiceProto.MSG_DISPLAY_DRAW_COPY, dcScale);
         c.checkEq("scaled fallback top-left", 0xFFFF0000, prim.pixels[12 * 16 + 12]);
         c.checkEq("scaled fallback top-right", 0xFF00FF00, prim.pixels[12 * 16 + 15]);
         c.checkEq("scaled fallback bot-right", 0xFFFFFF00, prim.pixels[15 * 16 + 15]);
@@ -1177,7 +1188,7 @@ final class DisplayCodecTests {
         SpiceProto.putU16LE(dcHit, 41, SpiceProto.ROPD_OP_PUT);
         SpiceProto.putU64LE(dcHit, 57, 701L);
         dcHit[65] = SpiceProto.IMAGE_TYPE_FROM_CACHE;
-        st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_COPY, dcHit);
+        send(st, SpiceProto.MSG_DISPLAY_DRAW_COPY, dcHit);
         c.checkEq("cached item intact after scratch reuse", 0xFF445566, prim.pixels[14 * 16]);
         c.checkEq("cached item intact row1", 0xFF998877, prim.pixels[15 * 16 + 1]);
 
@@ -1201,7 +1212,7 @@ final class DisplayCodecTests {
         SpiceProto.putU32LE(bsc, 8, bh);
         SpiceProto.putU32LE(bsc, 12, SpiceProto.SURFACE_FMT_32_xRGB);
         SpiceProto.putU32LE(bsc, 16, SpiceProto.SURFACE_FLAG_PRIMARY);
-        bench.handleMsg(SpiceProto.MSG_DISPLAY_SURFACE_CREATE, bsc);
+        send(bench, SpiceProto.MSG_DISPLAY_SURFACE_CREATE, bsc);
 
         byte[] bstc = new byte[51];
         SpiceProto.putU32LE(bstc, 4, 1);
@@ -1213,7 +1224,7 @@ final class DisplayCodecTests {
         SpiceProto.putU32LE(bstc, 30, bh);
         putRect(bstc, 34, 0, 0, bw, bh);
         bstc[50] = SpiceProto.CLIP_NONE;
-        bench.handleMsg(SpiceProto.MSG_DISPLAY_STREAM_CREATE, bstc);
+        send(bench, SpiceProto.MSG_DISPLAY_STREAM_CREATE, bstc);
 
         byte[] bdata = new byte[13];
         SpiceProto.putU32LE(bdata, 0, 1);
@@ -1221,7 +1232,7 @@ final class DisplayCodecTests {
         long t0 = System.nanoTime();
         for (int f = 0; f < 30; f++) {
             bdata[12] = (byte) f;
-            bench.handleMsg(SpiceProto.MSG_DISPLAY_STREAM_DATA, bdata);
+            send(bench, SpiceProto.MSG_DISPLAY_STREAM_DATA, bdata);
             bench.clearDirty();
         }
         long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;
@@ -1280,7 +1291,7 @@ final class DisplayCodecTests {
         SpiceProto.putU32LE(sc, 8, 8);
         SpiceProto.putU32LE(sc, 12, SpiceProto.SURFACE_FMT_32_xRGB);
         SpiceProto.putU32LE(sc, 16, SpiceProto.SURFACE_FLAG_PRIMARY);
-        ds.handleMsg(SpiceProto.MSG_DISPLAY_SURFACE_CREATE, sc);
+        send(ds, SpiceProto.MSG_DISPLAY_SURFACE_CREATE, sc);
         ds.recordStreamFrameDrawn(SpiceProto.VIDEO_CODEC_MJPEG);
         ds.recordStreamFrameError(SpiceProto.VIDEO_CODEC_H264);
         c.checkEq("overlay drawn count", 1L, ds.stats.streamFrames);
@@ -1427,7 +1438,7 @@ final class DisplayCodecTests {
                 dispCh.dispatchMsg(hdr, db, new SpiceChannel.SubMsgHandler() {
                     @Override public void onSubMsg(int type, byte[] subBody) throws IOException {
                         try {
-                            ds.handleMsg(type, subBody);
+                            send(ds, type, subBody);
                         } catch (CodecException e) {
                             throw new IOException(e);
                         }

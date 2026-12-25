@@ -1,4 +1,4 @@
-[한국어](README.ko.md) | **English** · [Pages](https://rubidus-api.github.io/retespice_apk/) · [Releases](https://github.com/rubidus-api/retespice_apk/releases) · [APK v0.1.12](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.12/retespice-0.1.12.apk) · [Manual](https://rubidus-api.github.io/retespice_apk/en/manual/) · [PDF(en)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.12/retespice-manual-0.1.12-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.12/retespice-manual-0.1.12-ko.pdf)
+[한국어](README.ko.md) | **English** · [Pages](https://rubidus-api.github.io/retespice_apk/) · [Releases](https://github.com/rubidus-api/retespice_apk/releases) · [APK v0.1.13](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.13/retespice-0.1.13.apk) · [Manual](https://rubidus-api.github.io/retespice_apk/en/manual/) · [PDF(en)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.13/retespice-manual-0.1.13-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.13/retespice-manual-0.1.13-ko.pdf)
 
 # ReteSpice
 
@@ -12,7 +12,7 @@ A lightweight, pure-Java SPICE client for Android under the MIT license, inspire
 
 ## Status
 
-ReteSpice `v0.1.12` puts **Auto**, which fits the guest resolution to the display, first among the display mode buttons; **Fit** only scales the picture. It also avoids a crash of the SPICE server, and of the VM with it, when you connect while a video is playing.
+ReteSpice `v0.1.13` protects your data: the shared folder can no longer delete files when the guest moves or copies them onto themselves, and connections survive an interrupted save. Parts of the guest screen no longer keep an old picture after a large image.
 
 ## Features
 
@@ -43,7 +43,7 @@ Requires JDK and Android SDK command-line tools only (no Gradle, no AndroidX, no
 sh scripts/test.sh                 # Pure-Java unit, codec, loopback & soak tests
 sh scripts/build.sh                # Two-pass javac, api-check (minSdk 9 / Android 2.3), single-dex debug APK
 sh scripts/build.sh --unsigned     # Deterministic unsigned APK for reproducibility verification
-sh scripts/emulator.sh <avd-name> dist/retespice-0.1.12-debug.apk
+sh scripts/emulator.sh <avd-name> dist/retespice-0.1.13-debug.apk
 ```
 
 ## Guest Setup

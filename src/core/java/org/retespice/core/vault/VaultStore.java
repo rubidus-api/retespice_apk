@@ -4,7 +4,6 @@ package org.retespice.core.vault;
 import java.io.DataInputStream;
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.Charset;
 import java.security.MessageDigest;
@@ -14,6 +13,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
+import org.retespice.core.AtomicFiles;
 import org.retespice.core.config.Profile;
 
 /**
@@ -76,7 +76,7 @@ public final class VaultStore {
             boolean ok = false;
             try {
                 if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("cannot create the vault directory");
-                write(f, r.encode(), true);
+                AtomicFiles.write(f, r.encode(), true);
                 ok = true;
             } finally {
                 if (!ok) keys.delete(r.alias());
@@ -100,7 +100,7 @@ public final class VaultStore {
                 if (wait > 0L) throw new DelayException(wait);
                 before = tries.isFile() ? read(tries, 64) : null;
                 failures = failures(before) + 1;
-                write(tries, (failures + " " + nowMs).getBytes(ASCII), false);
+                AtomicFiles.write(tries, (failures + " " + nowMs).getBytes(ASCII), false);
             }
             boolean counted = false;
             long t0 = System.nanoTime();
@@ -112,13 +112,13 @@ public final class VaultStore {
                 counted = true;
                 // The wait starts when the answer is known: on a slow device the check itself takes long.
                 long end = nowMs + (System.nanoTime() - t0) / 1000000L;
-                synchronized (files) { write(tries, (failures + " " + end).getBytes(ASCII), false); }
+                synchronized (files) { AtomicFiles.write(tries, (failures + " " + end).getBytes(ASCII), false); }
                 throw wrong;
             } finally {
                 if (!counted) {
                     // Opened, or the device key failed: neither is a wrong PIN.
                     synchronized (files) {
-                        if (before == null) tries.delete(); else write(tries, before, false);
+                        if (before == null) tries.delete(); else AtomicFiles.write(tries, before, false);
                     }
                 }
             }
@@ -263,22 +263,4 @@ public final class VaultStore {
     }
 
     /** @param flush waits for the disk, for data a power cut must not lose; a killed app loses neither kind */
-    private static void write(File f, byte[] data, boolean flush) throws IOException {
-        File tmp = new File(f.getPath() + ".tmp");
-        boolean ok = false;
-        try {
-            FileOutputStream out = new FileOutputStream(tmp);
-            try {
-                out.write(data);
-                if (flush) out.getFD().sync();
-            } finally {
-                out.close();
-            }
-            if (!java.util.Arrays.equals(data, read(tmp, VaultRecord.MAX_BYTES))) throw new IOException("vault write check failed");
-            if (!tmp.renameTo(f)) throw new IOException("cannot replace the vault file");
-            ok = true;
-        } finally {
-            if (!ok) tmp.delete();
-        }
-    }
 }

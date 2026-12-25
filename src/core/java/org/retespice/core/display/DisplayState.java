@@ -619,7 +619,8 @@ public final class DisplayState {
 
     private void cachePut(long id, int w, int h, int[] argb, boolean hasAlpha) {
         if (argb == null || argb.length == 0) return;
-        long bytes = ((long) argb.length) * 4L;
+        int n = w * h; /* argb can be the longer scratch array */
+        long bytes = n * 4L;
         if (bytes > budget.pixmapCacheBytes) return;
 
         Long key = Long.valueOf(id);
@@ -634,8 +635,8 @@ public final class DisplayState {
             cacheTotalBytes -= oldest.bytes;
             it.remove();
         }
-        int[] copy = new int[argb.length];
-        System.arraycopy(argb, 0, copy, 0, argb.length);
+        int[] copy = new int[n];
+        System.arraycopy(argb, 0, copy, 0, n);
         cache.put(key, new PixmapEntry(id, w, h, copy, hasAlpha));
         cacheTotalBytes += bytes;
         cacheCountSnap = cache.size();
@@ -1715,29 +1716,22 @@ public final class DisplayState {
             for (int ci = 0; ci < nClips; ci++) {
                 Rect cr = (clip != null && clip.hasClip) ? baseR.intersect(clip.rects[ci]) : baseR;
                 if (cr.isEmpty()) continue;
-                int yStart = cr.top;
-                int yEnd = cr.bottom;
-                int xStart = cr.left;
-                int xEnd = cr.right;
-                int dyShift = srcArea.top - box.top;
-                int dxShift = srcArea.left - box.left;
-                if (yStart < box.top) yStart = box.top;
-                if (xStart < box.left) xStart = box.left;
-                if (yStart + dyShift < 0) yStart = -dyShift;
-                if (xStart + dxShift < 0) xStart = -dxShift;
-                if (yEnd + dyShift > srcH) yEnd = srcH - dyShift;
-                if (xEnd + dxShift > srcW) xEnd = srcW - dxShift;
-                int copyW = xEnd - xStart;
-                if (copyW <= 0 || yStart >= yEnd) continue;
-                if (!srcHasAlpha) {
-                    for (int y = yStart; y < yEnd; y++) {
-                        System.arraycopy(srcView, (y + dyShift) * srcW + (xStart + dxShift),
-                                dstPixels, y * dstW + xStart, copyW);
-                    }
-                } else {
-                    for (int y = yStart; y < yEnd; y++) {
-                        int sOff = (y + dyShift) * srcW + (xStart + dxShift);
-                        int dOff = y * dstW + xStart;
+                /* Server coordinates: the shift and the sums need more than 32 bits. */
+                long dy = (long) srcArea.top - box.top;
+                long dx = (long) srcArea.left - box.left;
+                long ys = Math.max(cr.top, -dy);
+                long xs = Math.max(cr.left, -dx);
+                long ye = Math.min(cr.bottom, srcH - dy);
+                long xe = Math.min(cr.right, srcW - dx);
+                if (xs >= xe || ys >= ye) continue;
+                int copyW = (int) (xe - xs);
+                int rows = (int) (ye - ys);
+                int sOff = (int) ((ys + dy) * srcW + xs + dx);
+                int dOff = (int) (ys * dstW + xs);
+                for (int r = 0; r < rows; r++, sOff += srcW, dOff += dstW) {
+                    if (!srcHasAlpha) {
+                        System.arraycopy(srcView, sOff, dstPixels, dOff, copyW);
+                    } else {
                         for (int i = 0; i < copyW; i++) {
                             dstPixels[dOff + i] = srcView[sOff + i] | 0xFF000000;
                         }
