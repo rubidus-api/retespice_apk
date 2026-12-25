@@ -268,7 +268,8 @@ final class AgentInputTests {
         for (int i = 1; i <= 50; i++) g.tell(VdAgent.FILE_XFER_START, VdAgent.encodeFileXferStart(i, "f" + i, 10));
         c.check("the guest hears that there are too many", await(new Cond() {
             @Override public boolean ok() {
-                return Collections.frequency(g.types, VdAgent.FILE_XFER_STATUS) == 46;
+                // Counting walks the list, and the agent's thread adds to it.
+                synchronized (g.types) { return Collections.frequency(g.types, VdAgent.FILE_XFER_STATUS) == 46; }
             }
         }));
         c.checkEq("four files wait for an answer", 4, g.offers.size());
