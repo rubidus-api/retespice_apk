@@ -105,6 +105,7 @@ public final class AndroidSessionTest {
         @Override public void onIncomingFileOffer(int id, String name, long size) {}
         @Override public void onFileXferNotice(String message) {}
         @Override public void onInputsLost() { inputsLost++; }
+        @Override public void onGuestClipboardTooLarge() {}
     }
 
     private static final class Rig {

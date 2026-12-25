@@ -2,7 +2,6 @@
 package org.retespice.apk;
 
 import android.app.Activity;
-import android.content.ContentResolver;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
@@ -56,35 +55,45 @@ public final class SafModern {
         return "upload.bin";
     }
 
-    public static byte[] readUriBytes(Activity activity, Intent data, int maxBytes) throws IOException {
+    /** Size of the document, or -1 when its provider does not tell. */
+    public static long querySize(Activity activity, Intent data) {
+        if (activity == null || data == null || data.getData() == null) return -1L;
+        Cursor c = null;
+        try {
+            c = activity.getContentResolver().query(
+                    data.getData(), new String[] { OpenableColumns.SIZE }, null, null, null);
+            if (c != null && c.moveToFirst() && !c.isNull(0)) return c.getLong(0);
+        } catch (RuntimeException ignored) {
+            /* the provider has no such column */
+        } finally {
+            if (c != null) c.close();
+        }
+        return -1L;
+    }
+
+    public static InputStream open(Activity activity, Intent data) throws IOException {
         if (activity == null || data == null || data.getData() == null) {
             throw new IOException("No document selected.");
         }
-        Uri uri = data.getData();
-        ContentResolver cr = activity.getContentResolver();
-        InputStream in = null;
+        InputStream in = activity.getContentResolver().openInputStream(data.getData());
+        if (in == null) throw new IOException("Cannot open selected document.");
+        return in;
+    }
+
+    public static byte[] readUriBytes(Activity activity, Intent data, int maxBytes) throws IOException {
+        InputStream in = open(activity, data);
         try {
-            in = cr.openInputStream(uri);
-            if (in == null) {
-                throw new IOException("Cannot open selected document.");
-            }
             ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buf = new byte[4096];
-            int total = 0;
-            int n;
-            while ((n = in.read(buf)) >= 0) {
-                if (n == 0) continue;
-                total += n;
-                if (total > maxBytes) {
+            byte[] buf = new byte[8192];
+            for (int n = in.read(buf); n >= 0; n = in.read(buf)) {
+                if (out.size() + n > maxBytes) {
                     throw new IOException("Selected file exceeds " + maxBytes + " bytes.");
                 }
                 out.write(buf, 0, n);
             }
             return out.toByteArray();
         } finally {
-            if (in != null) {
-                try { in.close(); } catch (IOException ignored) {}
-            }
+            try { in.close(); } catch (IOException ignored) {}
         }
     }
 }

@@ -1517,7 +1517,7 @@ public class ConnectionsActivity extends Activity {
                             playbackCh, recordCh, webdavCh, sharedDir,
                             initHolder[0], chListHolder[0], persist,
                             videoDecMask, new File(getFilesDir(), "received"));
-                    session.inputs.clientMouseReqSent = sentMouseModeReq;
+                    if (sentMouseModeReq) session.inputs.clientMouseRequested();
                     session.openAccess = openAccess;
                     handedOff = true;
                     SpiceSession.setActive(session);

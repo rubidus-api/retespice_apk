@@ -200,6 +200,8 @@
     <string name="toast_upload_legacy">파일 업로드 선택기는 Android 4.4 (API 19+)가 필요합니다.</string>
     <string name="toast_upload_started_fmt">%1$s 업로드 시작...</string>
     <string name="toast_upload_blocked">파일 전송이 꺼져 있거나 vdagent가 미연결입니다.</string>
+    <string name="toast_guest_clipboard_large">게스트 클립보드가 1 MB를 넘어 가져오지 않았습니다.</string>
+    <string name="upload_too_large_fmt">파일이 %1$d MB보다 큽니다.</string>
     <string name="dlg_incoming_file_title">게스트 파일 수신 요청</string>
     <string name="dlg_incoming_file_msg_fmt">\'%1$s\' (%2$d 바이트) 파일을 저장할까요?</string>
     <string name="btn_accept">저장</string>

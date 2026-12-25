@@ -1,4 +1,4 @@
-**한국어** | [English](README.md) · [Pages](https://rubidus-api.github.io/retespice_apk/ko/) · [Releases](https://github.com/rubidus-api/retespice_apk/releases) · [APK v0.1.14](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.14/retespice-0.1.14.apk) · [매뉴얼](https://rubidus-api.github.io/retespice_apk/ko/manual/) · [PDF(ko)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.14/retespice-manual-0.1.14-ko.pdf) · [PDF(en)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.14/retespice-manual-0.1.14-en.pdf)
+**한국어** | [English](README.md) · [Pages](https://rubidus-api.github.io/retespice_apk/ko/) · [Releases](https://github.com/rubidus-api/retespice_apk/releases) · [APK v0.1.15](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.15/retespice-0.1.15.apk) · [매뉴얼](https://rubidus-api.github.io/retespice_apk/ko/manual/) · [PDF(ko)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.15/retespice-manual-0.1.15-ko.pdf) · [PDF(en)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.15/retespice-manual-0.1.15-en.pdf)
 
 # ReteSpice
 
@@ -12,7 +12,7 @@ RubraSpice를 참고하여 만든 MIT 라이선스의 경량 순수 Java Android
 
 ## 상태
 
-ReteSpice `v0.1.14`는 서버가 응답을 멈춰도 바로 연결을 끊고 나오며, 누르고 있던 키를 게스트에서 놓아 줍니다. 메모리가 부족하면 앱 전체가 아니라 그 세션만 안내와 함께 끝납니다.
+ReteSpice `v0.1.15`는 16 MB까지의 파일을 게스트로 온전히 보냅니다. 이전에는 큰 파일이 잘릴 수 있었습니다. 게스트가 보낸 파일의 긴 한글 이름도 저장되며, 서버가 느려도 키가 눌린 채 남지 않습니다.
 
 ## 주요 기능
 
@@ -43,7 +43,7 @@ JDK 및 Android SDK CLI 도구만으로 빌드합니다(Gradle, AndroidX, GMS, N
 sh scripts/test.sh                 # 순수 Java 단위·코덱·루프백·소크 테스트
 sh scripts/build.sh                # 2-pass javac, api-check (minSdk 9 / Android 2.3), 단일 dex 디버그 APK
 sh scripts/build.sh --unsigned     # 재현성 검증용 미서명 APK 빌드
-sh scripts/emulator.sh <avd-name> dist/retespice-0.1.14-debug.apk
+sh scripts/emulator.sh <avd-name> dist/retespice-0.1.15-debug.apk
 ```
 
 ## 게스트 설정 안내

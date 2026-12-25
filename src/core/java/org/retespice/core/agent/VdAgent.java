@@ -27,6 +27,8 @@ public final class VdAgent {
     public static final int MAX_MSG_BYTES = 16 * 1024 * 1024;
     public static final int DEFAULT_MAX_CLIPBOARD = 8 * 1024 * 1024;
     public static final int DEFAULT_RX_TOKENS = 10;
+    /** Leaves room for " (1)" in the 255 bytes of a file name. */
+    public static final int MAX_NAME_BYTES = 180;
     public static final int FILE_XFER_DATA_CHUNK = 4096;
 
     /* VDAgentMessage types */
@@ -198,9 +200,14 @@ public final class VdAgent {
 
     /** Streaming VDAgentMessage reassembler over raw AGENT_DATA chunks. */
     public static final class RxStream {
+        private static final int START_BYTES = 65536;
+
         public interface MessageHandler {
+            /** @param payload null for a clipboard over the limit of this stream, which is not stored */
             void onMessage(int type, long opaque, byte[] payload);
         }
+
+        private final int maxClipboard;
 
         private final byte[] hdr = new byte[HDR_SIZE];
         private int hdrPos;
@@ -210,6 +217,10 @@ public final class VdAgent {
         private byte[] payload;
         private int payloadPos;
         private boolean readingPayload;
+
+        public RxStream() { this(MAX_MSG_BYTES); }
+
+        public RxStream(int maxClipboard) { this.maxClipboard = maxClipboard; }
 
         public void reset() {
             hdrPos = 0;
@@ -260,14 +271,22 @@ public final class VdAgent {
                             }
                             dispatched++;
                         } else {
-                            payload = new byte[msgSize];
+                            boolean skip = type == CLIPBOARD && msgSize > maxClipboard;
+                            payload = skip ? null : new byte[Math.min(msgSize, START_BYTES)];
                             readingPayload = true;
                         }
                     }
                 } else {
                     int need = msgSize - payloadPos;
                     int take = Math.min(need, end - pos);
-                    System.arraycopy(chunk, pos, payload, payloadPos, take);
+                    if (payload != null) {
+                        if (payloadPos + take > payload.length) {
+                            // Grows with the data that arrived, not with what the header promises.
+                            payload = Arrays.copyOf(payload,
+                                    (int) Math.min(msgSize, Math.max(payload.length * 4L, payloadPos + take)));
+                        }
+                        System.arraycopy(chunk, pos, payload, payloadPos, take);
+                    }
                     payloadPos += take;
                     pos += take;
                     if (payloadPos == msgSize) {
@@ -566,16 +585,23 @@ public final class VdAgent {
             }
         }
 
-        if (clean.length() > 180) {
-            int extDot = clean.lastIndexOf('.');
-            if (extDot > 0 && clean.length() - extDot <= 16) {
-                String ext = clean.substring(extDot);
-                clean = clean.substring(0, 180 - ext.length()) + ext;
-            } else {
-                clean = clean.substring(0, 180);
-            }
+        int dotAt = clean.lastIndexOf('.');
+        String ext = dotAt > 0 && clean.length() - dotAt <= 16 ? clean.substring(dotAt) : "";
+        String head = clean.substring(0, clean.length() - ext.length());
+        return cutUtf8(head, MAX_NAME_BYTES - ext.getBytes(UTF8).length) + ext;
+    }
+
+    /** Cuts between characters. File systems count bytes, and a Hangul syllable takes three. */
+    private static String cutUtf8(String s, int maxBytes) {
+        int bytes = 0;
+        int i = 0;
+        while (i < s.length()) {
+            int cp = s.codePointAt(i);
+            bytes += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+            if (bytes > maxBytes) break;
+            i += Character.charCount(cp);
         }
-        return clean;
+        return s.substring(0, i);
     }
 
     private static boolean isBidiControl(char c) {

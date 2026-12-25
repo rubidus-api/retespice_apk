@@ -6,6 +6,19 @@ This project follows Keep a Changelog.
 
 ## [Unreleased]
 
+## [0.1.15] - 2026-12-25
+
+### Fixed
+
+- Sending a file to the guest: files over about 10.7 MB could arrive cut off without a message. All files up to 16 MB now arrive complete, and the app stays usable while it reads them, also from a cloud folder.
+- Files from the guest: names of more than about 80 Hangul characters can be saved. A transfer that ends early is reported as failed and leaves no partial file. At most four files wait at a time, and the app asks about one after the other.
+- When the server reads slowly, keys and mouse buttons no longer stay pressed in the guest. Pointer moves and wheel steps are combined instead.
+- Copying text or changing the resolution no longer waits for a file that is being saved.
+
+### Changed
+
+- Guest clipboard text over 1 MB is not copied, and the app says so.
+
 ## [0.1.14] - 2026-12-25
 
 ### Fixed

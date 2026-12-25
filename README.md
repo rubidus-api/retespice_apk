@@ -1,4 +1,4 @@
-[한국어](README.ko.md) | **English** · [Pages](https://rubidus-api.github.io/retespice_apk/) · [Releases](https://github.com/rubidus-api/retespice_apk/releases) · [APK v0.1.14](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.14/retespice-0.1.14.apk) · [Manual](https://rubidus-api.github.io/retespice_apk/en/manual/) · [PDF(en)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.14/retespice-manual-0.1.14-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.14/retespice-manual-0.1.14-ko.pdf)
+[한국어](README.ko.md) | **English** · [Pages](https://rubidus-api.github.io/retespice_apk/) · [Releases](https://github.com/rubidus-api/retespice_apk/releases) · [APK v0.1.15](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.15/retespice-0.1.15.apk) · [Manual](https://rubidus-api.github.io/retespice_apk/en/manual/) · [PDF(en)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.15/retespice-manual-0.1.15-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.15/retespice-manual-0.1.15-ko.pdf)
 
 # ReteSpice
 
@@ -12,7 +12,7 @@ A lightweight, pure-Java SPICE client for Android under the MIT license, inspire
 
 ## Status
 
-ReteSpice `v0.1.14` leaves a session at once, even when the server has stopped answering, and releases the keys you were holding. Running out of memory ends the session with a message, no longer the whole app.
+ReteSpice `v0.1.15` sends files of up to 16 MB to the guest complete; before, large files could arrive cut off. Files from the guest keep long Hangul names, and keys no longer stay pressed when a slow server falls behind.
 
 ## Features
 
@@ -43,7 +43,7 @@ Requires JDK and Android SDK command-line tools only (no Gradle, no AndroidX, no
 sh scripts/test.sh                 # Pure-Java unit, codec, loopback & soak tests
 sh scripts/build.sh                # Two-pass javac, api-check (minSdk 9 / Android 2.3), single-dex debug APK
 sh scripts/build.sh --unsigned     # Deterministic unsigned APK for reproducibility verification
-sh scripts/emulator.sh <avd-name> dist/retespice-0.1.14-debug.apk
+sh scripts/emulator.sh <avd-name> dist/retespice-0.1.15-debug.apk
 ```
 
 ## Guest Setup

@@ -367,7 +367,7 @@ final class SafetyTests {
 
     private static String text(File f) throws IOException { return new String(Files.readAllBytes(f.toPath()), UTF8); }
 
-    private static void deleteTree(File f) {
+    static void deleteTree(File f) {
         if (!Files.isSymbolicLink(f.toPath()) && f.isDirectory()) {
             File[] kids = f.listFiles();
             for (int i = 0; kids != null && i < kids.length; i++) deleteTree(kids[i]);

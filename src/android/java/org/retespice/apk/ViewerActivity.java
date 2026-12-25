@@ -47,6 +47,11 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.LinkedList;
+
 import org.retespice.core.AppPalette;
 import org.retespice.core.ViewportMath;
 import org.retespice.core.config.GlobalSettings;
@@ -1556,27 +1561,54 @@ public class ViewerActivity extends Activity implements
         });
     }
 
+    private static final class FileOffer {
+        final int id;
+        final String name;
+        final long size;
+        FileOffer(int id, String name, long size) { this.id = id; this.name = name; this.size = size; }
+    }
+
+    /* UI thread */
+    private final LinkedList<FileOffer> fileOffers = new LinkedList<FileOffer>();
+    private AlertDialog fileOfferDialog;
+
     @Override
     public void onIncomingFileOffer(final int xferId, final String safeName, final long sizeBytes) {
         handler.post(new Runnable() {
             @Override public void run() {
-                if (isFinishing() || session == null) return;
-                new AlertDialog.Builder(ViewerActivity.this)
-                        .setTitle(R.string.dlg_incoming_file_title)
-                        .setMessage(getString(R.string.dlg_incoming_file_msg_fmt, safeName, sizeBytes))
-                        .setNegativeButton(R.string.btn_reject, new DialogInterface.OnClickListener() {
-                            @Override public void onClick(DialogInterface d, int w) {
-                                if (session != null) session.respondIncomingDownload(xferId, false);
-                            }
-                        })
-                        .setPositiveButton(R.string.btn_accept, new DialogInterface.OnClickListener() {
-                            @Override public void onClick(DialogInterface d, int w) {
-                                if (session != null) session.respondIncomingDownload(xferId, true);
-                            }
-                        })
-                        .show();
+                fileOffers.addLast(new FileOffer(xferId, safeName, sizeBytes));
+                showNextFileOffer();
             }
         });
+    }
+
+    /** One question at a time; leaving it with Back refuses the file. */
+    private void showNextFileOffer() {
+        if (fileOfferDialog != null || fileOffers.isEmpty() || isFinishing()) return;
+        final FileOffer o = fileOffers.removeFirst();
+        final boolean[] accepted = new boolean[1];
+        fileOfferDialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.dlg_incoming_file_title)
+                .setMessage(getString(R.string.dlg_incoming_file_msg_fmt, o.name, o.size))
+                .setNegativeButton(R.string.btn_reject, null)
+                .setPositiveButton(R.string.btn_accept, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) { accepted[0] = true; }
+                })
+                .create();
+        fileOfferDialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override public void onDismiss(DialogInterface d) {
+                if (fileOfferDialog == null) return; // the screen goes away; the next one asks again
+                fileOfferDialog = null;
+                session.respondIncomingDownload(o.id, accepted[0]);
+                showNextFileOffer();
+            }
+        });
+        fileOfferDialog.show();
+    }
+
+    @Override
+    public void onGuestClipboardTooLarge() {
+        onFileXferNotice(getString(R.string.toast_guest_clipboard_large));
     }
 
     @Override
@@ -1700,19 +1732,49 @@ public class ViewerActivity extends Activity implements
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode != REQ_UPLOAD_FILE || resultCode != RESULT_OK || data == null) return;
         if (Build.VERSION.SDK_INT < 19 || session == null) return;
-        try {
-            String name = SafModern.queryDisplayName(this, data);
-            byte[] bytes = SafModern.readUriBytes(this, data, MAX_UPLOAD_BYTES);
-            if (session.uploadFile(name, bytes)) {
-                Toast.makeText(this, getString(R.string.toast_upload_started_fmt, name),
-                        Toast.LENGTH_SHORT).show();
-            } else {
-                Toast.makeText(this, getString(R.string.toast_upload_blocked),
-                        Toast.LENGTH_SHORT).show();
+        session.uploadFile(new DocumentUpload(data));
+    }
+
+    /** The document the user picked. All of it but the messages runs on the upload thread. */
+    private final class DocumentUpload implements SpiceSession.UploadSource {
+        private final Intent data;
+        private byte[] whole; /* only when the provider does not tell the size */
+
+        DocumentUpload(Intent data) { this.data = data; }
+
+        @Override public String name() { return SafModern.queryDisplayName(ViewerActivity.this, data); }
+
+        @Override public long size() throws IOException {
+            long size = SafModern.querySize(ViewerActivity.this, data);
+            if (size < 0L) {
+                whole = SafModern.readUriBytes(ViewerActivity.this, data, MAX_UPLOAD_BYTES);
+                size = whole.length;
             }
-        } catch (Exception ex) {
-            Toast.makeText(this, getString(R.string.toast_file_read_error_fmt, ex.getMessage()),
-                    Toast.LENGTH_LONG).show();
+            if (size > MAX_UPLOAD_BYTES) {
+                throw new IOException(getString(R.string.upload_too_large_fmt, MAX_UPLOAD_BYTES >> 20));
+            }
+            return size;
+        }
+
+        @Override public InputStream open() throws IOException {
+            return whole != null ? new ByteArrayInputStream(whole) : SafModern.open(ViewerActivity.this, data);
+        }
+
+        @Override public void onStarted(String name) {
+            say(getString(R.string.toast_upload_started_fmt, name));
+        }
+
+        @Override public void onRefused(Exception cause) {
+            say(cause == null ? getString(R.string.toast_upload_blocked)
+                    : getString(R.string.toast_file_read_error_fmt, cause.getMessage()));
+        }
+
+        private void say(final String text) {
+            handler.post(new Runnable() {
+                @Override public void run() {
+                    Toast.makeText(ViewerActivity.this, text, Toast.LENGTH_LONG).show();
+                }
+            });
         }
     }
 
@@ -2137,13 +2199,14 @@ public class ViewerActivity extends Activity implements
 
         if (curImg != null && curImg.pixels != null && curImg.width > 0 && curImg.height > 0) {
             if (cursorBitmap == null || cursorBitmapGen != gen) {
-                if (cursorBitmap != null) cursorBitmap.recycle();
-                cursorBitmap = null;
+                Bitmap next;
                 try {
-                    cursorBitmap = Bitmap.createBitmap(curImg.width, curImg.height, Bitmap.Config.ARGB_8888);
+                    next = Bitmap.createBitmap(curImg.width, curImg.height, Bitmap.Config.ARGB_8888);
                 } catch (OutOfMemoryError oom) {
                     return; // the next frame tries again
                 }
+                if (cursorBitmap != null) cursorBitmap.recycle();
+                cursorBitmap = next;
                 cursorBitmap.setPixels(curImg.pixels, 0, curImg.width, 0, 0, curImg.width, curImg.height);
                 cursorBitmapGen = gen;
             }
@@ -2344,7 +2407,7 @@ public class ViewerActivity extends Activity implements
     private void reconnect() {
         if (session == null) return;
         ConnectionsActivity.requestReconnect(session);
-        session.setListener(null);
+        session.removeListener(this);
         session.close();
         startActivity(new Intent(this, ConnectionsActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
@@ -2353,7 +2416,7 @@ public class ViewerActivity extends Activity implements
 
     private void disconnectAndFinish() {
         if (session != null) {
-            session.setListener(null);
+            session.removeListener(this);
             session.close();
         }
         finish();
@@ -2371,6 +2434,11 @@ public class ViewerActivity extends Activity implements
         handler.removeCallbacks(wakeNudgeRunnable);
         handler.removeCallbacks(connectWakeRunnable);
         handler.removeCallbacks(inputsLostRunnable);
+        if (fileOfferDialog != null) {
+            AlertDialog open = fileOfferDialog;
+            fileOfferDialog = null;
+            open.dismiss();
+        }
         if (root != null && imeLayoutListener != null) {
             try {
                 root.getViewTreeObserver().removeGlobalOnLayoutListener(imeLayoutListener);
@@ -2404,7 +2472,7 @@ public class ViewerActivity extends Activity implements
             renderThread = null;
         }
         if (session != null) {
-            session.setListener(null);
+            session.removeListener(this);
             if (isFinishing()) session.close();
         }
         // The render loop owns both bitmaps, including after a timed-out join.

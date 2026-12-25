@@ -165,6 +165,12 @@ public final class E2eSpiceServer {
                         VdAgent.ANNOUNCE_CAPABILITIES, 0L,
                         VdAgent.encodeAnnounceCaps(true, new int[] { gCaps }));
                 writeMsg(out, SpiceProto.MSG_MAIN_AGENT_DATA, msg);
+                String offers = System.getenv("RS_E2E_FILES");
+                for (int i = 1; offers != null && i <= Integer.parseInt(offers); i++) {
+                    StringBuilder name = new StringBuilder().append(i);
+                    while (name.length() < 150) name.append('\uD55C');
+                    writeAgent(out, VdAgent.FILE_XFER_START, VdAgent.encodeFileXferStart(i, name + ".txt", 100000L));
+                }
                 System.out.println("[E2E] vdagent started; sent guest caps");
                 System.out.flush();
             } else if (hdr[0] == SpiceProto.MSGC_MAIN_AGENT_DATA) {
@@ -173,6 +179,12 @@ public final class E2eSpiceServer {
                 writeMsg(out, SpiceProto.MSG_MAIN_AGENT_TOKEN, refill);
                 rx.feed(body, 0, body.length, new VdAgent.RxStream.MessageHandler() {
                     @Override public void onMessage(int type, long opaque, byte[] payload) {
+                        if (type == VdAgent.FILE_XFER_DATA || type == VdAgent.FILE_XFER_START
+                                || type == VdAgent.FILE_XFER_STATUS) {
+                            try { handleFile(out, type, payload); }
+                            catch (Exception ex) { System.out.println("[E2E] file error " + ex); System.out.flush(); }
+                            return;
+                        }
                         System.out.println("[E2E] vdagent msg type=" + type + " len=" + payload.length);
                         if (type == VdAgent.MONITORS_CONFIG) {
                             VdAgent.MonitorConfig[] mcs = VdAgent.parseMonitorsConfig(payload);
@@ -191,6 +203,43 @@ public final class E2eSpiceServer {
                 });
             }
         }
+    }
+
+    private static void writeAgent(OutputStream out, int type, byte[] payload) throws IOException {
+        for (byte[] part : VdAgent.packAndChunk(type, 0L, payload)) {
+            writeMsg(out, SpiceProto.MSG_MAIN_AGENT_DATA, part);
+        }
+    }
+
+    private java.security.MessageDigest upload;
+    private long uploadLeft;
+
+    /** Takes every file and logs its hash; RS_E2E_FILES=n offers n files of 100,000 bytes. */
+    private void handleFile(OutputStream out, int type, byte[] payload) throws Exception {
+        if (type == VdAgent.FILE_XFER_START) {
+            VdAgent.FileXferStart f = VdAgent.parseFileXferStart(payload);
+            upload = java.security.MessageDigest.getInstance("SHA-256");
+            uploadLeft = f.sizeBytes;
+            System.out.println("[E2E] file start " + f.safeName + " " + f.sizeBytes);
+            writeAgent(out, VdAgent.FILE_XFER_STATUS,
+                    VdAgent.encodeFileXferStatus(f.id, VdAgent.FILE_XFER_STATUS_CAN_SEND_DATA));
+        } else if (type == VdAgent.FILE_XFER_DATA) {
+            VdAgent.FileXferData d = VdAgent.parseFileXferData(payload);
+            upload.update(d.data);
+            uploadLeft -= d.data.length;
+            if (uploadLeft > 0L) return;
+            System.out.println("[E2E] file sha256 "
+                    + String.format("%064x", new java.math.BigInteger(1, upload.digest())));
+            writeAgent(out, VdAgent.FILE_XFER_STATUS,
+                    VdAgent.encodeFileXferStatus(d.id, VdAgent.FILE_XFER_STATUS_SUCCESS));
+        } else {
+            VdAgent.FileXferStatus st = VdAgent.parseFileXferStatus(payload);
+            System.out.println("[E2E] file " + st.id + " status " + VdAgent.statusName(st.result));
+            if (st.result != VdAgent.FILE_XFER_STATUS_CAN_SEND_DATA) return;
+            writeAgent(out, VdAgent.FILE_XFER_DATA,
+                    VdAgent.encodeFileXferData(st.id, new byte[100000], 0, 100000));
+        }
+        System.out.flush();
     }
 
     private void handleDisplay(InputStream in, OutputStream out) throws Exception {

@@ -11,11 +11,11 @@ Install and run `spice-vdagent` inside Linux guests (or **SPICE Guest Tools** on
 
 ### Clipboard Synchronization
 
-Choose your clipboard policy in **Settings** (`bidirectional`, `host_to_guest`, `guest_to_host`, or `off`). You can also send clipboard text manually at any time using **Paste -> Guest** in the viewer menu.
+Choose your clipboard policy in **Settings** (`bidirectional`, `host_to_guest`, `guest_to_host`, or `off`). You can also send clipboard text manually at any time using **Paste -> Guest** in the viewer menu. Guest text over 1 MB is not copied; the app tells you when that happens.
 
 ### File Transfer
 
-- **Host to Guest**: Use **Send File to Guest** in the menu (uses Android SAF on supported versions).
+- **Host to Guest**: Use **Upload...** in the menu (uses Android SAF on supported versions). One file may be up to 16 MB.
 - **Guest to Host**: Controlled by the **Incoming File Policy** in Global Settings: `off`, `ask` (default), or `auto`.
 - **Safety**: Incoming filenames are sanitized strictly — path separators, traversal sequences, control characters, and Unicode Bidi overrides are stripped, and Windows reserved device names are prefixed safely.
 

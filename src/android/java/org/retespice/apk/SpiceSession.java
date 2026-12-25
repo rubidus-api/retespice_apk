@@ -6,19 +6,13 @@ import android.graphics.BitmapFactory;
 import android.os.Build;
 import android.os.Process;
 
-import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
-import java.nio.charset.Charset;
-import java.util.HashMap;
-import java.util.LinkedList;
-import java.util.List;
-import java.util.Map;
-import java.util.concurrent.LinkedBlockingQueue;
+import java.io.InputStream;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import org.retespice.core.agent.AgentChannel;
 import org.retespice.core.agent.VdAgent;
 import org.retespice.core.audio.AudioState;
 import org.retespice.core.codec.CodecException;
@@ -28,6 +22,7 @@ import org.retespice.core.cursor.CursorState;
 import org.retespice.core.diag.LogRing;
 import org.retespice.core.display.DisplayBudget;
 import org.retespice.core.display.DisplayState;
+import org.retespice.core.input.InputSender;
 import org.retespice.core.input.InputTracker;
 import org.retespice.core.input.InputsState;
 import org.retespice.core.input.XtScancode;
@@ -48,11 +43,7 @@ import org.retespice.core.webdav.WebDavServer;
  */
 final class SpiceSession implements Closeable {
 
-    private static final Charset UTF8 = Charset.forName("UTF-8");
-    private static final int MAX_PENDING_AGENT_CHUNKS = 8192;
-    private static final int MAX_INPUT_CMD_QUEUE = 256;
     private static final long RELEASE_KEYS_MS = 300L;
-    private static final long MAX_DOWNLOAD_BYTES = 16L * 1024L * 1024L;
 
     static final class StreamOverlaySnapshot {
         Bitmap bitmap;
@@ -79,33 +70,7 @@ final class SpiceSession implements Closeable {
         void onFileXferNotice(String message);
         /** The guest no longer gets keys, mouse or touch, although the picture goes on. */
         void onInputsLost();
-    }
-
-    private static final class OutgoingUpload {
-        final int id;
-        final String safeName;
-        final byte[] data;
-        volatile boolean startedSending;
-
-        OutgoingUpload(int id, String safeName, byte[] data) {
-            this.id = id;
-            this.safeName = safeName;
-            this.data = data;
-        }
-    }
-
-    private static final class IncomingDownload {
-        final int id;
-        final String safeName;
-        final long expectedSize;
-        boolean accepted;
-        final ByteArrayOutputStream data = new ByteArrayOutputStream();
-
-        IncomingDownload(int id, String safeName, long expectedSize) {
-            this.id = id;
-            this.safeName = safeName;
-            this.expectedSize = expectedSize;
-        }
+        void onGuestClipboardTooLarge();
     }
 
     private static final Object ACTIVE_LOCK = new Object();
@@ -144,8 +109,9 @@ final class SpiceSession implements Closeable {
     final DisplayBudget budget;
     final DisplayState display;
     final CursorState cursor = new CursorState();
-    final InputsState inputs = new InputsState();
-    final InputTracker tracker = new InputTracker();
+    final InputSender inputs;
+    final InputTracker tracker;
+    final AgentChannel agent;
     final SpiceChannel mainCh;
     final SpiceChannel displayCh;
     final SpiceChannel inputsCh;
@@ -156,7 +122,6 @@ final class SpiceSession implements Closeable {
     final SpiceChannel.MainInit mainInit;
     final SpiceChannel.ChannelId[] channels;
     private final Runnable onPersistSettings;
-    private final File receivedDir;
     private final File webdavDir;
 
     /* Audio & WebDAV state */
@@ -220,40 +185,15 @@ final class SpiceSession implements Closeable {
     private DisplayState.Rect[] overlayClipRects;
 
 
-    /* vdagent state */
-    private final Object agentLock = new Object();
-    private final VdAgent.RxStream agentRx = new VdAgent.RxStream();
-    private final LinkedList<byte[]> agentTxChunks = new LinkedList<byte[]>();
-    private final Map<Integer, OutgoingUpload> uploads = new HashMap<Integer, OutgoingUpload>();
-    private final Map<Integer, IncomingDownload> downloads = new HashMap<Integer, IncomingDownload>();
-    private volatile boolean agentConnected;
-    private int agentTxTokens;
-    private int agentRxConsumed;
-    private int[] guestAgentCaps;
-    private int lastSentResizeW;
-    private int lastSentResizeH;
-    private int lastForcedW;
-    private int lastForcedH;
-    private int forcedAttempts;
-    private long lastForcedMs;
-    private volatile String lastHostClipboard = "";
-    private int nextXferId = 1;
-
     volatile long supportedMouseModes;
     volatile long currentMouseMode;
 
     private final AtomicBoolean closed = new AtomicBoolean(false);
-    private final Object inputLock = new Object();
-    private final LinkedList<Runnable> inputCmdQueue = new LinkedList<Runnable>();
-    private final InputsState.MotionCoalescer motionCoalescer = new InputsState.MotionCoalescer();
-    private volatile boolean inputsBroken;
-    private volatile int activeButtonsMask;
 
     int activeMouseButtonsMask() {
-        return activeButtonsMask;
+        return inputs.activeButtons();
     }
-    private long lastMotionSentMs;
-    private final LinkedBlockingQueue<Runnable> agentTxQueue = new LinkedBlockingQueue<Runnable>(256);
+
     private volatile SessionListener listener;
     private volatile String disconnectReason;
     private volatile boolean started;
@@ -336,8 +276,15 @@ final class SpiceSession implements Closeable {
         this.channels = channels;
         this.onPersistSettings = onPersistSettings;
         this.videoDecMask = videoDecMask;
-        this.receivedDir = receivedDir;
         this.recordEngine = new AudioRecordEngine(recordState, logRing);
+        this.inputs = new InputSender(inputsCh, logRing, new InputSender.Listener() {
+            @Override public void onInputsLost() {
+                SessionListener l = listener;
+                if (l != null) l.onInputsLost();
+            }
+        });
+        this.tracker = inputs.tracker;
+        this.agent = new AgentChannel(new AgentLink(), new AgentHost(), settings, logRing, receivedDir);
         byte[] pref = VideoNegotiator.preferenceOrder(videoDecMask, 0);
         this.videoPreferredFirst = pref.length > 0 ? (pref[0] & 0xFF) : SpiceProto.VIDEO_CODEC_MJPEG;
 
@@ -377,16 +324,22 @@ final class SpiceSession implements Closeable {
         }
     }
 
+    /** Does nothing when another screen has taken over already. */
+    void removeListener(SessionListener l) {
+        if (listener == l) listener = null;
+    }
+
     void setListener(SessionListener l) {
         this.listener = l;
         if (l != null) {
             if (disconnectReason != null) {
                 l.onDisconnected(disconnectReason);
             }
-            if (agentConnected) {
+            if (agent.isConnected()) {
                 l.onAgentStateChanged(true);
             }
-            if (inputsBroken && !closed.get()) l.onInputsLost();
+            for (AgentChannel.Offer o : agent.openOffers()) l.onIncomingFileOffer(o.id, o.name, o.size);
+            if (inputs.isLost() && !closed.get()) l.onInputsLost();
             boolean hasPrimary;
             synchronized (display.lock) {
                 hasPrimary = (display.primarySurface() != null);
@@ -511,7 +464,7 @@ final class SpiceSession implements Closeable {
     }
 
     boolean isAgentConnected() {
-        return agentConnected;
+        return agent.isConnected();
     }
 
     boolean isServerMouseMode() {
@@ -553,7 +506,13 @@ final class SpiceSession implements Closeable {
         }
 
         agentTxThread = spawnDaemon("retespice-agent-tx", new Runnable() {
-            @Override public void run() { runAgentTxLoop(); }
+            @Override public void run() {
+                try {
+                    agent.runSender();
+                } catch (InterruptedException ignored) {
+                    /* the session ends */
+                }
+            }
         });
         mainThread = spawnDaemon("retespice-main", new Runnable() {
             @Override public void run() { runMainLoop(); }
@@ -565,7 +524,10 @@ final class SpiceSession implements Closeable {
                 @Override public void run() { runInputsLoop(); }
             });
             inputTxThread = spawnDaemon("retespice-input-tx", new Runnable() {
-                @Override public void run() { runInputTxLoop(); }
+                @Override public void run() {
+                    raisePriority();
+                    inputs.run();
+                }
             });
         }
         if (cursorCh != null) {
@@ -677,155 +639,28 @@ final class SpiceSession implements Closeable {
         }
     }
 
-    private void offerInputCmdLocked(Runnable r) {
-        if (inputCmdQueue.size() >= MAX_INPUT_CMD_QUEUE) {
-            inputCmdQueue.removeFirst();
-        }
-        inputCmdQueue.addLast(r);
+    private static void raisePriority() {
+        try { Process.setThreadPriority(-2); } catch (RuntimeException ignored) {}
     }
 
-    private void markInputsBroken(Exception ex) {
-        boolean first;
-        synchronized (inputLock) {
-            first = !inputsBroken && !closed.get();
-            inputsBroken = true;
-            inputCmdQueue.clear();
-            motionCoalescer.clear();
-            inputLock.notifyAll();
-        }
-        if (first) {
-            logRing.append("Inputs channel lost: " + ex.getMessage());
-            SessionListener l = listener;
-            if (l != null) l.onInputsLost();
-        }
-    }
+    /* ================= input ================= */
 
-    private void enqueueInput(Runnable r) {
-        if (closed.get() || inputsBroken || inputsCh == null) return;
-        synchronized (inputLock) {
-            offerInputCmdLocked(r);
-            inputLock.notifyAll();
-        }
-    }
+    void sendMouseMoveAbsolute(int gx, int gy, int displayId) { inputs.moveTo(gx, gy, displayId); }
 
-    private void enqueueAgentTask(Runnable r) {
-        if (closed.get()) return;
-        if (!agentTxQueue.offer(r)) {
-            logRing.append("agent-tx queue full; dropping task");
-        }
-    }
+    void sendMouseMoveRelative(int dx, int dy) { inputs.moveBy(dx, dy); }
 
-    void sendMouseMoveAbsolute(final int gx, final int gy, final int displayId) {
-        if (closed.get() || inputsBroken || inputsCh == null) return;
-        synchronized (inputLock) {
-            motionCoalescer.enqueuePosition(gx, gy, displayId);
-            inputLock.notifyAll();
-        }
-    }
+    void sendMouseButton(int button, boolean down) { inputs.button(button, down); }
 
-    void sendMouseMoveRelative(final int dx, final int dy) {
-        if (dx == 0 && dy == 0) return;
-        if (closed.get() || inputsBroken || inputsCh == null) return;
-        synchronized (inputLock) {
-            motionCoalescer.enqueueMotion(dx, dy);
-            inputLock.notifyAll();
-        }
-    }
+    void sendMouseWheel(int steps) { inputs.wheel(Math.max(-8, Math.min(8, steps))); }
 
-    void sendMouseButton(final int button, final boolean down) {
-        if (closed.get() || inputsBroken || inputsCh == null) return;
-        synchronized (inputLock) {
-            int bMask = InputTracker.buttonToMask(button);
-            if (bMask != 0) {
-                activeButtonsMask = down ? (activeButtonsMask | bMask) : (activeButtonsMask & ~bMask);
-            }
-            final int[] snap = new int[3];
-            if (motionCoalescer.takePosition(snap)) {
-                offerInputCmdLocked(new Runnable() {
-                    @Override public void run() {
-                        try {
-                            InputsState.sendMousePosition(inputsCh, snap[0], snap[1], tracker.buttonsMask(), snap[2]);
-                            synchronized (inputLock) {
-                                inputs.motionsInFlight++;
-                                lastMotionSentMs = System.currentTimeMillis();
-                            }
-                        } catch (IOException ex) {
-                            markInputsBroken(ex);
-                        }
-                    }
-                });
-            }
-            offerInputCmdLocked(new Runnable() {
-                @Override public void run() {
-                    try {
-                        tracker.onMouseButton(button, down);
-                        int mask = tracker.buttonsMask();
-                        if (down) {
-                            InputsState.sendMousePress(inputsCh, button, mask);
-                        } else {
-                            InputsState.sendMouseRelease(inputsCh, button, mask);
-                        }
-                    } catch (IOException ex) {
-                        markInputsBroken(ex);
-                    }
-                }
-            });
-            inputLock.notifyAll();
-        }
-    }
-
-    void sendMouseWheel(final int steps) {
-        if (steps == 0) return;
-        final int btn = steps > 0 ? SpiceProto.MOUSE_BUTTON_UP : SpiceProto.MOUSE_BUTTON_DOWN;
-        final int count = Math.min(8, Math.abs(steps));
-        enqueueInput(new Runnable() {
-            @Override public void run() {
-                try {
-                    for (int i = 0; i < count; i++) {
-                        int mask = tracker.buttonsMask();
-                        inputsCh.writeMsgBuffered(SpiceProto.MSGC_INPUTS_MOUSE_PRESS,
-                                InputsState.encodeMouseButton(btn, mask | InputTracker.buttonToMask(btn)));
-                        inputsCh.writeMsgBuffered(SpiceProto.MSGC_INPUTS_MOUSE_RELEASE,
-                                InputsState.encodeMouseButton(btn, mask));
-                    }
-                    inputsCh.flushTx();
-                } catch (IOException ex) {
-                    markInputsBroken(ex);
-                }
-            }
-        });
-    }
-
-    void sendKey(final int xtMake, final boolean down) {
-        if (xtMake == 0) return;
-        enqueueInput(new Runnable() {
-            @Override public void run() {
-                try {
-                    tracker.onKey(xtMake, down);
-                    if (down) {
-                        InputsState.sendKeyDown(inputsCh, xtMake);
-                    } else {
-                        InputsState.sendKeyUp(inputsCh, xtMake);
-                    }
-                } catch (IOException ex) {
-                    markInputsBroken(ex);
-                }
-            }
-        });
-    }
+    void sendKey(int xtMake, boolean down) { inputs.key(xtMake, down); }
 
     void sendKeyRepeatDown(final int xtMake) {
         if (xtMake == 0) return;
-        enqueueInput(new Runnable() {
-            @Override public void run() {
-                try {
-                    if (!tracker.isKeyDown(xtMake)) {
-                        tracker.onKey(xtMake, true);
-                    }
-                    InputsState.sendKeyDown(inputsCh, xtMake);
-                } catch (IOException ex) {
-                    markInputsBroken(ex);
-                }
+        inputs.enqueueDroppable(new InputSender.Command() {
+            @Override public void send(SpiceChannel ch) throws IOException {
+                tracker.onKey(xtMake, true);
+                InputsState.sendKeyDown(ch, xtMake);
             }
         });
     }
@@ -835,122 +670,76 @@ final class SpiceSession implements Closeable {
             final boolean needCtrl, final boolean needAlt,
             final boolean needShift, final boolean needMeta) {
         if (xtMake == 0) return;
-        enqueueInput(new Runnable() {
-            @Override public void run() {
-                try {
-                    if (down) {
-                        if (needCtrl) { tracker.onKey(XtScancode.LCTRL, true); InputsState.sendKeyDownBuffered(inputsCh, XtScancode.LCTRL); }
-                        if (needAlt) { tracker.onKey(XtScancode.LALT, true); InputsState.sendKeyDownBuffered(inputsCh, XtScancode.LALT); }
-                        if (needShift) { tracker.onKey(XtScancode.LSHIFT, true); InputsState.sendKeyDownBuffered(inputsCh, XtScancode.LSHIFT); }
-                        if (needMeta) { tracker.onKey(XtScancode.LWIN, true); InputsState.sendKeyDownBuffered(inputsCh, XtScancode.LWIN); }
-                        tracker.onKey(xtMake, true);
-                        InputsState.sendKeyDownBuffered(inputsCh, xtMake);
-                    } else {
-                        tracker.onKey(xtMake, false);
-                        InputsState.sendKeyUpBuffered(inputsCh, xtMake);
-                        if (needMeta) { tracker.onKey(XtScancode.LWIN, false); InputsState.sendKeyUpBuffered(inputsCh, XtScancode.LWIN); }
-                        if (needShift) { tracker.onKey(XtScancode.LSHIFT, false); InputsState.sendKeyUpBuffered(inputsCh, XtScancode.LSHIFT); }
-                        if (needAlt) { tracker.onKey(XtScancode.LALT, false); InputsState.sendKeyUpBuffered(inputsCh, XtScancode.LALT); }
-                        if (needCtrl) { tracker.onKey(XtScancode.LCTRL, false); InputsState.sendKeyUpBuffered(inputsCh, XtScancode.LCTRL); }
-                    }
-                    inputsCh.flushTx();
-                } catch (IOException ex) {
-                    markInputsBroken(ex);
+        final int[] mods = {
+            needCtrl ? XtScancode.LCTRL : 0, needAlt ? XtScancode.LALT : 0,
+            needShift ? XtScancode.LSHIFT : 0, needMeta ? XtScancode.LWIN : 0
+        };
+        inputs.enqueue(new InputSender.Command() {
+            @Override public void send(SpiceChannel ch) throws IOException {
+                if (down) {
+                    for (int i = 0; i < mods.length; i++) hold(ch, mods[i], true);
+                    hold(ch, xtMake, true);
+                } else {
+                    hold(ch, xtMake, false);
+                    for (int i = mods.length - 1; i >= 0; i--) hold(ch, mods[i], false);
                 }
+                ch.flushTx();
             }
         });
     }
 
-    void sendKeyTap(final int xtMake) {
+    private void hold(SpiceChannel ch, int xtMake, boolean down) throws IOException {
         if (xtMake == 0) return;
-        enqueueInput(new Runnable() {
-            @Override public void run() {
-                try {
-                    InputsState.sendKeyDownBuffered(inputsCh, xtMake);
-                    InputsState.sendKeyUpBuffered(inputsCh, xtMake);
-                    inputsCh.flushTx();
-                } catch (IOException ex) {
-                    markInputsBroken(ex);
-                }
-            }
-        });
+        tracker.onKey(xtMake, down);
+        if (down) InputsState.sendKeyDownBuffered(ch, xtMake);
+        else InputsState.sendKeyUpBuffered(ch, xtMake);
     }
 
-    void sendBackspaces(final int count) {
-        final int n = Math.min(64, Math.max(0, count));
-        if (n == 0) return;
-        enqueueInput(new Runnable() {
-            @Override public void run() {
-                try {
-                    for (int i = 0; i < n; i++) {
-                        InputsState.sendKeyDownBuffered(inputsCh, XtScancode.BACKSPACE);
-                        InputsState.sendKeyUpBuffered(inputsCh, XtScancode.BACKSPACE);
-                    }
-                    inputsCh.flushTx();
-                } catch (IOException ex) {
-                    markInputsBroken(ex);
-                }
-            }
-        });
-    }
+    void sendKeyTap(int xtMake) { sendTaps(xtMake, 1); }
 
-    void sendForwardDeletes(final int count) {
-        final int n = Math.min(64, Math.max(0, count));
-        if (n == 0) return;
-        enqueueInput(new Runnable() {
-            @Override public void run() {
-                try {
-                    for (int i = 0; i < n; i++) {
-                        InputsState.sendKeyDownBuffered(inputsCh, XtScancode.DELETE);
-                        InputsState.sendKeyUpBuffered(inputsCh, XtScancode.DELETE);
-                    }
-                    inputsCh.flushTx();
-                } catch (IOException ex) {
-                    markInputsBroken(ex);
+    void sendBackspaces(int count) { sendTaps(XtScancode.BACKSPACE, count); }
+
+    void sendForwardDeletes(int count) { sendTaps(XtScancode.DELETE, count); }
+
+    private void sendTaps(final int xtMake, int count) {
+        final int n = Math.min(64, count);
+        if (xtMake == 0 || n <= 0) return;
+        inputs.enqueue(new InputSender.Command() {
+            @Override public void send(SpiceChannel ch) throws IOException {
+                for (int i = 0; i < n; i++) {
+                    InputsState.sendKeyDownBuffered(ch, xtMake);
+                    InputsState.sendKeyUpBuffered(ch, xtMake);
                 }
+                ch.flushTx();
             }
         });
     }
 
     void sendAsciiText(final String text) {
         if (text == null || text.length() == 0) return;
-        enqueueInput(new Runnable() {
-            @Override public void run() {
-                try {
-                    sendAsciiTextNow(text);
-                } catch (IOException ex) {
-                    markInputsBroken(ex);
-                }
-            }
+        inputs.enqueue(new InputSender.Command() {
+            @Override public void send(SpiceChannel ch) throws IOException { typeAscii(ch, text); }
         });
     }
 
-    private void sendAsciiTextNow(String text) throws IOException {
-        boolean any = false;
+    private static void typeAscii(SpiceChannel ch, String text) throws IOException {
         for (int i = 0; i < text.length(); i++) {
             int packed = XtScancode.asciiToKey(text.charAt(i));
             if (packed == 0) continue;
             boolean shift = (packed & XtScancode.SHIFT_FLAG) != 0;
             int make = packed & ~XtScancode.SHIFT_FLAG;
-            if (shift) InputsState.sendKeyDownBuffered(inputsCh, XtScancode.LSHIFT);
-            InputsState.sendKeyDownBuffered(inputsCh, make);
-            InputsState.sendKeyUpBuffered(inputsCh, make);
-            if (shift) InputsState.sendKeyUpBuffered(inputsCh, XtScancode.LSHIFT);
-            any = true;
+            if (shift) InputsState.sendKeyDownBuffered(ch, XtScancode.LSHIFT);
+            InputsState.sendKeyDownBuffered(ch, make);
+            InputsState.sendKeyUpBuffered(ch, make);
+            if (shift) InputsState.sendKeyUpBuffered(ch, XtScancode.LSHIFT);
         }
-        if (any) {
-            inputsCh.flushTx();
-        }
+        ch.flushTx();
     }
 
-    boolean canUnicodeClipboardPaste() {
-        String mode = settings.clipboardMode;
-        return agentConnected && !"off".equals(mode) && !"guest_to_host".equals(mode);
-    }
+    boolean canUnicodeClipboardPaste() { return agent.canPushClipboard(); }
 
     void sendHangulAs2Beolsik(String text) {
-        String ascii = XtScancode.hangulTo2BeolsikAscii(text);
-        if (ascii.length() > 0) sendAsciiText(ascii);
+        sendAsciiText(XtScancode.hangulTo2BeolsikAscii(text));
     }
 
     void sendUnicodeTextViaClipboard(final String text) {
@@ -959,99 +748,93 @@ final class SpiceSession implements Closeable {
             sendHangulAs2Beolsik(text);
             return;
         }
-        enqueueInput(new Runnable() {
-            @Override public void run() {
-                int mySeq;
-                synchronized (unicodePasteLock) {
-                    mySeq = ++unicodePasteSeq;
-                    unicodePasteServedSeq = 0;
-                }
-                if (!pushHostClipboardText(text)) {
-                    try {
-                        String fallback = XtScancode.hangulTo2BeolsikAscii(text);
-                        if (fallback.length() > 0) sendAsciiTextNow(fallback);
-                    } catch (IOException ex) {
-                        markInputsBroken(ex);
-                    }
-                    return;
-                }
-                boolean served = false;
-                long deadline = System.currentTimeMillis() + 250L;
-                synchronized (unicodePasteLock) {
-                    while (!closed.get() && unicodePasteServedSeq != mySeq) {
-                        long rem = deadline - System.currentTimeMillis();
-                        if (rem <= 0L) break;
-                        try {
-                            unicodePasteLock.wait(rem);
-                        } catch (InterruptedException ignored) {
-                            return;
-                        }
-                    }
-                    served = (unicodePasteServedSeq == mySeq);
-                }
-                if (!served || closed.get()) {
-                    try {
-                        String fallback = XtScancode.hangulTo2BeolsikAscii(text);
-                        if (fallback.length() > 0) sendAsciiTextNow(fallback);
-                    } catch (IOException ex) {
-                        markInputsBroken(ex);
-                    }
-                    return;
-                }
+        inputs.enqueue(new InputSender.Command() {
+            @Override public void send(SpiceChannel ch) throws IOException {
                 try {
+                    if (!offerPaste(text)) {
+                        typeAscii(ch, XtScancode.hangulTo2BeolsikAscii(text));
+                        return;
+                    }
                     Thread.sleep(15L);
-                } catch (InterruptedException ignored) {
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
                     return;
                 }
-                try {
-                    InputsState.sendKeyDownBuffered(inputsCh, XtScancode.LCTRL);
-                    InputsState.sendKeyDownBuffered(inputsCh, 0x2F /* V */);
-                    InputsState.sendKeyUpBuffered(inputsCh, 0x2F /* V */);
-                    InputsState.sendKeyUpBuffered(inputsCh, XtScancode.LCTRL);
-                    inputsCh.flushTx();
-                } catch (IOException ex) {
-                    markInputsBroken(ex);
-                }
+                InputsState.sendKeyDownBuffered(ch, XtScancode.LCTRL);
+                InputsState.sendKeyDownBuffered(ch, 0x2F /* V */);
+                InputsState.sendKeyUpBuffered(ch, 0x2F /* V */);
+                InputsState.sendKeyUpBuffered(ch, XtScancode.LCTRL);
+                ch.flushTx();
             }
         });
+    }
+
+    /** Puts the text on the guest clipboard. False when the guest does not fetch it within 250 ms. */
+    private boolean offerPaste(String text) throws InterruptedException {
+        int mySeq;
+        synchronized (unicodePasteLock) {
+            mySeq = ++unicodePasteSeq;
+            unicodePasteServedSeq = 0;
+        }
+        if (!agent.pushClipboard(text)) return false;
+        long deadline = System.currentTimeMillis() + 250L;
+        synchronized (unicodePasteLock) {
+            while (!closed.get() && unicodePasteServedSeq != mySeq) {
+                long rem = deadline - System.currentTimeMillis();
+                if (rem <= 0L) return false;
+                unicodePasteLock.wait(rem);
+            }
+            return !closed.get();
+        }
     }
 
     void sendCtrlAltDel() {
-        enqueueInput(new Runnable() {
-            @Override public void run() {
-                try {
-                    InputsState.sendCtrlAltDel(inputsCh);
-                } catch (IOException ex) {
-                    markInputsBroken(ex);
-                }
-            }
+        inputs.enqueue(new InputSender.Command() {
+            @Override public void send(SpiceChannel ch) throws IOException { InputsState.sendCtrlAltDel(ch); }
         });
     }
 
-    void releaseAllInputs() {
-        activeButtonsMask = 0;
-        enqueueInput(new Runnable() {
-            @Override public void run() {
-                tracker.releaseAll(inputsCh);
-            }
-        });
+    void releaseAllInputs() { inputs.releaseAll(); }
+
+    /* ================= guest agent ================= */
+
+    private final class AgentLink implements AgentChannel.Link {
+        @Override public void start(int tokens) throws IOException { mainCh.sendAgentStart(tokens); }
+        @Override public void data(byte[] chunk) throws IOException { mainCh.sendAgentData(chunk); }
+        @Override public void tokens(int count) throws IOException { mainCh.sendAgentTokens(count); }
     }
 
-    /* ================= vdagent public API ================= */
+    private final class AgentHost implements AgentChannel.Host {
+        @Override public void onAgentState(boolean connected) {
+            SessionListener l = listener;
+            if (l != null) l.onAgentStateChanged(connected);
+        }
+        @Override public void onGuestClipboard(String text) {
+            SessionListener l = listener;
+            if (l != null) l.onGuestClipboardText(text);
+        }
+        @Override public void onGuestClipboardTooLarge() {
+            SessionListener l = listener;
+            if (l != null) l.onGuestClipboardTooLarge();
+        }
+        @Override public void onClipboardServed() {
+            synchronized (unicodePasteLock) {
+                unicodePasteServedSeq = unicodePasteSeq;
+                unicodePasteLock.notifyAll();
+            }
+        }
+        @Override public void onFileOffer(int id, String name, long size) {
+            SessionListener l = listener;
+            if (l != null) l.onIncomingFileOffer(id, name, size);
+        }
+        @Override public void onNotice(String message) {
+            SessionListener l = listener;
+            if (l != null) l.onFileXferNotice(message);
+        }
+    }
 
     boolean sendMonitorsConfig(int width, int height, boolean force) {
-        int w = Math.max(GlobalSettings.FORCED_W_MIN, Math.min(GlobalSettings.FORCED_W_MAX, width));
-        int h = Math.max(GlobalSettings.FORCED_H_MIN, Math.min(GlobalSettings.FORCED_H_MAX, height));
-        synchronized (agentLock) {
-            if (!agentConnected) return false;
-            if (!force && w == lastSentResizeW && h == lastSentResizeH) return true;
-            lastSentResizeW = w;
-            lastSentResizeH = h;
-        }
-        byte[] payload = VdAgent.encodeSingleMonitor(w, h);
-        enqueueAgentMessage(VdAgent.MONITORS_CONFIG, payload);
-        logRing.append("[vdagent] MONITORS_CONFIG " + w + "x" + h);
-        return true;
+        return agent.sendMonitors(width, height, force);
     }
 
     boolean applyCustomResolution(int width, int height, boolean keepFixed) {
@@ -1060,21 +843,12 @@ final class SpiceSession implements Closeable {
         settings.forcedHeight = height;
         settings.normalize();
         persistSettings();
-        int tw = settings.forcedWidth;
-        int th = settings.forcedHeight;
-        synchronized (agentLock) {
-            forcedAttempts = 0;
-            lastForcedW = tw;
-            lastForcedH = th;
-            lastForcedMs = System.currentTimeMillis();
-        }
-        return sendMonitorsConfig(tw, th, true);
+        return agent.forceResolution(settings.forcedWidth, settings.forcedHeight);
     }
 
     boolean redrawGuestScreen(final int curW, final int curH) {
-        if (!agentConnected || curW < 320 || curH < 200) return false;
-        final int bounceW = Math.max(320, curW - 8);
-        sendMonitorsConfig(bounceW, curH, true);
+        if (!agent.isConnected() || curW < 320 || curH < 200) return false;
+        agent.sendMonitors(Math.max(320, curW - 8), curH, true);
         spawnDaemon("retespice-redraw-bounce", new Runnable() {
             @Override public void run() {
                 try {
@@ -1082,489 +856,57 @@ final class SpiceSession implements Closeable {
                 } catch (InterruptedException ignored) {
                     return;
                 }
-                if (!closed.get() && agentConnected) {
-                    sendMonitorsConfig(curW, curH, true);
-                }
+                agent.sendMonitors(curW, curH, true);
             }
         });
         return true;
     }
 
-    boolean pushHostClipboardText(String text) {
-        String mode = settings.clipboardMode;
-        if (!agentConnected || "off".equals(mode) || "guest_to_host".equals(mode)) {
-            return false;
-        }
-        lastHostClipboard = text == null ? "" : text;
-        boolean hasSel = guestHasSelection();
-        byte[] payload = VdAgent.encodeClipboardGrab(
-                hasSel, VdAgent.CLIPBOARD_SELECTION_CLIPBOARD,
-                new int[] { VdAgent.CLIPBOARD_UTF8_TEXT });
-        enqueueAgentMessage(VdAgent.CLIPBOARD_GRAB, payload);
-        logRing.append("[vdagent] CLIPBOARD_GRAB (" + lastHostClipboard.length() + " chars)");
-        return true;
+    boolean pushHostClipboardText(String text) { return agent.pushClipboard(text); }
+
+    void respondIncomingDownload(int xferId, boolean accept) { agent.answerOffer(xferId, accept); }
+
+    /** Finds and reads the file off the UI thread: a file in the cloud can take a while. */
+    interface UploadSource {
+        String name() throws IOException;
+        long size() throws IOException;
+        InputStream open() throws IOException;
+        /** Shows the user why nothing is sent; cause is null when the guest takes no files now. */
+        void onRefused(Exception cause);
+        void onStarted(String name);
     }
 
-    boolean uploadFile(String filename, byte[] data) {
-        if (!agentConnected || !settings.fileXferEnabled || data == null) return false;
-        String safe = VdAgent.sanitizeFilename(filename);
-        int id;
-        synchronized (agentLock) {
-            id = nextXferId++;
-            uploads.put(Integer.valueOf(id), new OutgoingUpload(id, safe, data));
-        }
-        byte[] start = VdAgent.encodeFileXferStart(id, safe, data.length);
-        enqueueAgentMessage(VdAgent.FILE_XFER_START, start);
-        logRing.append("[vdagent] FILE_XFER_START id=" + id + " " + safe + " (" + data.length + " B)");
-        return true;
-    }
-
-    void respondIncomingDownload(int xferId, boolean accept) {
-        IncomingDownload dl;
-        synchronized (agentLock) {
-            dl = downloads.get(Integer.valueOf(xferId));
-            if (dl == null) return;
-            if (!accept) {
-                downloads.remove(Integer.valueOf(xferId));
-            } else {
-                dl.accepted = true;
-            }
-        }
-        int status = accept
-                ? VdAgent.FILE_XFER_STATUS_CAN_SEND_DATA
-                : VdAgent.FILE_XFER_STATUS_CANCELLED;
-        enqueueAgentMessage(VdAgent.FILE_XFER_STATUS, VdAgent.encodeFileXferStatus(xferId, status));
-        logRing.append("[vdagent] Incoming file id=" + xferId + " -> " + VdAgent.statusName(status));
-    }
-
-    private boolean guestHasSelection() {
-        synchronized (agentLock) {
-            return guestAgentCaps == null
-                    || VdAgent.hasCap(guestAgentCaps, VdAgent.CAP_CLIPBOARD_SELECTION);
-        }
-    }
-
-    private boolean guestWantsCrlf() {
-        synchronized (agentLock) {
-            return guestAgentCaps != null
-                    && VdAgent.hasCap(guestAgentCaps, VdAgent.CAP_GUEST_LINEEND_CRLF)
-                    && !VdAgent.hasCap(guestAgentCaps, VdAgent.CAP_GUEST_LINEEND_LF);
-        }
-    }
-
-    private void enqueueAgentMessage(int type, byte[] payload) {
-        List<byte[]> chunks = VdAgent.packAndChunk(type, 0L, payload);
-        synchronized (agentLock) {
-            if (!agentConnected) return;
-            if (agentTxChunks.size() + chunks.size() > MAX_PENDING_AGENT_CHUNKS) {
-                logRing.append("[vdagent] TX queue limit reached; dropping msg type=" + type);
-                return;
-            }
-            for (int i = 0; i < chunks.size(); i++) {
-                agentTxChunks.addLast(chunks.get(i));
-            }
-        }
-        scheduleAgentFlush();
-    }
-
-    private void scheduleAgentFlush() {
-        enqueueAgentTask(new Runnable() {
-            @Override public void run() { flushAgentChunks(); }
-        });
-    }
-
-    private void flushAgentChunks() {
-        while (!closed.get()) {
-            byte[] next;
-            synchronized (agentLock) {
-                if (!agentConnected || agentTxTokens <= 0 || agentTxChunks.isEmpty()) {
-                    return;
-                }
-                next = agentTxChunks.removeFirst();
-                agentTxTokens--;
-            }
-            try {
-                mainCh.sendAgentData(next);
-            } catch (IOException ex) {
-                logRing.append("[vdagent] AGENT_DATA tx failed: " + ex.getMessage());
-                return;
-            }
-        }
-    }
-
-    private void handleAgentConnected(int initialTokens) {
-        int tokens = initialTokens > 0 ? initialTokens : VdAgent.DEFAULT_RX_TOKENS;
-        synchronized (agentLock) {
-            agentRx.reset();
-            agentTxChunks.clear();
-            uploads.clear();
-            downloads.clear();
-            agentConnected = true;
-            agentTxTokens = tokens;
-            agentRxConsumed = 0;
-            guestAgentCaps = null;
-            lastSentResizeW = 0;
-            lastSentResizeH = 0;
-            lastForcedW = 0;
-            lastForcedH = 0;
-            forcedAttempts = 0;
-            lastForcedMs = 0L;
-        }
-        try {
-            mainCh.sendAgentStart(VdAgent.DEFAULT_RX_TOKENS);
-        } catch (IOException ex) {
-            logRing.append("[vdagent] AGENT_START tx failed: " + ex.getMessage());
-            return;
-        }
-        int capsWord = VdAgent.clientCapsWord(settings.fileXferEnabled);
-        enqueueAgentMessage(VdAgent.ANNOUNCE_CAPABILITIES,
-                VdAgent.encodeAnnounceCaps(true, new int[] { capsWord }));
-        enqueueAgentMessage(VdAgent.MAX_CLIPBOARD,
-                VdAgent.encodeMaxClipboard(VdAgent.DEFAULT_MAX_CLIPBOARD));
-        logRing.append("Main: vdagent connected (tokens=" + tokens + ")");
-        if (settings.forceResolution) {
-            int fw = settings.forcedWidth;
-            int fh = settings.forcedHeight;
-            synchronized (agentLock) {
-                lastForcedW = fw;
-                lastForcedH = fh;
-                lastForcedMs = System.currentTimeMillis();
-                forcedAttempts = 0;
-            }
-            sendMonitorsConfig(fw, fh, true);
-        }
-        SessionListener l = listener;
-        if (l != null) l.onAgentStateChanged(true);
-    }
-
-    private void handleAgentDisconnected() {
-        synchronized (agentLock) {
-            agentConnected = false;
-            agentRx.reset();
-            agentTxChunks.clear();
-            uploads.clear();
-            downloads.clear();
-            agentTxTokens = 0;
-            agentRxConsumed = 0;
-            guestAgentCaps = null;
-            lastSentResizeW = 0;
-            lastSentResizeH = 0;
-        }
-        logRing.append("Main: vdagent disconnected");
-        SessionListener l = listener;
-        if (l != null) l.onAgentStateChanged(false);
-    }
-
-    private final VdAgent.RxStream.MessageHandler agentHandler = new VdAgent.RxStream.MessageHandler() {
-        @Override
-        public void onMessage(int type, long opaque, byte[] payload) {
-            try {
-                handleAgentMessage(type, payload);
-            } catch (Exception ex) {
-                logRing.append("[vdagent] RX msg=" + type + " error: " + ex.getMessage());
-            }
-        }
-    };
-
-    private void handleAgentMessage(int type, byte[] payload) {
-        switch (type) {
-            case VdAgent.ANNOUNCE_CAPABILITIES: {
-                VdAgent.AnnounceCaps ac = VdAgent.parseAnnounceCaps(payload);
-                synchronized (agentLock) {
-                    guestAgentCaps = ac.caps;
-                }
-                if (ac.request) {
-                    int capsWord = VdAgent.clientCapsWord(settings.fileXferEnabled);
-                    enqueueAgentMessage(VdAgent.ANNOUNCE_CAPABILITIES,
-                            VdAgent.encodeAnnounceCaps(false, new int[] { capsWord }));
-                }
-                logRing.append("[vdagent] guest caps received (req=" + ac.request + ")");
-                break;
-            }
-            case VdAgent.CLIPBOARD_GRAB: {
-                String mode = settings.clipboardMode;
-                if ("off".equals(mode) || "host_to_guest".equals(mode)) break;
-                boolean hasSel = guestHasSelection();
-                VdAgent.ClipboardGrab grab = VdAgent.parseClipboardGrab(hasSel, payload);
-                if (grab.hasType(VdAgent.CLIPBOARD_UTF8_TEXT)) {
-                    enqueueAgentMessage(VdAgent.CLIPBOARD_REQUEST,
-                            VdAgent.encodeClipboardRequest(hasSel, grab.selection, VdAgent.CLIPBOARD_UTF8_TEXT));
-                }
-                break;
-            }
-            case VdAgent.CLIPBOARD: {
-                String mode = settings.clipboardMode;
-                if ("off".equals(mode) || "host_to_guest".equals(mode)) break;
-                boolean hasSel = guestHasSelection();
-                VdAgent.ClipboardData cd = VdAgent.parseClipboardData(hasSel, payload);
-                if (cd.type == VdAgent.CLIPBOARD_UTF8_TEXT) {
-                    String text = VdAgent.decodeUtf8Clipboard(cd.data);
-                    SessionListener l = listener;
-                    if (l != null) l.onGuestClipboardText(text);
-                }
-                break;
-            }
-            case VdAgent.CLIPBOARD_REQUEST: {
-                String mode = settings.clipboardMode;
-                if ("off".equals(mode) || "guest_to_host".equals(mode)) break;
-                boolean hasSel = guestHasSelection();
-                VdAgent.ClipboardRequest req = VdAgent.parseClipboardRequest(hasSel, payload);
-                if (req.type == VdAgent.CLIPBOARD_UTF8_TEXT) {
-                    String norm = VdAgent.normalizeLineEndings(lastHostClipboard, guestWantsCrlf());
-                    byte[] bytes = norm.getBytes(UTF8);
-                    enqueueAgentMessage(VdAgent.CLIPBOARD,
-                            VdAgent.encodeClipboardData(hasSel, req.selection, VdAgent.CLIPBOARD_UTF8_TEXT, bytes));
-                    enqueueAgentTask(new Runnable() {
-                        @Override public void run() {
-                            synchronized (unicodePasteLock) {
-                                unicodePasteServedSeq = unicodePasteSeq;
-                                unicodePasteLock.notifyAll();
-                            }
-                        }
-                    });
-                }
-                break;
-            }
-            case VdAgent.FILE_XFER_STATUS: {
-                VdAgent.FileXferStatus st = VdAgent.parseFileXferStatus(payload);
-                OutgoingUpload up;
-                synchronized (agentLock) {
-                    up = uploads.get(Integer.valueOf(st.id));
-                }
-                if (up == null) break;
-                if (st.result == VdAgent.FILE_XFER_STATUS_CAN_SEND_DATA) {
-                    if (!up.startedSending) {
-                        up.startedSending = true;
-                        startUploadPump(up);
-                    }
-                } else {
-                    synchronized (agentLock) {
-                        uploads.remove(Integer.valueOf(st.id));
-                    }
-                    String msg = (st.result == VdAgent.FILE_XFER_STATUS_SUCCESS)
-                            ? ("Uploaded: " + up.safeName)
-                            : ("Upload failed (" + VdAgent.statusName(st.result) + "): " + up.safeName);
-                    logRing.append("[vdagent] " + msg);
-                    SessionListener l = listener;
-                    if (l != null) l.onFileXferNotice(msg);
-                }
-                break;
-            }
-            case VdAgent.FILE_XFER_START: {
-                VdAgent.FileXferStart fs = VdAgent.parseFileXferStart(payload);
-                if (fs == null) break;
-                if (!settings.fileXferEnabled || "off".equals(settings.downloadPolicy)) {
-                    enqueueAgentMessage(VdAgent.FILE_XFER_STATUS,
-                            VdAgent.encodeFileXferStatus(fs.id, VdAgent.FILE_XFER_STATUS_DISABLED));
-                    break;
-                }
-                if (fs.sizeBytes > MAX_DOWNLOAD_BYTES) {
-                    enqueueAgentMessage(VdAgent.FILE_XFER_STATUS,
-                            VdAgent.encodeFileXferStatus(fs.id, VdAgent.FILE_XFER_STATUS_NOT_ENOUGH_SPACE));
-                    break;
-                }
-                synchronized (agentLock) {
-                    downloads.put(Integer.valueOf(fs.id),
-                            new IncomingDownload(fs.id, fs.safeName, fs.sizeBytes));
-                }
-                if ("auto".equals(settings.downloadPolicy)) {
-                    respondIncomingDownload(fs.id, true);
-                } else {
-                    SessionListener l = listener;
-                    if (l != null) l.onIncomingFileOffer(fs.id, fs.safeName, fs.sizeBytes);
-                }
-                break;
-            }
-            case VdAgent.FILE_XFER_DATA: {
-                VdAgent.FileXferData fd = VdAgent.parseFileXferData(payload);
-                IncomingDownload dl;
-                boolean complete = false;
-                boolean overflow = false;
-                synchronized (agentLock) {
-                    dl = downloads.get(Integer.valueOf(fd.id));
-                    if (dl == null || !dl.accepted) break;
-                    if (dl.data.size() + (long) fd.data.length > dl.expectedSize) {
-                        overflow = true;
-                        downloads.remove(Integer.valueOf(fd.id));
-                    } else {
-                        if (fd.data.length > 0) {
-                            dl.data.write(fd.data, 0, fd.data.length);
-                        }
-                        if (dl.data.size() >= dl.expectedSize || fd.data.length == 0) {
-                            complete = true;
-                            downloads.remove(Integer.valueOf(fd.id));
-                        }
-                    }
-                }
-                if (overflow) {
-                    enqueueAgentMessage(VdAgent.FILE_XFER_STATUS,
-                            VdAgent.encodeFileXferStatus(fd.id, VdAgent.FILE_XFER_STATUS_ERROR));
-                    break;
-                }
-                if (complete) {
-                    saveReceivedFile(dl);
-                }
-                break;
-            }
-            default:
-                break;
-        }
-    }
-
-    private void startUploadPump(final OutgoingUpload up) {
-        enqueueAgentTask(new Runnable() {
+    void uploadFile(final UploadSource src) {
+        spawnDaemon("retespice-upload", new Runnable() {
             @Override public void run() {
-                int pos = 0;
-                while (pos < up.data.length && !closed.get() && agentConnected) {
-                    int n = Math.min(VdAgent.FILE_XFER_DATA_CHUNK, up.data.length - pos);
-                    byte[] pkt = VdAgent.encodeFileXferData(up.id, up.data, pos, n);
-                    enqueueAgentMessage(VdAgent.FILE_XFER_DATA, pkt);
-                    pos += n;
+                InputStream in = null;
+                try {
+                    if (!agent.isConnected() || !settings.fileXferEnabled) {
+                        src.onRefused(null);
+                        return;
+                    }
+                    String name = src.name();
+                    long size = src.size();
+                    in = src.open();
+                    src.onStarted(name);
+                    if (!agent.upload(name, size, in)) src.onRefused(null);
+                } catch (InterruptedException ignored) {
+                    /* the session ends */
+                } catch (IOException ex) {
+                    src.onRefused(ex);
+                } catch (RuntimeException ex) { // what a document provider throws, such as SecurityException
+                    src.onRefused(ex);
+                } finally {
+                    closeQuietly(in);
                 }
-                flushAgentChunks();
             }
         });
-    }
-
-    private void saveReceivedFile(IncomingDownload dl) {
-        try {
-            if (receivedDir == null) {
-                throw new IOException("No received directory configured");
-            }
-            if (!receivedDir.exists() && !receivedDir.mkdirs()) {
-                throw new IOException("Cannot create received directory");
-            }
-            File target = uniqueFile(receivedDir, dl.safeName);
-            FileOutputStream fos = null;
-            try {
-                fos = new FileOutputStream(target);
-                fos.write(dl.data.toByteArray());
-                fos.flush();
-            } finally {
-                closeQuietly(fos);
-            }
-            enqueueAgentMessage(VdAgent.FILE_XFER_STATUS,
-                    VdAgent.encodeFileXferStatus(dl.id, VdAgent.FILE_XFER_STATUS_SUCCESS));
-            String msg = "Saved: " + target.getName();
-            logRing.append("[vdagent] " + msg);
-            SessionListener l = listener;
-            if (l != null) l.onFileXferNotice(msg);
-        } catch (IOException ex) {
-            enqueueAgentMessage(VdAgent.FILE_XFER_STATUS,
-                    VdAgent.encodeFileXferStatus(dl.id, VdAgent.FILE_XFER_STATUS_ERROR));
-            String msg = "Save failed: " + ex.getMessage();
-            logRing.append("[vdagent] " + msg);
-            SessionListener l = listener;
-            if (l != null) l.onFileXferNotice(msg);
-        }
-    }
-
-    private static File uniqueFile(File dir, String safeName) {
-        File f = new File(dir, safeName);
-        if (!f.exists()) return f;
-        int dot = safeName.lastIndexOf('.');
-        String stem = dot > 0 ? safeName.substring(0, dot) : safeName;
-        String ext = dot > 0 ? safeName.substring(dot) : "";
-        for (int i = 1; i < 1000; i++) {
-            File cand = new File(dir, stem + " (" + i + ")" + ext);
-            if (!cand.exists()) return cand;
-        }
-        return new File(dir, stem + "-" + System.currentTimeMillis() + ext);
-    }
-
-    private void runInputTxLoop() {
-        try { Process.setThreadPriority(-2); } catch (Throwable ignored) {}
-        int[] posTmp = new int[3];
-        int[] motTmp = new int[2];
-        try {
-            while (!closed.get() && !inputsBroken) {
-                Runnable cmd = null;
-                boolean sendPos = false;
-                boolean sendMot = false;
-                synchronized (inputLock) {
-                    while (!closed.get() && !inputsBroken) {
-                        if (!inputCmdQueue.isEmpty()) {
-                            cmd = inputCmdQueue.removeFirst();
-                            break;
-                        }
-                        if (motionCoalescer.hasPending()) {
-                            long now = System.currentTimeMillis();
-                            boolean canMove = (inputs.motionsInFlight < InputsState.MOTION_ACK_LIMIT)
-                                    || ((now - lastMotionSentMs) > 150L);
-                            if (canMove) {
-                                if (motionCoalescer.takePosition(posTmp)) {
-                                    sendPos = true;
-                                    break;
-                                }
-                                if (motionCoalescer.takeMotion(motTmp)) {
-                                    sendMot = true;
-                                    break;
-                                }
-                            }
-                            inputLock.wait(20L);
-                        } else {
-                            inputLock.wait();
-                        }
-                    }
-                }
-                if (closed.get() || inputsBroken) break;
-                if (cmd != null) {
-                    try {
-                        cmd.run();
-                    } catch (RuntimeException ex) {
-                        logRing.append("Input command failed: " + ex);
-                    }
-                } else if (sendPos) {
-                    try {
-                        InputsState.sendMousePosition(inputsCh, posTmp[0], posTmp[1], tracker.buttonsMask(), posTmp[2]);
-                        synchronized (inputLock) {
-                            inputs.motionsInFlight++;
-                            lastMotionSentMs = System.currentTimeMillis();
-                        }
-                    } catch (IOException ex) {
-                        markInputsBroken(ex);
-                        break;
-                    }
-                } else if (sendMot) {
-                    try {
-                        InputsState.sendMouseMotion(inputsCh, motTmp[0], motTmp[1], tracker.buttonsMask());
-                        synchronized (inputLock) {
-                            inputs.motionsInFlight++;
-                            lastMotionSentMs = System.currentTimeMillis();
-                        }
-                    } catch (IOException ex) {
-                        markInputsBroken(ex);
-                        break;
-                    }
-                }
-            }
-        } catch (InterruptedException ignored) {
-            /* exit cleanly */
-        } finally {
-            // Keys and buttons still down would stay down in the guest. close() waits for this only briefly.
-            if (!inputsBroken) tracker.releaseAll(inputsCh);
-        }
-    }
-
-    private void runAgentTxLoop() {
-        try {
-            while (!closed.get()) {
-                Runnable task = agentTxQueue.take();
-                try {
-                    task.run();
-                } catch (RuntimeException ex) {
-                    logRing.append("[vdagent] Task failed: " + ex);
-                }
-            }
-        } catch (InterruptedException ignored) {
-            /* exit cleanly */
-        }
     }
 
     private void runMainLoop() {
         if (mainInit != null && mainInit.agentConnected != 0L) {
             int initTok = mainInit.agentTokens > 0L ? (int) mainInit.agentTokens : VdAgent.DEFAULT_RX_TOKENS;
-            handleAgentConnected(initTok);
+            agent.connected(initTok);
         }
         SpiceChannel.MsgHeader hdr = new SpiceChannel.MsgHeader();
         try {
@@ -1588,43 +930,23 @@ final class SpiceSession implements Closeable {
                             if (changed) {
                                 logRing.append("Mouse mode: cur=" + cur + " sup=" + sup);
                             }
-                            boolean req;
-                            synchronized (inputLock) {
-                                req = inputs.shouldRequestClientMouseOnce(sup, cur);
-                            }
-                            if (req) {
+                            if (inputs.shouldRequestClientMouse(sup, cur)) {
                                 mainCh.sendMouseModeRequest(SpiceProto.MOUSE_MODE_CLIENT);
                             }
                         } else if (type == SpiceProto.MSG_MAIN_MULTI_MEDIA_TIME && subBody.length >= 4) {
                             mmClock.set(SpiceProto.getU32LE(subBody, 0), System.nanoTime() / 1000000L);
                         } else if (type == SpiceProto.MSG_MAIN_AGENT_CONNECTED) {
-                            handleAgentConnected(VdAgent.DEFAULT_RX_TOKENS);
+                            agent.connected(VdAgent.DEFAULT_RX_TOKENS);
                         } else if (type == SpiceProto.MSG_MAIN_AGENT_CONNECTED_TOKENS) {
                             int tok = (subBody.length >= 4)
                                     ? (int) SpiceProto.getU32LE(subBody, 0) : VdAgent.DEFAULT_RX_TOKENS;
-                            handleAgentConnected(tok);
+                            agent.connected(tok);
                         } else if (type == SpiceProto.MSG_MAIN_AGENT_DISCONNECTED) {
-                            handleAgentDisconnected();
+                            agent.disconnected();
                         } else if (type == SpiceProto.MSG_MAIN_AGENT_TOKEN && subBody.length >= 4) {
-                            long add = SpiceProto.getU32LE(subBody, 0);
-                            synchronized (agentLock) {
-                                agentTxTokens = (int) Math.min(Integer.MAX_VALUE, agentTxTokens + add);
-                            }
-                            scheduleAgentFlush();
+                            agent.addTokens(SpiceProto.getU32LE(subBody, 0));
                         } else if (type == SpiceProto.MSG_MAIN_AGENT_DATA) {
-                            try {
-                                synchronized (agentLock) {
-                                    agentRx.feed(subBody, 0, subBody.length, agentHandler);
-                                    agentRxConsumed++;
-                                    if (agentRxConsumed >= 5) {
-                                        int refill = agentRxConsumed;
-                                        agentRxConsumed = 0;
-                                        mainCh.sendAgentTokens(refill);
-                                    }
-                                }
-                            } catch (IllegalArgumentException ex) {
-                                logRing.append("[vdagent] Corrupt stream: " + ex.getMessage());
-                            }
+                            agent.receive(subBody);
                         }
                     }
                 });
@@ -1720,7 +1042,7 @@ final class SpiceSession implements Closeable {
     }
 
     private void runVideoDecLoop() {
-        try { Process.setThreadPriority(-2); } catch (RuntimeException ignored) {}
+        raisePriority();
         try {
             while (!closed.get()) {
                 VideoQueue.Frame f = videoQueue.take();
@@ -1804,7 +1126,7 @@ final class SpiceSession implements Closeable {
     }
 
     private void runDisplayLoop() {
-        try { Process.setThreadPriority(-2); } catch (Throwable ignored) {}
+        raisePriority();
         SpiceChannel.MsgHeader hdr = new SpiceChannel.MsgHeader();
         final int[] lastPrim = new int[2];
         final boolean[] immediateArr = new boolean[1];
@@ -1911,32 +1233,7 @@ final class SpiceSession implements Closeable {
                             if (cw > 0 && ch > 0 && (cw != lastPrim[0] || ch != lastPrim[1])) {
                                 lastPrim[0] = cw;
                                 lastPrim[1] = ch;
-                                if (agentConnected && settings.forceResolution) {
-                                    int fw = settings.forcedWidth;
-                                    int fh = settings.forcedHeight;
-                                    boolean retry = false;
-                                    synchronized (agentLock) {
-                                        if (cw == fw && ch == fh) {
-                                            forcedAttempts = 0;
-                                        } else {
-                                            if (fw != lastForcedW || fh != lastForcedH) {
-                                                lastForcedW = fw;
-                                                lastForcedH = fh;
-                                                forcedAttempts = 0;
-                                            }
-                                            long now = System.currentTimeMillis();
-                                            if (forcedAttempts < 3 && (now - lastForcedMs) >= 2000L) {
-                                                forcedAttempts++;
-                                                lastForcedMs = now;
-                                                retry = true;
-                                            }
-                                        }
-                                    }
-                                    if (retry) {
-                                        logRing.append("[vdagent] Re-sending forced resolution " + fw + "x" + fh);
-                                        sendMonitorsConfig(fw, fh, true);
-                                    }
-                                }
+                                agent.guestSizeChanged(cw, ch);
                             }
                             if (type == SpiceProto.MSG_DISPLAY_STREAM_CREATE) {
                                 checkVideoNegotiation(display.stats.lastStreamCodec, 0);
@@ -2002,17 +1299,12 @@ final class SpiceSession implements Closeable {
                 byte[] body = inputsCh.readMsg(hdr);
                 inputsCh.dispatchMsg(hdr, body, new SpiceChannel.SubMsgHandler() {
                     @Override public void onSubMsg(int type, byte[] subBody) {
-                        synchronized (inputLock) {
-                            inputs.handleMsg(type, subBody);
-                            if (type == SpiceProto.MSG_INPUTS_MOUSE_MOTION_ACK) {
-                                inputLock.notifyAll();
-                            }
-                        }
+                        inputs.handleMsg(type, subBody);
                     }
                 });
             }
         } catch (Exception ex) {
-            if (!closed.get()) markInputsBroken(ex);
+            if (!closed.get()) inputs.fail(ex);
         }
     }
 
@@ -2218,7 +1510,7 @@ final class SpiceSession implements Closeable {
         }
         String sec = profile.useTls ? "TLS" : "Plain!";
         String mm = isServerMouseMode() ? "SrvMouse" : "CliMouse";
-        String ag = agentConnected ? "Agent:ON" : "Agent:OFF";
+        String ag = agent.isConnected() ? "Agent:ON" : "Agent:OFF";
         return w + "x" + h + " · " + sec + " · " + mm + " · " + ag;
     }
 
@@ -2263,7 +1555,7 @@ final class SpiceSession implements Closeable {
         sb.append("WebDAV: ").append(webdavStatusSummary())
           .append(" (reqs=").append(webDavServer != null ? webDavServer.requestCount() : 0L)
           .append(", ro=").append(settings.webdavReadonly).append(")\n");
-        sb.append("vdagent: ").append(agentConnected ? "connected" : "disconnected")
+        sb.append("vdagent: ").append(agent.isConnected() ? "connected" : "disconnected")
           .append(" | clipboard=").append(settings.clipboardMode)
           .append(" | fileXfer=").append(settings.fileXferEnabled ? settings.downloadPolicy : "off").append('\n');
         sb.append("Video probed: ").append(VideoNegotiator.maskText(videoDecMask)).append('\n');
@@ -2322,7 +1614,6 @@ final class SpiceSession implements Closeable {
             overlayClosed = true;
             overlayActive = false;
         }
-        agentConnected = false;
         clearActive(this);
         Runnable rest = new Runnable() {
             @Override public void run() { releaseEverything(); }
@@ -2342,11 +1633,8 @@ final class SpiceSession implements Closeable {
      */
     private void releaseEverything() {
         videoQueue.close();
-        synchronized (inputLock) {
-            inputCmdQueue.clear();
-            motionCoalescer.clear();
-            inputLock.notifyAll();
-        }
+        inputs.close();
+        agent.close();
         synchronized (unicodePasteLock) {
             unicodePasteLock.notifyAll();
         }
@@ -2369,11 +1657,6 @@ final class SpiceSession implements Closeable {
                 if (webdavThread != null) webdavThread.join(1000L);
             } catch (InterruptedException ignored) {}
             webDavServer.closeAll();
-        }
-        synchronized (agentLock) {
-            agentTxChunks.clear();
-            uploads.clear();
-            downloads.clear();
         }
         releaseVideoIfIdle();
         synchronized (cursor.lock) { cursor.reset(); }

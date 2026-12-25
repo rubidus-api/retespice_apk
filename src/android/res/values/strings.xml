@@ -200,6 +200,8 @@
     <string name="toast_upload_legacy">File upload picker requires Android 4.4 (API 19+).</string>
     <string name="toast_upload_started_fmt">Uploading %1$s...</string>
     <string name="toast_upload_blocked">File transfer disabled or vdagent disconnected.</string>
+    <string name="toast_guest_clipboard_large">The guest clipboard is larger than 1 MB and was not copied.</string>
+    <string name="upload_too_large_fmt">The file is larger than %1$d MB.</string>
     <string name="dlg_incoming_file_title">Incoming File from Guest</string>
     <string name="dlg_incoming_file_msg_fmt">Save \'%1$s\' (%2$d bytes) into app storage?</string>
     <string name="btn_accept">Save</string>
