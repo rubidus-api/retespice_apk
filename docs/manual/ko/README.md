@@ -1,6 +1,6 @@
 # ReteSpice 매뉴얼 (한국어)
 
-온라인 판: [rubidus-api.github.io/retespice_apk/ko/manual/](https://rubidus-api.github.io/retespice_apk/ko/manual/) · [PDF 판](https://rubidus-api.github.io/retespice_apk/download/retespice-manual-0.1.11-ko.pdf)
+온라인 판: [rubidus-api.github.io/retespice_apk/ko/manual/](https://rubidus-api.github.io/retespice_apk/ko/manual/) · [PDF 판](https://rubidus-api.github.io/retespice_apk/download/retespice-manual-0.1.12-ko.pdf)
 
 ## 제1부 — 안내
 

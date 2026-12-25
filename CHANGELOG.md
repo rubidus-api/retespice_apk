@@ -6,6 +6,12 @@ This project follows Keep a Changelog.
 
 ## [Unreleased]
 
+## [0.1.12] - 2026-12-25
+
+### Changed
+
+- **Auto** is now the first display mode button in the viewer menu, before **Fit**.
+
 ## [0.1.11] - 2026-12-24
 
 ### Added
