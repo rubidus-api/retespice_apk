@@ -6,6 +6,17 @@ This project follows Keep a Changelog.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-25
+
+### Changed
+
+- The largest source files are split into parts with one task each: reading drawing messages, drawing, image cache, video, screen, keys and files. The app looks and works as before; a replay of recorded drawing messages gives the same picture as 0.1.16.
+- A running session works with its own copy of the settings and gets every change as a whole.
+
+### Fixed
+
+- Several failures in video, sound and closing that were ignored without a trace are now written to the log.
+
 ## [0.1.16] - 2026-12-25
 
 ### Added

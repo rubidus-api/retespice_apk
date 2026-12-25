@@ -44,7 +44,7 @@ final class AudioPlaybackEngine {
                 bufBytes,
                 AudioTrack.MODE_STREAM);
         if (t.getState() != AudioTrack.STATE_INITIALIZED) {
-            try { t.release(); } catch (Throwable ignored) {}
+            t.release();
             return;
         }
         if (mode == SpiceProto.AUDIO_DATA_MODE_OPUS && Build.VERSION.SDK_INT >= 21) {
@@ -124,8 +124,12 @@ final class AudioPlaybackEngine {
 
     synchronized void stop() {
         if (track != null) {
-            try { track.stop(); } catch (Throwable ignored) {}
-            try { track.release(); } catch (Throwable ignored) {}
+            try {
+                track.stop();
+            } catch (IllegalStateException notPlaying) {
+                /* it stands still already */
+            }
+            track.release();
             track = null;
         }
         if (opusHandle != null && Build.VERSION.SDK_INT >= 21) {

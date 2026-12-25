@@ -58,7 +58,7 @@ final class AudioRecordEngine {
             return;
         }
         if (ar.getState() != AudioRecord.STATE_INITIALIZED) {
-            try { ar.release(); } catch (Throwable ignored) {}
+            ar.release();
             logRing.append("[AudioRec] AudioRecord not initialized");
             return;
         }
@@ -125,14 +125,22 @@ final class AudioRecordEngine {
         synchronized void stop() {
             stopped = true;
             if (released) return;
-            try { rec.stop(); } catch (Throwable ignored) {}
+            stopRecorder();
+        }
+
+        private void stopRecorder() {
+            try {
+                rec.stop();
+            } catch (IllegalStateException notRecording) {
+                /* it stands still already */
+            }
         }
 
         synchronized void release() {
             if (released) return;
             released = true;
-            try { rec.stop(); } catch (Throwable ignored) {}
-            try { rec.release(); } catch (Throwable ignored) {}
+            stopRecorder();
+            rec.release();
             notifyAll();
         }
 

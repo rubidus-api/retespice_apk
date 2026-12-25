@@ -30,8 +30,6 @@ public final class SurfaceModern {
         if (bmp == null || Build.VERSION.SDK_INT < 12) {
             return;
         }
-        try {
-            bmp.setHasAlpha(false);
-        } catch (Throwable ignored) {}
+        bmp.setHasAlpha(false);
     }
 }

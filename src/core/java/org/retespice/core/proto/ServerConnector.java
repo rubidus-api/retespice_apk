@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.util.List;
 
 import org.reteget.core.tls.X509Cert;
+import org.retespice.core.Quiet;
 import org.retespice.core.diag.LogRing;
 import org.retespice.core.display.DisplayBudget;
 import org.retespice.core.input.InputsState;
@@ -55,9 +56,7 @@ public final class ServerConnector implements Closeable {
 
         @Override public void close() {
             SpiceChannel[] all = { webdav, record, playback, cursor, inputs, display, main };
-            for (SpiceChannel ch : all) {
-                try { if (ch != null) ch.close(); } catch (IOException ignored) {}
-            }
+            for (SpiceChannel ch : all) Quiet.close(ch);
         }
     }
 
@@ -106,7 +105,11 @@ public final class ServerConnector implements Closeable {
             if (!done) {
                 c.close();
                 sockets.close();
-                try { limit.finish(); } catch (IOException ignored) {}
+                try {
+                    limit.finish();
+                } catch (IOException atLimit) {
+                    /* the attempt has failed already, with its own reason */
+                }
             }
         }
     }

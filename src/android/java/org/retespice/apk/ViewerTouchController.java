@@ -54,9 +54,10 @@ final class ViewerTouchController implements PointerCallbacks {
     private final Host host;
     private final Handler handler = new Handler();
 
-    private int virtX;
-    private int virtY;
-    private boolean virtInitialized;
+    /* The render thread reads these. */
+    private volatile int virtX;
+    private volatile int virtY;
+    private volatile boolean virtInitialized;
 
     private float downX, downY, lastX, lastY;
     private long downTimeMs;

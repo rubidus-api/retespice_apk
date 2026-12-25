@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
 import android.provider.OpenableColumns;
+import android.util.Log;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -43,11 +44,11 @@ public final class SafModern {
                     }
                 }
             }
-        } catch (Throwable ignored) {
-            /* fall back to URI segment */
+        } catch (RuntimeException ex) {
+            Log.w("ReteSpice", "file name not told: " + ex); // the URI has one too
         } finally {
             if (c != null) {
-                try { c.close(); } catch (Throwable ignored) {}
+                c.close();
             }
         }
         String seg = uri.getLastPathSegment();
@@ -93,7 +94,7 @@ public final class SafModern {
             }
             return out.toByteArray();
         } finally {
-            try { in.close(); } catch (IOException ignored) {}
+            in.close();
         }
     }
 }

@@ -1,4 +1,4 @@
-[한국어](README.ko.md) | **English** · [Pages](https://rubidus-api.github.io/retespice_apk/) · [Releases](https://github.com/rubidus-api/retespice_apk/releases) · [APK v0.1.16](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.16/retespice-0.1.16.apk) · [Manual](https://rubidus-api.github.io/retespice_apk/en/manual/) · [PDF(en)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.16/retespice-manual-0.1.16-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.1.16/retespice-manual-0.1.16-ko.pdf)
+[한국어](README.ko.md) | **English** · [Pages](https://rubidus-api.github.io/retespice_apk/) · [Releases](https://github.com/rubidus-api/retespice_apk/releases) · [APK v0.2.0](https://github.com/rubidus-api/retespice_apk/releases/download/v0.2.0/retespice-0.2.0.apk) · [Manual](https://rubidus-api.github.io/retespice_apk/en/manual/) · [PDF(en)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.2.0/retespice-manual-0.2.0-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.2.0/retespice-manual-0.2.0-ko.pdf)
 
 # ReteSpice
 
@@ -12,7 +12,7 @@ A lightweight, pure-Java SPICE client for Android under the MIT license, inspire
 
 ## Status
 
-ReteSpice `v0.1.16` lets you cancel a connection attempt, and asks before an import changes saved connections or turns off TLS. Renaming a connection can no longer replace another one, and files received from the guest stay out of Android backups.
+ReteSpice `v0.2.0` works and looks like `v0.1.16`, with its large source files split into smaller parts. You can cancel a connection attempt, and an import asks before it changes saved connections or turns off TLS.
 
 ## Features
 
@@ -43,7 +43,7 @@ Requires JDK and Android SDK command-line tools only (no Gradle, no AndroidX, no
 sh scripts/test.sh                 # Pure-Java unit, codec, loopback & soak tests
 sh scripts/build.sh                # Two-pass javac, api-check (minSdk 9 / Android 2.3), single-dex debug APK
 sh scripts/build.sh --unsigned     # Deterministic unsigned APK for reproducibility verification
-sh scripts/emulator.sh <avd-name> dist/retespice-0.1.16-debug.apk
+sh scripts/emulator.sh <avd-name> dist/retespice-0.2.0-debug.apk
 ```
 
 ## Guest Setup

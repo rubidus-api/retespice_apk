@@ -7,6 +7,8 @@ import java.net.Socket;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.retespice.core.Quiet;
+
 /** Every socket one connection attempt has opened, so that another thread can end the attempt at once. */
 public final class OpenSockets implements Closeable {
 
@@ -28,7 +30,7 @@ public final class OpenSockets implements Closeable {
                 return;
             }
         }
-        try { c.close(); } catch (IOException ignored) {}
+        Quiet.close(c);
         throw new IOException("connection attempt ended");
     }
 
@@ -44,8 +46,6 @@ public final class OpenSockets implements Closeable {
             all = new ArrayList<Closeable>(open);
             open.clear();
         }
-        for (Closeable c : all) {
-            try { c.close(); } catch (IOException ignored) {}
-        }
+        for (Closeable c : all) Quiet.close(c);
     }
 }

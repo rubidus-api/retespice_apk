@@ -5,7 +5,7 @@ package org.retespice.core;
 public final class Version {
 
     public static final String NAME = "ReteSpice";
-    public static final String VERSION = "0.1.16";
+    public static final String VERSION = "0.2.0";
 
     private Version() {}
 

@@ -264,7 +264,7 @@ final class SafetyTests {
         SpiceProto.putU32LE(sc, 8, h);
         SpiceProto.putU32LE(sc, 12, SpiceProto.SURFACE_FMT_32_xRGB);
         SpiceProto.putU32LE(sc, 16, SpiceProto.SURFACE_FLAG_PRIMARY);
-        st.handleMsgAsyncDecode(SpiceProto.MSG_DISPLAY_SURFACE_CREATE, sc);
+        st.handleMsg(SpiceProto.MSG_DISPLAY_SURFACE_CREATE, sc);
         return st;
     }
 
@@ -299,16 +299,16 @@ final class SafetyTests {
         int[] full = {0, 0, 1080, 1920};
         int[] small = {0, 0, 16, 16};
         int draw = SpiceProto.MSG_DISPLAY_DRAW_COPY;
-        st.handleMsgAsyncDecode(draw, drawCopy(1, SpiceProto.IMAGE_TYPE_BITMAP, 0, 1920, 1080, 0, full, full));
+        st.handleMsg(draw, drawCopy(1, SpiceProto.IMAGE_TYPE_BITMAP, 0, 1920, 1080, 0, full, full));
         for (int i = 0; i < 10; i++) {
-            st.handleMsgAsyncDecode(draw, drawCopy(100 + i, SpiceProto.IMAGE_TYPE_BITMAP,
+            st.handleMsg(draw, drawCopy(100 + i, SpiceProto.IMAGE_TYPE_BITMAP,
                     SpiceProto.IMAGE_FLAG_CACHE_ME, 16, 16, 0x101010 * (i + 1), small, small));
         }
         c.checkEq("cache counts image bytes only", 10L * 16 * 16 * 4, st.cacheBytes());
         int right = 0;
         for (int i = 0; i < 10; i++) {
             try {
-                st.handleMsgAsyncDecode(draw, drawCopy(100 + i, SpiceProto.IMAGE_TYPE_FROM_CACHE, 0, 16, 16, 0, small, small));
+                st.handleMsg(draw, drawCopy(100 + i, SpiceProto.IMAGE_TYPE_FROM_CACHE, 0, 16, 16, 0, small, small));
                 int[] px = st.primarySurface().pixels;
                 int want = 0xFF000000 | 0x101010 * (i + 1);
                 if (px[0] == want && px[15 * 1920 + 15] == want) right++;
@@ -328,7 +328,7 @@ final class SafetyTests {
             if (i == boxes.length - 1) st = screen(64, 64);
             String got = "ok";
             try {
-                st.handleMsgAsyncDecode(SpiceProto.MSG_DISPLAY_DRAW_COPY,
+                st.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_COPY,
                         drawCopy(1, SpiceProto.IMAGE_TYPE_BITMAP, 0, 16, 16, 0xABCDEF, boxes[i], srcs[i]));
             } catch (Exception ex) {
                 got = ex.toString();

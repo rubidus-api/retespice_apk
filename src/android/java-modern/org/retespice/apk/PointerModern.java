@@ -132,31 +132,24 @@ public final class PointerModern {
 
     public static boolean isDesktopOrExternalDisplay(Activity act) {
         if (act == null) return false;
+        if (Build.VERSION.SDK_INT >= 17) {
+            Display d = act.getWindowManager().getDefaultDisplay();
+            if (d != null && d.getDisplayId() != Display.DEFAULT_DISPLAY) return true;
+        }
+        Configuration cfg = act.getResources().getConfiguration();
+        if (isSamsungDesktop(cfg)) return true;
+        DisplayMetrics dm = act.getResources().getDisplayMetrics();
+        float wDp = dm.density > 0 ? dm.widthPixels / dm.density : dm.widthPixels;
+        return cfg.orientation == Configuration.ORIENTATION_LANDSCAPE && wDp >= 1100f;
+    }
+
+    private static boolean isSamsungDesktop(Configuration cfg) {
         try {
-            if (Build.VERSION.SDK_INT >= 17) {
-                Display d = act.getWindowManager().getDefaultDisplay();
-                if (d != null && d.getDisplayId() != Display.DEFAULT_DISPLAY) {
-                    return true;
-                }
-            }
-        } catch (Throwable ignored) {}
-        try {
-            Configuration cfg = act.getResources().getConfiguration();
             Field f = cfg.getClass().getField("semDesktopModeEnabled");
-            int val = f.getInt(cfg);
-            Field onField = cfg.getClass().getField("SEM_DESKTOP_MODE_ENABLED");
-            if (val == onField.getInt(cfg)) {
-                return true;
-            }
-        } catch (Throwable ignored) {}
-        try {
-            DisplayMetrics dm = act.getResources().getDisplayMetrics();
-            float wDp = dm.density > 0 ? dm.widthPixels / dm.density : dm.widthPixels;
-            if (act.getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE
-                    && wDp >= 1100f) {
-                return true;
-            }
-        } catch (Throwable ignored) {}
-        return false;
+            Field on = cfg.getClass().getField("SEM_DESKTOP_MODE_ENABLED");
+            return f.getInt(cfg) == on.getInt(cfg);
+        } catch (Exception notSamsung) {
+            return false;
+        }
     }
 }

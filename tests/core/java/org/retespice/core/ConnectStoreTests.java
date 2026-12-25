@@ -4,12 +4,15 @@ package org.retespice.core;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.Charset;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import org.retespice.core.config.AppStore;
@@ -19,12 +22,13 @@ import org.retespice.core.config.ImportPlan;
 import org.retespice.core.config.Profile;
 import org.retespice.core.diag.LogRing;
 import org.retespice.core.display.DisplayBudget;
+import org.retespice.core.display.DisplayState;
 import org.retespice.core.proto.ServerConnector;
 import org.retespice.core.proto.SpiceChannel;
 import org.retespice.core.proto.SpiceProto;
 import org.retespice.core.webdav.WebDavServer;
 
-/** Connecting and stored data: RFC 0005, stage 4 (T067, T068, T075). */
+/** Connecting and stored data: RFC 0005, stages 4 and 5 (T067, T068, T075, T077). */
 final class ConnectStoreTests {
 
     private static final Charset UTF8 = Charset.forName("UTF-8");
@@ -42,7 +46,8 @@ final class ConnectStoreTests {
             testLeftovers(c, new File(dir, "c"));
         } finally {
             SafetyTests.deleteTree(dir);
-        }
+            testCopies(c);
+    }
         testInputLimits(c);
         testIdleClients(c);
     }
@@ -101,12 +106,14 @@ final class ConnectStoreTests {
     /** A server that takes the connection and never answers. */
     private static void testCancelAndLimit(DisplayCodecTests.Checker c) throws Exception {
         final ServerSocket silent = new ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"));
+        final int[] accepted = new int[1];
         final int[] gone = new int[1];
         Thread t = new Thread("test-silent") {
             @Override public void run() {
                 try {
                     while (true) {
                         Socket s = silent.accept();
+                        synchronized (gone) { accepted[0]++; gone.notifyAll(); }
                         try { while (s.getInputStream().read() >= 0) { /* until the client leaves */ } }
                         catch (IOException reset) { /* also a way to leave */ }
                         synchronized (gone) { gone[0]++; gone.notifyAll(); }
@@ -121,9 +128,14 @@ final class ConnectStoreTests {
                 ServerConnector.Request r = request(silent.getLocalPort(), "pw");
                 r.useTls = tls == 1;
                 final ServerConnector con = new ServerConnector(r, new LogRing(8));
+                final int before;
+                synchronized (gone) { before = accepted[0]; }
                 Thread stop = new Thread() {
                     @Override public void run() {
-                        try { Thread.sleep(200L); } catch (InterruptedException ignored) {}
+                        // Only once the server has the connection: a slow computer needs its time to get there.
+                        synchronized (gone) {
+                            try { while (accepted[0] <= before) gone.wait(5000L); } catch (InterruptedException ignored) {}
+                        }
                         con.close();
                     }
                 };
@@ -150,8 +162,9 @@ final class ConnectStoreTests {
             c.check("Cancel before the start connects to nothing", got instanceof ServerConnector.CancelledException);
             synchronized (gone) {
                 long end = System.currentTimeMillis() + 2000L;
-                while (gone[0] < 4 && System.currentTimeMillis() < end) gone.wait(100L);
-                c.checkEq("Every socket of an ended attempt is closed", 4, gone[0]);
+                while ((gone[0] < accepted[0] || gone[0] < 4) && System.currentTimeMillis() < end) gone.wait(100L);
+                // The limit may end an attempt before it has a connection.
+                c.checkEq("Every socket of an ended attempt is closed", accepted[0], gone[0]);
             }
         } finally {
             silent.close();
@@ -333,5 +346,48 @@ final class ConnectStoreTests {
         } finally {
             SafetyTests.deleteTree(dir);
         }
+    }
+
+    /** T077: other threads work with copies, so a copy that misses a field would lose a setting without a word. */
+    private static void testCopies(DisplayCodecTests.Checker c) throws Exception {
+        GlobalSettings a = new GlobalSettings();
+        fill(a);
+        for (String ff : GlobalSettings.FORM_FACTORS) fill(a.layoutFor(ff));
+        GlobalSettings b = a.copy();
+        c.checkEq("Settings copy has every field", "", difference(a, b));
+        for (String ff : GlobalSettings.FORM_FACTORS) {
+            c.checkEq("Layout copy has every field, " + ff, "", difference(a.layoutFor(ff), b.layoutFor(ff)));
+            c.check("Layout copy is its own object, " + ff, a.layoutFor(ff) != b.layoutFor(ff));
+        }
+        DisplayState.DisplayStats s = new DisplayState.DisplayStats();
+        fill(s);
+        Arrays.fill(s.streamFramesByCodec, 7L);
+        Arrays.fill(s.streamErrorsByCodec, 8L);
+        c.checkEq("Statistics copy has every field", "", difference(s, s.copy()));
+    }
+
+    /** Gives every changeable field a value that is not its default. */
+    private static void fill(Object o) throws Exception {
+        for (Field f : o.getClass().getFields()) {
+            if (Modifier.isFinal(f.getModifiers())) continue;
+            if (f.getType() == boolean.class) f.setBoolean(o, !f.getBoolean(o));
+            else if (f.getType() == int.class) f.setInt(o, f.getInt(o) + 3);
+            else if (f.getType() == long.class) f.setLong(o, f.getLong(o) + 3L);
+            else if (f.getType() == String.class) f.set(o, f.get(o) + "x");
+            else if (f.getType() == ThemeMode.class) f.set(o, ThemeMode.DARK);
+            else throw new AssertionError("new kind of field: " + f);
+        }
+    }
+
+    private static String difference(Object a, Object b) throws Exception {
+        StringBuilder sb = new StringBuilder();
+        for (Field f : a.getClass().getFields()) {
+            if (Modifier.isStatic(f.getModifiers())) continue;
+            Object x = f.get(a), y = f.get(b);
+            if (x instanceof long[] ? Arrays.equals((long[]) x, (long[]) y) : x.equals(y)) continue;
+            if (x instanceof GlobalSettings.FormFactorLayout) continue; // compared on its own
+            sb.append(f.getName()).append(' ');
+        }
+        return sb.toString();
     }
 }

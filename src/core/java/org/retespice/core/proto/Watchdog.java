@@ -5,6 +5,8 @@ import java.io.Closeable;
 import java.io.IOException;
 import java.net.SocketTimeoutException;
 
+import org.retespice.core.Quiet;
+
 /** Closes a connection that is not set up in time, whatever its reads and writes are waiting for. */
 public final class Watchdog implements Runnable {
 
@@ -28,12 +30,16 @@ public final class Watchdog implements Runnable {
             while (!done) {
                 long left = limitMs - (System.nanoTime() - startNanos) / 1000000L;
                 if (left <= 0L) break;
-                try { wait(left); } catch (InterruptedException ignored) {}
+                try {
+                    wait(left);
+                } catch (InterruptedException early) {
+                    /* nobody interrupts this thread; the limit still counts from the start */
+                }
             }
             if (done) return;
             fired = true;
         }
-        try { target.close(); } catch (IOException ignored) {}
+        Quiet.close(target);
     }
 
     /** Call when the setup ended, in success or failure. Throws if the limit had already closed it. */

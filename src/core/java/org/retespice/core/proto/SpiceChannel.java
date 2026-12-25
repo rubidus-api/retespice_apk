@@ -13,6 +13,7 @@ import java.net.Socket;
 import java.nio.charset.Charset;
 import java.util.Arrays;
 
+import org.retespice.core.Quiet;
 import org.retespice.core.diag.LogRing;
 
 /**
@@ -148,17 +149,13 @@ public final class SpiceChannel implements Closeable {
         try {
             sock.connect(new InetSocketAddress(host, port), ms);
             sock.setTcpNoDelay(true);
-            try { sock.setKeepAlive(true); } catch (IOException ignored) {}
-            try { sock.setReceiveBufferSize(512 * 1024); } catch (IOException ignored) {}
-            try { sock.setSendBufferSize(128 * 1024); } catch (IOException ignored) {}
+            Quiet.tune(sock);
             sock.setSoTimeout(ms);
             sin = sock.getInputStream();
             sout = sock.getOutputStream();
             ready = true;
         } finally {
-            if (!ready) {
-                try { sock.close(); } catch (IOException ignored) {}
-            }
+            if (!ready) Quiet.close(sock);
         }
         return new SpiceTransport() {
             @Override public InputStream in() { return sin; }

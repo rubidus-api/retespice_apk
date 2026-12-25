@@ -5,6 +5,8 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 
+import org.retespice.core.Quiet;
+
 /** One file from the guest. It has a temporary name until every byte is there. */
 final class IncomingFile {
 
@@ -55,9 +57,7 @@ final class IncomingFile {
     synchronized void abort() {
         if (ended) return;
         ended = true;
-        if (out != null) {
-            try { out.close(); } catch (IOException ignored) {}
-        }
+        Quiet.close(out); // the file is deleted next
         if (tmp != null) tmp.delete();
     }
 

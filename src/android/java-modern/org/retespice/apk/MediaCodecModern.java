@@ -62,6 +62,24 @@ public final class MediaCodecModern {
 
     private MediaCodecModern() {}
 
+    /** Stops and frees a codec that is not used again. A codec in its error state cannot be stopped. */
+    static void end(MediaCodec codec) {
+        try {
+            codec.stop();
+        } catch (RuntimeException failedBefore) {
+            /* see above */
+        }
+        release(codec);
+    }
+
+    static void release(MediaCodec codec) {
+        try {
+            codec.release();
+        } catch (RuntimeException mediaServerDied) {
+            /* then nothing is left to free */
+        }
+    }
+
     private static final class StreamDec {
         MediaCodec codec;
         int codecType;
@@ -79,8 +97,7 @@ public final class MediaCodecModern {
 
         void release() {
             if (codec != null) {
-                try { codec.stop(); } catch (Throwable ignored) {}
-                try { codec.release(); } catch (Throwable ignored) {}
+                end(codec);
                 codec = null;
             }
             outputFormat = null;
@@ -318,7 +335,7 @@ public final class MediaCodecModern {
         } catch (Throwable t1) {
             lastErr = t1;
             if (codec != null) {
-                try { codec.release(); } catch (Throwable ignored) {}
+                release(codec);
                 codec = null;
             }
         }
@@ -334,7 +351,7 @@ public final class MediaCodecModern {
             } catch (Throwable t2) {
                 lastErr = t2;
                 if (codec != null) {
-                    try { codec.release(); } catch (Throwable ignored) {}
+                    release(codec);
                     codec = null;
                 }
             }
@@ -377,7 +394,7 @@ public final class MediaCodecModern {
                     } catch (Throwable t3) {
                         lastErr = t3;
                         if (codec != null) {
-                            try { codec.release(); } catch (Throwable ignored) {}
+                            release(codec);
                             codec = null;
                         }
                     }
@@ -433,9 +450,7 @@ public final class MediaCodecModern {
             } catch (Throwable ignored) {
                 /* fall through to ByteBuffer path */
             } finally {
-                if (img != null) {
-                    try { img.close(); } catch (Throwable ignored) {}
-                }
+                if (img != null) img.close();
             }
         }
         ByteBuffer buf = (Build.VERSION.SDK_INT >= 21)

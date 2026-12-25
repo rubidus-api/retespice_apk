@@ -275,7 +275,7 @@ final class LifecycleTests {
 
     private static int code(DisplayState st, int type, byte[] msg) {
         try {
-            st.handleMsgAsyncDecode(type, msg);
+            st.handleMsg(type, msg);
             return 0;
         } catch (CodecException ex) {
             return ex.code;

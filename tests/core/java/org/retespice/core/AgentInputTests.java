@@ -43,6 +43,7 @@ final class AgentInputTests {
             SafetyTests.deleteTree(dir);
         }
         testNames(c);
+        testChangedSettings(c);
         testLargeClipboard(c);
         testAgentNeverBlocksTheUi(c);
         testStalledInput(c);
@@ -283,6 +284,19 @@ final class AgentInputTests {
         }));
         g.agent.close();
         c.checkEq("closing deletes the unfinished file", 0, dir.list().length);
+    }
+
+    /** T077: a change reaches the agent when it is told, not while the user is still changing it. */
+    private static void testChangedSettings(DisplayCodecTests.Checker c) throws Exception {
+        Guest g = new Guest(null);
+        GlobalSettings mine = g.settings.copy();
+        g.agent.useSettings(mine.copy());
+        c.check("Files are taken", g.agent.takesFiles());
+        mine.fileXferEnabled = false;
+        c.check("A change nobody told about has no effect", g.agent.takesFiles());
+        g.agent.useSettings(mine.copy());
+        c.check("A change that was told has", !g.agent.takesFiles());
+        g.agent.close();
     }
 
     private static void testNames(DisplayCodecTests.Checker c) {

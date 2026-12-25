@@ -23,11 +23,7 @@ public final class JpegModern {
         void release() {
             opts.inBitmap = null;
             if (reuseBitmap != null) {
-                try {
-                    if (!reuseBitmap.isRecycled()) {
-                        reuseBitmap.recycle();
-                    }
-                } catch (Throwable ignored) {}
+                reuseBitmap.recycle();
                 reuseBitmap = null;
             }
             reuseW = 0;
@@ -114,7 +110,7 @@ public final class JpegModern {
             if (bm.getWidth() != expectedW || bm.getHeight() != expectedH) {
                 scaled = Bitmap.createScaledBitmap(bm, expectedW, expectedH, true);
                 if (bm != reuseTarget) {
-                    try { bm.recycle(); } catch (Throwable ignored) {}
+                    bm.recycle();
                 }
                 bm = null;
                 if (Build.VERSION.SDK_INT >= 12 && scaled != null) {
@@ -128,10 +124,10 @@ public final class JpegModern {
             return bm;
         } catch (RuntimeException | OutOfMemoryError t) {
             if (scaled != null && scaled != reuseTarget) {
-                try { scaled.recycle(); } catch (Throwable ignored) {}
+                scaled.recycle();
             }
             if (bm != null && bm != reuseTarget) {
-                try { bm.recycle(); } catch (Throwable ignored) {}
+                bm.recycle();
             }
             return null;
         }
@@ -209,10 +205,10 @@ public final class JpegModern {
             } finally {
                 ctx.opts.inBitmap = null;
                 if (scaled != null && scaled != bm && scaled != ctx.reuseBitmap) {
-                    try { scaled.recycle(); } catch (Throwable ignored) {}
+                    scaled.recycle();
                 }
                 if (bm != null && bm != ctx.reuseBitmap) {
-                    try { bm.recycle(); } catch (Throwable ignored) {}
+                    bm.recycle();
                 }
             }
         }

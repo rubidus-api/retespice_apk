@@ -62,6 +62,11 @@ public final class TestRunner {
             @Override public void checkEq(String name, Object e, Object a) { TestRunner.checkEq(name, e, a); }
         });
 
+        DisplayReplayTests.runAll(new DisplayCodecTests.Checker() {
+            @Override public void check(String name, boolean cond) { TestRunner.check(name, cond); }
+            @Override public void checkEq(String name, Object e, Object a) { TestRunner.checkEq(name, e, a); }
+        });
+
         /* P3 tests */
         InputCursorTests.runAll(new DisplayCodecTests.Checker() {
             @Override public void check(String name, boolean cond) { TestRunner.check(name, cond); }
@@ -125,7 +130,7 @@ public final class TestRunner {
     }
 
     private static void testVersion() {
-        checkEq("Version.displayTitle", "ReteSpice 0.1.16", Version.displayTitle());
+        checkEq("Version.displayTitle", "ReteSpice 0.2.0", Version.displayTitle());
     }
 
     private static void testThemeMode() {

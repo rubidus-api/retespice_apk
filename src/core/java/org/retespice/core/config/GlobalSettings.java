@@ -54,12 +54,22 @@ public final class GlobalSettings {
         }
 
         public FormFactorLayout copy() {
-            FormFactorLayout c = new FormFactorLayout(
-                    autoInsets, immersive, guardTop, guardBottom, guardLeft, guardRight,
-                    floatingEdge, floatingPos);
-            c.panX = panX;
-            c.panY = panY;
+            FormFactorLayout c = new FormFactorLayout();
+            c.set(this);
             return c;
+        }
+
+        void set(FormFactorLayout o) {
+            autoInsets = o.autoInsets;
+            immersive = o.immersive;
+            guardTop = o.guardTop;
+            guardBottom = o.guardBottom;
+            guardLeft = o.guardLeft;
+            guardRight = o.guardRight;
+            floatingEdge = o.floatingEdge;
+            floatingPos = o.floatingPos;
+            panX = o.panX;
+            panY = o.panY;
         }
 
         public ViewportMath.BarGuardConfig toBarGuardConfig() {
@@ -99,6 +109,34 @@ public final class GlobalSettings {
     public final FormFactorLayout phoneLandscape = new FormFactorLayout(true, true, 0, 0, 0, 0, "right", 200);
     public final FormFactorLayout tablet = new FormFactorLayout(true, true, 0, 0, 0, 0, "top", 900);
     public final FormFactorLayout dexExternal = new FormFactorLayout(true, true, 40, 52, 0, 0, "top", 900);
+
+    /** For another thread, which must not see later changes half done. */
+    public GlobalSettings copy() {
+        GlobalSettings c = new GlobalSettings();
+        c.defaultTls = defaultTls;
+        c.preferredCompression = preferredCompression;
+        c.scaleMode = scaleMode;
+        c.forceResolution = forceResolution;
+        c.forcedWidth = forcedWidth;
+        c.forcedHeight = forcedHeight;
+        c.clipboardMode = clipboardMode;
+        c.fileXferEnabled = fileXferEnabled;
+        c.downloadPolicy = downloadPolicy;
+        c.audioPlaybackEnabled = audioPlaybackEnabled;
+        c.audioRecordEnabled = audioRecordEnabled;
+        c.webdavEnabled = webdavEnabled;
+        c.webdavReadonly = webdavReadonly;
+        c.webdavDir = webdavDir;
+        c.logVerbose = logVerbose;
+        c.localCrosshairCursor = localCrosshairCursor;
+        c.streamReport = streamReport;
+        c.themeMode = themeMode;
+        c.inputMode = inputMode;
+        c.keyboardMode = keyboardMode;
+        c.panButtonVisible = panButtonVisible;
+        for (int i = 0; i < FORM_FACTORS.length; i++) c.layoutFor(FORM_FACTORS[i]).set(layoutFor(FORM_FACTORS[i]));
+        return c;
+    }
 
     public FormFactorLayout layoutFor(String ff) {
         if (FF_PHONE_LANDSCAPE.equals(ff)) return phoneLandscape;

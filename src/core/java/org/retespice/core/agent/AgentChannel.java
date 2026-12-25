@@ -74,7 +74,7 @@ public final class AgentChannel {
     private final Object lock = new Object();
     private final Link link;
     private final Host host;
-    private final GlobalSettings settings;
+    private volatile GlobalSettings settings;
     private final LogRing log;
     private final File receivedDir;
 
@@ -97,6 +97,7 @@ public final class AgentChannel {
     private volatile boolean connected;
     private volatile String hostClipboard = "";
 
+    /** settings must not change any more; useSettings() brings a new copy. */
     public AgentChannel(Link link, Host host, GlobalSettings settings, LogRing log, File receivedDir) {
         this.link = link;
         this.host = host;
@@ -106,6 +107,12 @@ public final class AgentChannel {
     }
 
     public boolean isConnected() { return connected; }
+
+    /** From any thread. Takes effect with the next message. */
+    public void useSettings(GlobalSettings copy) { settings = copy; }
+
+    /** The guest takes files and the user allows it. */
+    public boolean takesFiles() { return connected && settings.fileXferEnabled; }
 
     // ------------------------------------------------------------------ Main channel thread
 
@@ -129,7 +136,8 @@ public final class AgentChannel {
         announce(true);
         send(VdAgent.MAX_CLIPBOARD, VdAgent.encodeMaxClipboard(VdAgent.DEFAULT_MAX_CLIPBOARD), null);
         log.append("Main: vdagent connected (tokens=" + initialTokens + ")");
-        if (settings.forceResolution) forceResolution(settings.forcedWidth, settings.forcedHeight);
+        GlobalSettings st = settings;
+        if (st.forceResolution) forceResolution(st.forcedWidth, st.forcedHeight);
         host.onAgentState(true);
     }
 
@@ -246,7 +254,8 @@ public final class AgentChannel {
 
     private void handleOffer(VdAgent.FileXferStart fs) {
         if (fs == null) return;
-        if (!settings.fileXferEnabled || "off".equals(settings.downloadPolicy)) {
+        GlobalSettings st = settings;
+        if (!st.fileXferEnabled || "off".equals(st.downloadPolicy)) {
             sendStatus(fs.id, VdAgent.FILE_XFER_STATUS_DISABLED);
             return;
         }
@@ -428,11 +437,13 @@ public final class AgentChannel {
     // ------------------------------------------------------------------ clipboard and resolution
 
     private boolean guestMayCopy() {
-        return !"off".equals(settings.clipboardMode) && !"host_to_guest".equals(settings.clipboardMode);
+        String mode = settings.clipboardMode;
+        return !"off".equals(mode) && !"host_to_guest".equals(mode);
     }
 
     private boolean hostMayCopy() {
-        return !"off".equals(settings.clipboardMode) && !"guest_to_host".equals(settings.clipboardMode);
+        String mode = settings.clipboardMode;
+        return !"off".equals(mode) && !"guest_to_host".equals(mode);
     }
 
     public boolean canPushClipboard() { return connected && hostMayCopy(); }
@@ -486,9 +497,10 @@ public final class AgentChannel {
     }
 
     public void guestSizeChanged(int w, int h) {
-        if (!connected || !settings.forceResolution) return;
-        int fw = settings.forcedWidth;
-        int fh = settings.forcedHeight;
+        GlobalSettings st = settings;
+        if (!connected || !st.forceResolution) return;
+        int fw = st.forcedWidth;
+        int fh = st.forcedHeight;
         synchronized (lock) {
             if (w == fw && h == fh) {
                 forcedTries = 0;

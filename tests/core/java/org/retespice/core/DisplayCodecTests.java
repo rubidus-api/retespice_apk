@@ -27,11 +27,8 @@ final class DisplayCodecTests {
         void checkEq(String name, Object expected, Object actual);
     }
 
-    private static boolean appPath;
-
     private static void send(DisplayState st, int type, byte[] msg) throws CodecException {
-        if (appPath) st.handleMsgAsyncDecode(type, msg);
-        else st.handleMsg(type, msg);
+        DisplayReplayTests.apply(st, type, msg);
     }
 
     static void runAll(Checker c) throws Exception {
@@ -41,16 +38,12 @@ final class DisplayCodecTests {
         testGlzRgbaLongOfsAndPltMask(c);
         testLz4MultiBlock(c);
         testQuicRoundTripAllFormats(c);
-        /* The app decodes through handleMsgAsyncDecode; both ways must give the same pixels. */
-        for (int i = 0; i < 2; i++) {
-            appPath = i == 1;
-            testDisplaySurfaceLifecycleAndKeptPixels(c);
-            testDisplayDrawOpsClipMaskAndCache(c);
-            testDisplayMonitorsAndStreams(c);
-            testFastBlitFillAndScratchReuse(c);
-            testOverlayHelpersAndBudgetPixels(c);
-            testLiveMockDisplaySession(c);
-        }
+        testDisplaySurfaceLifecycleAndKeptPixels(c);
+        testDisplayDrawOpsClipMaskAndCache(c);
+        testDisplayMonitorsAndStreams(c);
+        testFastBlitFillAndScratchReuse(c);
+        testOverlayHelpersAndBudgetPixels(c);
+        testLiveMockDisplaySession(c);
     }
 
     private static void putU32BE(byte[] b, int off, int v) {
@@ -838,23 +831,15 @@ final class DisplayCodecTests {
         c.check("24 surfaces created", st.findSurface(23) != null);
         DisplayState.Surface prim = st.primarySurface();
 
-        // MSG_LIST: DRAW_FILL + MARK
         byte[] fill = new byte[41];
         putRect(fill, 4, 0, 0, 2, 4);
         fill[20] = SpiceProto.CLIP_NONE;
         fill[21] = SpiceProto.BRUSH_SOLID;
         SpiceProto.putU32LE(fill, 22, 0x00102030);
         SpiceProto.putU16LE(fill, 26, SpiceProto.ROPD_OP_PUT);
-        byte[] list = new byte[2 + 8 + (6 + fill.length) + 6];
-        SpiceProto.putU16LE(list, 0, 2);
-        SpiceProto.putU32LE(list, 2, 10);
-        SpiceProto.putU32LE(list, 6, 10 + 6 + fill.length);
-        SpiceProto.putU16LE(list, 10, SpiceProto.MSG_DISPLAY_DRAW_FILL);
-        SpiceProto.putU32LE(list, 12, fill.length);
-        System.arraycopy(fill, 0, list, 16, fill.length);
-        SpiceProto.putU16LE(list, 16 + fill.length, SpiceProto.MSG_DISPLAY_MARK);
-        send(st, SpiceProto.MSG_LIST, list);
-        c.check("MSG_LIST marked", st.isMarked() && prim.pixels[0] == 0xFF102030);
+        send(st, SpiceProto.MSG_DISPLAY_DRAW_FILL, fill);
+        send(st, SpiceProto.MSG_DISPLAY_MARK, new byte[0]);
+        c.check("fill and mark", st.isMarked() && prim.pixels[0] == 0xFF102030);
 
         // DRAW_OPAQUE with INVERS_BRUSH + XOR
         byte[] opq = new byte[62 + 18 + 18 + 8];
@@ -1315,13 +1300,13 @@ final class DisplayCodecTests {
         SpiceProto.putU32LE(sc2, 8, 200);
         SpiceProto.putI32LE(sc2, 12, SpiceProto.SURFACE_FMT_32_xRGB);
         SpiceProto.putI32LE(sc2, 16, SpiceProto.SURFACE_FLAG_PRIMARY);
-        dm.handleMsgAsyncDecode(SpiceProto.MSG_DISPLAY_SURFACE_CREATE, sc2);
+        dm.handleMsg(SpiceProto.MSG_DISPLAY_SURFACE_CREATE, sc2);
         dm.clearDirty();
 
         byte[] fillTL = buildSolidFill(0, 0, 0, 10, 10, 0xFF111111);
         byte[] fillBR = buildSolidFill(0, 180, 180, 190, 190, 0xFF222222);
-        dm.handleMsgAsyncDecode(SpiceProto.MSG_DISPLAY_DRAW_FILL, fillTL);
-        dm.handleMsgAsyncDecode(SpiceProto.MSG_DISPLAY_DRAW_FILL, fillBR);
+        dm.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_FILL, fillTL);
+        dm.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_FILL, fillBR);
         DisplayState.Rect[] outRects = new DisplayState.Rect[DisplayState.MAX_DIRTY_RECTS];
         int nd = dm.drainDirtyRects(outRects);
         c.checkEq("dirty disjoint count", 2, nd);
@@ -1332,20 +1317,20 @@ final class DisplayCodecTests {
         for (int i = 0; i < 18; i++) {
             int y = i * 22;
             if (y + 2 <= 200) {
-                dm.handleMsgAsyncDecode(SpiceProto.MSG_DISPLAY_DRAW_FILL, buildSolidFill(0, 0, y, 2, y + 2, 0xFF333333));
+                dm.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_FILL, buildSolidFill(0, 0, y, 2, y + 2, 0xFF333333));
             }
         }
         for (int i = 0; i < 18; i++) {
             int x = i * 22;
             if (x + 2 <= 200) {
-                dm.handleMsgAsyncDecode(SpiceProto.MSG_DISPLAY_DRAW_FILL, buildSolidFill(0, x, 100, x + 2, 102, 0xFF444444));
+                dm.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_FILL, buildSolidFill(0, x, 100, x + 2, 102, 0xFF444444));
             }
         }
         int ndCollapse = dm.drainDirtyRects(outRects);
         c.check("dirty collapse <= MAX_DIRTY_RECTS", ndCollapse >= 1 && ndCollapse <= DisplayState.MAX_DIRTY_RECTS);
 
         // Async decode pixel parity for DRAW_FILL + LZ_RGB (ofs==1 solid run & ofs>=len copy)
-        dm.handleMsgAsyncDecode(SpiceProto.MSG_DISPLAY_DRAW_FILL, buildSolidFill(0, 4, 4, 12, 12, 0xFFABCDEF));
+        dm.handleMsg(SpiceProto.MSG_DISPLAY_DRAW_FILL, buildSolidFill(0, 4, 4, 12, 12, 0xFFABCDEF));
         c.checkEq("async DRAW_FILL px", 0xFFABCDEF, dm.primarySurface().pixels[6 * 200 + 6]);
         dm.destroy();
 

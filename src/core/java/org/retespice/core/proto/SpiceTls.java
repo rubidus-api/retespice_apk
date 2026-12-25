@@ -23,6 +23,8 @@ import org.reteget.core.tls.TlsConnection;
 import org.reteget.core.tls.TlsVersionException;
 import org.reteget.core.tls.X509Cert;
 
+import org.retespice.core.Quiet;
+
 /**
  * Pure-Java SPICE TLS connector wrapping the read-only vendored org.reteget.core.tls engine.
  * Supports custom CA PEM anchors, bundled roots, optional platform trust manager, and
@@ -240,13 +242,11 @@ public final class SpiceTls {
         try {
             s.connect(new InetSocketAddress(host, port), timeoutMs);
             s.setTcpNoDelay(true);
-            try { s.setKeepAlive(true); } catch (IOException ignored) {}
-            try { s.setReceiveBufferSize(512 * 1024); } catch (IOException ignored) {}
-            try { s.setSendBufferSize(128 * 1024); } catch (IOException ignored) {}
+            Quiet.tune(s);
             s.setSoTimeout(timeoutMs);
             return s;
         } catch (IOException e) {
-            try { s.close(); } catch (IOException ignored) {}
+            Quiet.close(s);
             throw e;
         }
     }

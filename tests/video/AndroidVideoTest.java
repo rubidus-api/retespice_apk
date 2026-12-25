@@ -43,60 +43,58 @@ public final class AndroidVideoTest {
         check(decoded != null, "valid JPEG");
         check(decoded == JpegModern.decodeToBitmap(jpeg, 0, jpeg.length, 32, 32, decoded, false),
                 "reuse");
-        ViewerActivity viewer = new ViewerActivity();
-        Method draw = ViewerActivity.class.getDeclaredMethod("drawStreamOverlay", Canvas.class,
-                ViewportMath.ViewerLayout.class, SpiceSession.StreamOverlaySnapshot.class, int.class, int.class);
+        SpiceSession unused = session(8, null);
+        ViewerRenderer viewer = new ViewerRenderer(null, unused, null, null, null, null);
+        Method draw = ViewerRenderer.class.getDeclaredMethod("drawStreamOverlay", Canvas.class,
+                ViewportMath.ViewerLayout.class, VideoPipeline.Overlay.class, int.class, int.class);
         draw.setAccessible(true);
         ViewportMath.RectI r = new ViewportMath.RectI(0, 0, 32, 32);
         ViewportMath.ViewerLayout layout = new ViewportMath.ViewerLayout(r, r, 0, 0, false);
-        SpiceSession.StreamOverlaySnapshot snap = new SpiceSession.StreamOverlaySnapshot();
-        snap.bitmap = decoded;
-        snap.w = snap.h = snap.areaW = snap.areaH = 32;
-        snap.dest = new DisplayState.Rect(0,0,32,32);
-        snap.clipRects = new DisplayState.Rect[0];
+        DisplayState.StreamJob job = new DisplayState.StreamJob();
+        job.dest = new DisplayState.Rect(0,0,32,32);
+        job.codecType = SpiceProto.VIDEO_CODEC_MJPEG;
+        job.useJpeg = true;
+        job.w = job.h = job.areaW = job.areaH = 32;
+        job.dataLen = jpeg.length;
+        VideoPipeline.Overlay plain = new VideoPipeline.Overlay(decoded, 1, job);
+        VideoPipeline.Overlay snap = new VideoPipeline.Overlay(plain, new DisplayState.Rect[0]);
         input.eraseColor(0xff000000);
         Canvas canvas = new Canvas(input);
         draw.invoke(viewer, canvas, layout, snap, 0, 0);
         check(input.getPixel(0,0) == 0xff000000, "empty clip hidden");
-        snap.clipRects = new DisplayState.Rect[] { new DisplayState.Rect(0,0,8,8) };
+        snap = new VideoPipeline.Overlay(plain, new DisplayState.Rect[] { new DisplayState.Rect(0,0,8,8) });
         draw.invoke(viewer, canvas, layout, snap, 0, 0);
         check(input.getPixel(0,0) != 0xff000000 && input.getPixel(20,20) == 0xff000000, "partial clip");
-        snap.clipRects = null;
-        draw.invoke(viewer, canvas, layout, snap, 0, 0);
+        draw.invoke(viewer, canvas, layout, plain, 0, 0);
         check(input.getPixel(20,20) != 0xff000000, "unclipped");
         check(JpegModern.decodeToBitmap(jpeg, 0, jpeg.length, 1, 1, null, false) == null,
                 "reject oversized JPEG before scaling");
         check(!JpegModern.decode(JpegModern.createContext(), jpeg, 0, jpeg.length, 1, 1, new int[1]),
                 "CPU JPEG bounds");
-        Method start = SpiceSession.class.getDeclaredMethod("startVideoThread", boolean.class);
+        Method start = VideoPipeline.class.getDeclaredMethod("startThread", boolean.class);
         start.setAccessible(true);
-        checkPostFailure(viewer, canvas);
+        unused.close();
+        checkPostFailure(canvas);
         checkDisplayOrder(start, jpeg);
-        Field queue = SpiceSession.class.getDeclaredField("videoQueue");
+        Field queue = VideoPipeline.class.getDeclaredField("queue");
         queue.setAccessible(true);
         for (int i = 0; i < 100; i++) {
-            SpiceSession session = new SpiceSession(new Profile(), new GlobalSettings(), new LogRing(8),
-                    DisplayBudget.forHeapMb(128), null,null,null,null,null,null,null,null,null,null,null,0,null);
-            VideoQueue q = (VideoQueue) queue.get(session);
-            Thread worker = (Thread) start.invoke(session, true);
-            DisplayState.StreamJob job = new DisplayState.StreamJob();
-            job.dest = snap.dest;
-            job.codecType = SpiceProto.VIDEO_CODEC_MJPEG;
-            job.useJpeg = true;
-            job.w = job.h = job.areaW = job.areaH = 32;
-            job.dataLen = jpeg.length;
+            SpiceSession session = session(8, null);
+            VideoQueue q = (VideoQueue) queue.get(session.video);
+            Thread worker = (Thread) start.invoke(session.video, true);
             for (int j = 0; j < 30; j++) q.put(job, jpeg);
             q.awaitIdle();
-            check(session.acquireStreamOverlay(snap), "published frame");
-            Bitmap held = snap.bitmap;
+            VideoPipeline.Overlay shown = session.video.acquireOverlay();
+            check(shown != null, "published frame");
+            Bitmap held = shown.bitmap;
             q.put(job, jpeg);
             session.close();
             session.close();
             worker.join(3000);
             check(!worker.isAlive() && q.bytes() == 0 && !held.isRecycled(), "shutdown with active reader");
-            session.releaseStreamOverlay();
+            session.video.releaseOverlay();
             check(held.isRecycled(), "last reader releases");
-            check(session.videoMemory.used() == 0, "no retained overlay reservations");
+            check(session.video.memory.used() == 0, "no retained overlay reservations");
         }
         if (benchmark) {
             benchmark(1280, 720);
@@ -151,13 +149,18 @@ public final class AndroidVideoTest {
         JpegModern.destroy(ctx);
     }
 
-    private static Field viewerField(String name) throws Exception {
-        Field field = ViewerActivity.class.getDeclaredField(name);
+    private static SpiceSession session(int log, SpiceChannel display) {
+        return new SpiceSession(new Profile(), new GlobalSettings(), new LogRing(log), DisplayBudget.forHeapMb(128),
+                null, display, null, null, null, null, null, null, null, null, null, 0, null);
+    }
+
+    private static Field field(String name) throws Exception {
+        Field field = ViewerRenderer.class.getDeclaredField(name);
         field.setAccessible(true);
         return field;
     }
 
-    private static void checkPostFailure(ViewerActivity viewer, final Canvas canvas) throws Exception {
+    private static void checkPostFailure(final Canvas canvas) throws Exception {
         final boolean[] fail = { true };
         Object holder = java.lang.reflect.Proxy.newProxyInstance(AndroidVideoTest.class.getClassLoader(),
                 new Class<?>[] { android.view.SurfaceHolder.class }, new java.lang.reflect.InvocationHandler() {
@@ -168,21 +171,20 @@ public final class AndroidVideoTest {
                         return null;
                     }
                 });
-        SpiceSession session = new SpiceSession(new Profile(), new GlobalSettings(), new LogRing(16),
-                DisplayBudget.forHeapMb(128), null,null,null,null,null,null,null,null,null,null,null,0,null);
-        viewerField("session").set(viewer, session);
-        viewerField("surfaceHolder").set(viewer, holder);
-        viewerField("surfaceReady").setBoolean(viewer, true);
-        viewerField("allowHwCanvas").setBoolean(viewer, false);
-        Method render = ViewerActivity.class.getDeclaredMethod("renderFrameOnThread", boolean.class);
+        SpiceSession session = session(16, null);
+        ViewerRenderer viewer = new ViewerRenderer(null, session, (android.view.SurfaceHolder) holder, null,
+                new android.os.Handler(), null);
+        viewer.surfaceCreated();
+        field("allowHwCanvas").setBoolean(viewer, false);
+        Method render = ViewerRenderer.class.getDeclaredMethod("renderFrame", boolean.class);
         render.setAccessible(true);
         render.invoke(viewer, true);
-        check(viewerField("fpsFrameCount").getInt(viewer) == 0
-                && viewerField("renderRetryCount").getInt(viewer) == 1, "failed post excluded");
+        check(field("fpsFrameCount").getInt(viewer) == 0
+                && field("retries").getInt(viewer) == 1, "failed post excluded");
         fail[0] = false;
         render.invoke(viewer, true);
-        check(viewerField("fpsFrameCount").getInt(viewer) == 1
-                && viewerField("renderRetryCount").getInt(viewer) == 0, "post recovery");
+        check(field("fpsFrameCount").getInt(viewer) == 1
+                && field("retries").getInt(viewer) == 0, "post recovery");
         session.close();
     }
 
@@ -205,10 +207,9 @@ public final class AndroidVideoTest {
             public void setReadTimeout(int ms) {}
             public void close() throws IOException { pipe.close(); }
         }, 0);
-        SpiceSession session = new SpiceSession(new Profile(), new GlobalSettings(), new LogRing(16),
-                DisplayBudget.forHeapMb(128), null,channel,null,null,null,null,null,null,null,null,null,0,null);
-        Thread worker = (Thread) start.invoke(session, true);
-        Thread display = (Thread) start.invoke(session, false);
+        SpiceSession session = session(16, channel);
+        Thread worker = (Thread) start.invoke(session.video, true);
+        Thread display = (Thread) start.invoke(session.video, false);
         try {
             byte[] surface = new byte[20];
             SpiceProto.putU32LE(surface, 4, 32);
@@ -259,6 +260,6 @@ public final class AndroidVideoTest {
             worker.join(3000);
             display.join(3000);
         }
-        check(!display.isAlive() && !worker.isAlive() && session.videoMemory.used() == 0, "display cleanup");
+        check(!display.isAlive() && !worker.isAlive() && session.video.memory.used() == 0, "display cleanup");
     }
 }

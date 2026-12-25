@@ -286,7 +286,7 @@ public final class LiveSpiceSmoke {
                                         byte[] rep;
                                         synchronized (display.lock) {
                                             if (seconds > 0) meter.count(type, sb, mm);
-                                            display.handleMsg(type, sb);
+                                            DisplayReplayTests.apply(display, type, sb);
                                             rep = display.takeStreamReport();
                                         }
                                         if (rep != null) {

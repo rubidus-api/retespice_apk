@@ -30,8 +30,7 @@ public final class OpusModern {
 
         void release() {
             if (codec != null) {
-                try { codec.stop(); } catch (Throwable ignored) {}
-                try { codec.release(); } catch (Throwable ignored) {}
+                MediaCodecModern.end(codec);
                 codec = null;
             }
             scratch = null;
@@ -98,7 +97,7 @@ public final class OpusModern {
             return h;
         } catch (Throwable ignored) {
             if (codec != null) {
-                try { codec.release(); } catch (Throwable ignored2) {}
+                MediaCodecModern.release(codec);
             }
             return null;
         }

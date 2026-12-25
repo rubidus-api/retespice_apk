@@ -144,6 +144,8 @@ public class ConnectionsActivity extends Activity {
         }
         try {
             store.save();
+            SpiceSession live = SpiceSession.getActive();
+            if (live != null) live.settingsChanged();
             return true;
         } catch (IOException e) {
             toast(getString(R.string.toast_save_failed_fmt, e.getMessage()));
@@ -1546,13 +1548,11 @@ public class ConnectionsActivity extends Activity {
 
     private static void dismissQuietly(ProgressDialog pd) {
         if (pd != null) {
-            try { pd.dismiss(); } catch (Exception ignored) {}
-        }
-    }
-
-    private static void closeQuietly(java.io.Closeable c) {
-        if (c != null) {
-            try { c.close(); } catch (IOException ignored) {}
+            try {
+                pd.dismiss();
+            } catch (IllegalArgumentException windowGone) {
+                /* the screen it belonged to is gone */
+            }
         }
     }
 }

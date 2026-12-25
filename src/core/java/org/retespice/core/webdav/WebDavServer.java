@@ -2,7 +2,6 @@
 package org.retespice.core.webdav;
 
 import java.io.ByteArrayOutputStream;
-import java.io.Closeable;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -18,6 +17,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.TimeZone;
 
+import org.retespice.core.Quiet;
 import org.retespice.core.proto.SpiceProto;
 
 /**
@@ -456,7 +456,7 @@ public final class WebDavServer {
                 int n = raf.read(buf, off, want);
                 return n < 0 ? 0 : n;
             } finally {
-                closeQuietly(raf);
+                Quiet.close(raf);
             }
         }
 
@@ -623,8 +623,8 @@ public final class WebDavServer {
                 }
                 out.close(); /* a full disk may show up only here */
             } finally {
-                closeQuietly(in);
-                closeQuietly(out);
+                Quiet.close(in);
+                Quiet.close(out);
             }
         }
     }
@@ -652,7 +652,11 @@ public final class WebDavServer {
 
         void reset() {
             if (putHandle != null) {
-                try { putHandle.close(false); } catch (IOException ignored) {}
+                try {
+                    putHandle.close(false);
+                } catch (IOException gone) {
+                    /* the upload is given up; its temporary file is deleted anyway */
+                }
                 putHandle = null;
             }
             active = false;
@@ -1339,12 +1343,6 @@ public final class WebDavServer {
             case 416: return "Range Not Satisfiable";
             case 507: return "Insufficient Storage";
             default: return "Internal Server Error";
-        }
-    }
-
-    private static void closeQuietly(Closeable c) {
-        if (c != null) {
-            try { c.close(); } catch (IOException ignored) {}
         }
     }
 }
