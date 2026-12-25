@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import org.retespice.core.Leftovers;
 import org.retespice.core.agent.AgentChannel;
 import org.retespice.core.agent.VdAgent;
 import org.retespice.core.audio.AudioState;
@@ -548,6 +549,11 @@ final class SpiceSession implements Closeable {
         if (webdavCh != null && webdavDir != null) {
             try {
                 WebDavServer.LocalFileBackend backend = new WebDavServer.LocalFileBackend(webdavDir);
+                if (!settings.webdavReadonly) {
+                    spawnDaemon("retespice-cleanup", new Runnable() {
+                        @Override public void run() { Leftovers.clean(webdavDir, Leftovers.SHARED); }
+                    });
+                }
                 final SpiceChannel wd = webdavCh;
                 webDavServer = new WebDavServer(backend, settings.webdavReadonly,
                         new WebDavServer.TxCallback() {

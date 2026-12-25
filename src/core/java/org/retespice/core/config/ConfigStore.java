@@ -589,6 +589,17 @@ public final class ConfigStore {
         }
     }
 
+    /** True when the text has a password-like value or a sealed WireGuard tunnel: not for every eye. */
+    public static boolean hasSecrets(String text) {
+        for (LineEntry le : splitLines(text)) {
+            int eq = le.content.indexOf('=');
+            if (eq <= 0 || le.content.substring(eq + 1).trim().length() == 0) continue;
+            String key = le.content.substring(0, eq).trim().toLowerCase(Locale.US);
+            if (isSecretLikeKey(key) || "wg_conf_sealed".equals(key)) return true;
+        }
+        return false;
+    }
+
     private static boolean isSecretLikeKey(String k) {
         return "password".equals(k) || "passwd".equals(k) || "pass".equals(k)
                 || "pwd".equals(k) || "ticket".equals(k) || "secret".equals(k)

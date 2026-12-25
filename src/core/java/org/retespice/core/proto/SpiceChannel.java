@@ -13,6 +13,8 @@ import java.net.Socket;
 import java.nio.charset.Charset;
 import java.util.Arrays;
 
+import org.retespice.core.diag.LogRing;
+
 /**
  * SPICE v2.2 RedLink handshake, framing, MSG_LIST unwrapping, and common message dispatch.
  * Zero android.* imports; matches rubraspice/src/core/rs_spice_link.c & rs_spice_conn.c.
@@ -99,6 +101,8 @@ public final class SpiceChannel implements Closeable {
         }
     }
 
+    private static final int MAX_NOTICE_BYTES = 400;
+
     private final SpiceTransport transport;
     private final InputStream in;
     private final OutputStream out;
@@ -123,13 +127,20 @@ public final class SpiceChannel implements Closeable {
     private int channelId;
     private String authMech = "";
 
+    private volatile LogRing noticeLog;
     private long rxBytes;
     private long txBytes;
     private long rxMsgs;
     private long txMsgs;
 
     public static SpiceTransport openTcp(String host, int port, int timeoutMs) throws IOException {
+        return openTcp(host, port, timeoutMs, new OpenSockets());
+    }
+
+    public static SpiceTransport openTcp(String host, int port, int timeoutMs, OpenSockets sockets)
+            throws IOException {
         final Socket sock = new Socket();
+        sockets.add(OpenSockets.of(sock));
         int ms = timeoutMs > 0 ? timeoutMs : 5000;
         final InputStream sin;
         final OutputStream sout;
@@ -644,10 +655,25 @@ public final class SpiceChannel implements Closeable {
             case SpiceProto.MSG_DISCONNECTING:
                 throw new EOFException("server sent DISCONNECTING");
             case SpiceProto.MSG_NOTIFY:
+                logNotice(body);
                 return true;
             default:
                 return false;
         }
+    }
+
+    /** Where messages of the server to the user go. */
+    public void setNoticeLog(LogRing log) { noticeLog = log; }
+
+    /** time u64, severity u32, visibility u32, what u32, length u32, text. A malformed one is not worth an error. */
+    private void logNotice(byte[] body) {
+        LogRing log = noticeLog;
+        if (log == null || body == null || body.length < 24) return;
+        int len = (int) Math.min(Math.min(SpiceProto.getU32LE(body, 20), body.length - 24), MAX_NOTICE_BYTES);
+        long severity = SpiceProto.getU32LE(body, 8);
+        String text = new String(body, 24, len, UTF8).replaceAll("\\p{Cntrl}+", " ").trim();
+        log.append("Server " + (severity == 0L ? "info" : severity == 1L ? "warning" : "error") + " ("
+                + SpiceProto.getU32LE(body, 16) + "): " + text);
     }
 
     public static MainInit parseMainInit(byte[] body) throws IOException {

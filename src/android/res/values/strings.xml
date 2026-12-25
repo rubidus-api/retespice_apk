@@ -108,6 +108,14 @@
     <string name="toast_saf_legacy">On Android 4.3 and below, enter the CA PEM file path manually.</string>
     <string name="toast_imported_fmt">Imported %1$d profile(s).</string>
     <string name="toast_import_failed_fmt">Import failed: %1$s</string>
+    <string name="toast_name_taken_fmt">Another connection is already named \"%1$s\".</string>
+    <string name="dlg_import_check_title">Check the import</string>
+    <string name="import_changes">These saved connections will change:</string>
+    <string name="import_tls_off">TLS will be off: the connection is no longer encrypted.</string>
+    <string name="import_adds_fmt">New connections: %1$d</string>
+    <string name="import_skips_fmt">Left out, because the entry cannot be read, its name is in use, or the list would exceed %1$d:</string>
+    <string name="dlg_export_secret_title">The text has secrets</string>
+    <string name="dlg_export_secret_msg">This file has a password or a sealed WireGuard setting. Other apps can read the clipboard.</string>
     <string name="toast_exported">Copied retespice.ini contents to clipboard.</string>
     <string name="toast_clipboard_unavailable">Clipboard is unavailable.</string>
     <string name="toast_invalid_pem">No valid PEM certificates found.</string>

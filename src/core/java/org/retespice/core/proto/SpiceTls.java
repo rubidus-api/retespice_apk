@@ -176,6 +176,12 @@ public final class SpiceTls {
     /** @param totalMs limit for all TLS handshakes together; timeoutMs limits the connect and each read */
     public static SpiceChannel.SpiceTransport connectTransport(
             String host, int port, int timeoutMs, int totalMs, CertificatePolicy policy) throws IOException {
+        return connectTransport(host, port, timeoutMs, totalMs, policy, new OpenSockets());
+    }
+
+    static SpiceChannel.SpiceTransport connectTransport(
+            String host, int port, int timeoutMs, int totalMs, CertificatePolicy policy, OpenSockets sockets)
+            throws IOException {
         if (host == null || host.trim().length() == 0) {
             throw new IllegalArgumentException("host is required");
         }
@@ -188,7 +194,7 @@ public final class SpiceTls {
         String asciiHost = IDN.toASCII(host.trim()).toLowerCase(Locale.US);
         int ms = timeoutMs > 0 ? timeoutMs : 8000;
         long startNanos = System.nanoTime();
-        Socket chosenSock = openRawSocket(asciiHost, port, ms);
+        Socket chosenSock = openRawSocket(asciiHost, port, ms, sockets);
         TlsConnection chosenTls = null;
         Watchdog limit = new Watchdog(chosenSock, totalMs);
         try {
@@ -199,7 +205,7 @@ public final class SpiceTls {
             limit.finish();
         }
         if (chosenTls == null) {
-            chosenSock = openRawSocket(asciiHost, port, ms);
+            chosenSock = openRawSocket(asciiHost, port, ms, sockets);
             limit = new Watchdog(chosenSock, totalMs - (System.nanoTime() - startNanos) / 1000000L);
             try {
                 chosenTls = Tls12Socket.over(chosenSock, asciiHost, policy, null, false);
@@ -227,8 +233,10 @@ public final class SpiceTls {
         };
     }
 
-    private static Socket openRawSocket(String host, int port, int timeoutMs) throws IOException {
+    private static Socket openRawSocket(String host, int port, int timeoutMs, OpenSockets sockets)
+            throws IOException {
         Socket s = new Socket();
+        sockets.add(OpenSockets.of(s));
         try {
             s.connect(new InetSocketAddress(host, port), timeoutMs);
             s.setTcpNoDelay(true);

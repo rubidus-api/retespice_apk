@@ -637,6 +637,7 @@ public final class WebDavServer {
         /** The body of an upload is still coming in, whether or not it is wanted. */
         boolean bodyPending;
         boolean inPut;
+        long usedNanos;
         boolean putExisted;
         boolean putChunked;
         int chunkState; /* 0=size line, 1=data, 2=post-data CRLF, 3=trailers */
@@ -679,6 +680,8 @@ public final class WebDavServer {
     private final byte[] ioBuf = new byte[16384];
     /** Clients whose upload was refused and whose remaining frames are thrown away. */
     private final LinkedHashSet<Long> draining = new LinkedHashSet<Long>();
+    /** Without a frame for this long, a client loses its place when another one needs it. */
+    public long idleLimitMs = 5L * 60L * 1000L;
     private long lockSeq;
     private long reqCount;
 
@@ -706,14 +709,26 @@ public final class WebDavServer {
     private ClientSlot findOrAlloc(long cid, boolean create) {
         ClientSlot empty = null;
         for (int i = 0; i < MAX_CLIENTS; i++) {
-            if (clients[i].active && clients[i].clientId == cid) return clients[i];
+            if (clients[i].active && clients[i].clientId == cid) {
+                if (create) clients[i].usedNanos = System.nanoTime();
+                return clients[i];
+            }
             if (!clients[i].active && empty == null) empty = clients[i];
         }
         if (!create || empty == null) return null;
         empty.reset();
         empty.active = true;
         empty.clientId = cid;
+        empty.usedNanos = System.nanoTime();
         return empty;
+    }
+
+    /** A guest that never closes its connections would otherwise use up all places for good. */
+    private void closeIdleClients() throws IOException {
+        for (int i = 0; i < MAX_CLIENTS; i++) {
+            ClientSlot c = clients[i];
+            if (c.active && (System.nanoTime() - c.usedNanos) / 1000000L >= idleLimitMs) closeClient(c);
+        }
     }
 
     /** The channel to the guest failed; everything else is answered to the one client. */
@@ -760,6 +775,10 @@ public final class WebDavServer {
 
     private void handleFrame(long clientId, byte[] payload, int len) throws IOException {
         ClientSlot c = findOrAlloc(clientId, true);
+        if (c == null) {
+            closeIdleClients();
+            c = findOrAlloc(clientId, true);
+        }
         if (c == null) {
             sendMux(clientId, null, 0, 0);
             return;

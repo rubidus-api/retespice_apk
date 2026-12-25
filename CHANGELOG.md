@@ -6,6 +6,27 @@ This project follows Keep a Changelog.
 
 ## [Unreleased]
 
+## [0.1.16] - 2026-12-25
+
+### Added
+
+- Connecting has a Cancel button, and Back cancels too. One attempt ends after 60 seconds at the latest.
+- The log shows messages that the server sends to the user.
+
+### Changed
+
+- Import asks first when it would change saved connections, and shows the old and new address and whether TLS is turned off. It names the entries it leaves out.
+- Renaming a connection to a name in use is refused; before, it silently replaced the other connection. The editor stays open so that nothing typed is lost.
+- Android backup holds the connections, CA files and trusted certificates only. Files from the guest and the shared folder are left out.
+- Export warns when the text holds a password or a sealed WireGuard setting, and Android 13 or later hides it in the clipboard preview.
+
+### Fixed
+
+- A connection that comes up while the app is in the background is shown when you return. If its screen is gone, the connection is closed and the password wiped.
+- Closing the certificate question with Back wipes the typed password and PIN.
+- An older screen can no longer overwrite newer settings with its own copy.
+- Unused CA files and old temporary files are deleted. In the shared folder, clients idle for five minutes give up their place when another one needs it.
+
 ## [0.1.15] - 2026-12-25
 
 ### Fixed

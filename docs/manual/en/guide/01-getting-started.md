@@ -13,7 +13,7 @@ ReteSpice is a standalone, MIT-licensed SPICE v2.2 client for Android written in
 
 ## Installing
 
-Download `retespice-0.1.15.apk` from the [GitHub Releases](https://github.com/rubidus-api/retespice_apk/releases) page, verify its checksum against `SHA256SUMS` if desired, and install it on your device. No separate libraries or services are required.
+Download `retespice-0.1.16.apk` from the [GitHub Releases](https://github.com/rubidus-api/retespice_apk/releases) page, verify its checksum against `SHA256SUMS` if desired, and install it on your device. No separate libraries or services are required.
 
 ## Connections Screen
 
@@ -30,7 +30,7 @@ Header buttons fit on a single row even on narrow 320dp screens:
 
 Use **▲** and **▼** on a connection to change its place in the list. The order is saved in `retespice.ini`: the whole section moves together with the comment lines right above it.
 
-You can also import and export profiles via **Import .ini** and **Export .ini** using the RubraSpice `.ini` format.
+You can also import and export profiles via **Import .ini** and **Export .ini** using the RubraSpice `.ini` format. If an import would change saved connections or leave some out, the app shows them and asks first.
 
 ## Verified TLS and Authentication
 

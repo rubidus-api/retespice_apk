@@ -121,6 +121,13 @@ public final class GlobalSettings {
                 "bidirectional", "host_to_guest", "guest_to_host", "off");
         downloadPolicy = oneOf(downloadPolicy, "ask", "off", "ask", "auto");
         webdavDir = webdavDir == null ? "" : webdavDir.trim();
+        for (int i = 0; i < webdavDir.length(); i++) {
+            char ch = webdavDir.charAt(i);
+            if (ch < 0x20 || ch == 0x7F) { // a line break would become a setting of its own
+                webdavDir = "";
+                break;
+            }
+        }
         if (themeMode == null) themeMode = ThemeMode.SYSTEM;
         inputMode = oneOf(inputMode, "touchpad", "touchpad", "direct");
         keyboardMode = oneOf(keyboardMode, "auto", "auto", "direct");

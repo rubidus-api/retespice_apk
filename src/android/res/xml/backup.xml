@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only what is needed to connect again. Received files, the shared folder and saved passwords stay out. -->
+<full-backup-content>
+    <include domain="file" path="retespice.ini" />
+    <include domain="file" path="tls_pins.txt" />
+    <include domain="file" path="ca" />
+</full-backup-content>

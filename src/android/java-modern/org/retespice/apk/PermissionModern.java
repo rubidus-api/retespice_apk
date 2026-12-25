@@ -3,6 +3,7 @@ package org.retespice.apk;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.Context;
 import android.content.pm.PackageManager;
 
 /**
@@ -13,7 +14,7 @@ public final class PermissionModern {
 
     private PermissionModern() {}
 
-    public static boolean hasRecordAudio(Activity act) {
+    public static boolean hasRecordAudio(Context act) {
         if (act == null) return false;
         return act.checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                 == PackageManager.PERMISSION_GRANTED;

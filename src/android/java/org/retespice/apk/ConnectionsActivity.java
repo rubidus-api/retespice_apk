@@ -2,7 +2,6 @@
 package org.retespice.apk;
 
 import android.app.Activity;
-import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.app.ProgressDialog;
 import android.content.DialogInterface;
@@ -25,42 +24,31 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.charset.Charset;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-import org.reteget.core.tls.CertificatePolicy;
-import org.reteget.core.tls.TlsConnection;
 import org.reteget.core.tls.X509Cert;
 import org.retespice.core.AtomicFiles;
 import org.retespice.core.AppPalette;
 import org.retespice.core.ThemeMode;
 import org.retespice.core.Version;
+import org.retespice.core.config.AppStore;
 import org.retespice.core.config.ConfigStore;
 import org.retespice.core.config.GlobalSettings;
+import org.retespice.core.config.ImportPlan;
 import org.retespice.core.config.Profile;
-import org.retespice.core.config.TlsPinStore;
 import org.retespice.core.diag.LogRing;
-import org.retespice.core.display.DisplayBudget;
-import org.retespice.core.input.InputsState;
 import org.retespice.core.proto.PemCerts;
-import org.retespice.core.proto.SpiceChannel;
-import org.retespice.core.proto.SpiceProto;
 import org.retespice.core.proto.SpiceTls;
-import org.retespice.core.proto.Watchdog;
 import org.retespice.core.vault.DeviceKeys;
 import org.retespice.core.vault.VaultPolicy;
 import org.retespice.core.vault.VaultRecord;
 import org.retespice.core.vault.VaultStore;
-import org.retespice.core.video.VideoNegotiator;
 
 /**
  * P1 Connections manager, Profile editor, RubraSpice INI import/export (D5/D9),
@@ -73,18 +61,18 @@ public class ConnectionsActivity extends Activity {
     private static final int REQ_PICK_CA = 1001;
     private static final int REQ_IMPORT_INI = 1002;
     private static final int REQ_PERM_RECORD_AUDIO = 2001;
-    private static final int MAX_PEM_BYTES = 256 * 1024;
 
-    private final LogRing logRing = new LogRing(512);
-    private final List<Profile> profiles = new ArrayList<Profile>();
-    private final List<String> keptSections = new ArrayList<String>();
-    private final Set<String> droppedKept = new HashSet<String>();
-    private GlobalSettings settings = new GlobalSettings();
-    private String originalIniText = "";
-    private boolean iniLoadFailed = false;
-    private TlsPinStore pinStore = new TlsPinStore();
-    private boolean pinsLoadFailed;
-    private List<X509Cert> bundledRoots = new ArrayList<X509Cert>();
+    /* One per process, see ConnectTask.App. */
+    private ConnectTask.App app;
+    private AppStore store;
+    private LogRing logRing;
+    private List<Profile> profiles;
+    private GlobalSettings settings;
+
+    private ConnectTask task;
+    private ProgressDialog progress;
+    /** About the last attempt; goes away with the activity. */
+    private AlertDialog connectDialog;
 
     private String selectedName;
     private EditText wideEdtName;
@@ -108,11 +96,14 @@ public class ConnectionsActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        loadBundledRoots();
-        loadConfig();
-        loadPins();
-        vault = VaultKeys.store(this);
-        logRing.append(Version.displayTitle() + " started (Android " + Build.VERSION.RELEASE + " API " + Build.VERSION.SDK_INT + ")");
+        app = ConnectTask.App.get(this);
+        store = app.store;
+        logRing = app.log;
+        profiles = store.profiles;
+        settings = store.settings;
+        vault = app.vault;
+        if (!profiles.isEmpty()) selectedName = profiles.get(0).name;
+        if (store.pinsProtected()) toast(getString(R.string.toast_pins_protected));
         buildUi();
     }
 
@@ -123,8 +114,15 @@ public class ConnectionsActivity extends Activity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        if (task != null) task.setInFront(true);
+    }
+
+    @Override
     protected void onStop() {
         visit++;
+        if (task != null) task.setInFront(false);
         if (secretDialog != null) {
             secretDialog.dismiss();
             secretDialog = null;
@@ -132,119 +130,38 @@ public class ConnectionsActivity extends Activity {
         super.onStop();
     }
 
-    private File iniFile() {
-        return new File(getFilesDir(), "retespice.ini");
-    }
-
-    private File pinsFile() {
-        return new File(getFilesDir(), "tls_pins.txt");
-    }
-
-    private void loadBundledRoots() {
-        InputStream in = null;
-        try {
-            in = getResources().openRawResource(R.raw.trusted_roots);
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buf = new byte[4096];
-            int n;
-            while ((n = in.read(buf)) >= 0) {
-                if (n > 0) out.write(buf, 0, n);
-            }
-            bundledRoots = PemCerts.parsePemCertificates(out.toByteArray());
-            logRing.append("Loaded " + bundledRoots.size() + " bundled root CA certificates");
-        } catch (Exception e) {
-            logRing.append("Failed to load bundled roots: " + e.getMessage());
-        } finally {
-            closeQuietly(in);
-        }
-    }
-
-    private void loadConfig() {
-        File f = iniFile();
-        profiles.clear();
-        keptSections.clear();
-        droppedKept.clear();
-        iniLoadFailed = false;
-        if (!f.exists()) {
-            settings = new GlobalSettings();
-            originalIniText = "";
-            return;
-        }
-        try {
-            String text = readFileUtf8(f, ConfigStore.MAX_FILE_BYTES);
-            ConfigStore.ParseResult pr = ConfigStore.parseKeep(text);
-            profiles.addAll(pr.profiles);
-            keptSections.addAll(pr.keptUnreadableSections);
-            settings = pr.settings;
-            originalIniText = pr.originalText;
-            if (!profiles.isEmpty() && selectedName == null) {
-                selectedName = profiles.get(0).name;
-            }
-        } catch (Exception e) {
-            iniLoadFailed = true;
-            logRing.append("INI load error (file protected from overwrite): " + e.getMessage());
-        }
+    @Override
+    protected void onDestroy() {
+        endAttempt();
+        if (connectDialog != null) connectDialog.dismiss();
+        super.onDestroy();
     }
 
     private boolean saveConfig() {
-        if (iniLoadFailed) {
+        if (store.iniProtected()) {
             toast(getString(R.string.toast_ini_protected));
             return false;
         }
         try {
-            String updated = originalIniText.length() == 0
-                    ? ConfigStore.formatNew(profiles, settings)
-                    : ConfigStore.updateInPlace(originalIniText, profiles, settings, droppedKept);
-            AtomicFiles.write(iniFile(), updated.getBytes(UTF8), true);
-            originalIniText = updated;
-            droppedKept.clear();
+            store.save();
             return true;
-        } catch (Exception e) {
-            logRing.append("INI save failed: " + e.getMessage());
+        } catch (IOException e) {
             toast(getString(R.string.toast_save_failed_fmt, e.getMessage()));
             return false;
         }
     }
 
     /** After an edit that reached the disk: drops saved passwords whose connection is gone or changed its server. */
-    private void saveEditedProfiles(Profile renamedFrom, Profile renamedTo) {
-        if (!saveConfig() || vault == null) return;
+    private boolean saveEditedProfiles(Profile renamedFrom, Profile renamedTo) {
+        if (!saveConfig()) return false;
+        if (vault == null) return true;
         try {
             if (renamedFrom != null) vault.rename(renamedFrom, renamedTo);
         } catch (IOException e) {
             logRing.append("Vault rename failed: " + e.getMessage());
         }
         if (vault.prune(profiles) > 0) toast(getString(R.string.toast_vault_dropped));
-    }
-
-    private void loadPins() {
-        File f = pinsFile();
-        if (!f.exists()) {
-            pinStore = new TlsPinStore();
-            return;
-        }
-        try {
-            pinStore = TlsPinStore.parse(readFileUtf8(f, 256 * 1024));
-        } catch (Exception e) {
-            /* Kept on disk: overwriting it would make changed certificates look like new servers. */
-            pinsLoadFailed = true;
-            pinStore = new TlsPinStore();
-            logRing.append("TLS pin store load error (file protected from overwrite): " + e.getMessage());
-            toast(getString(R.string.toast_pins_protected));
-        }
-    }
-
-    private void savePins() {
-        if (pinsLoadFailed) {
-            toast(getString(R.string.toast_pins_protected));
-            return;
-        }
-        try {
-            AtomicFiles.write(pinsFile(), pinStore.format().getBytes(UTF8), true);
-        } catch (Exception e) {
-            logRing.append("TLS pin store save error: " + e.getMessage());
-            toast(getString(R.string.toast_save_failed_fmt, e.getMessage()));
-        }
+        return true;
     }
 
     private boolean isSystemDark() {
@@ -424,7 +341,9 @@ public class ConnectionsActivity extends Activity {
         btnSave.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 Profile p = readWideDraft();
-                if (p != null) upsertProfile(p, null);
+                if (p == null) return;
+                Profile sel = findProfile(selectedName);
+                upsertProfile(p, sel != null && sel.name.equalsIgnoreCase(p.name) ? sel : null);
             }
         });
         addWithMargin(btns, btnConnect, 0, 0, UiTheme.dp(this, 6), 0);
@@ -461,7 +380,7 @@ public class ConnectionsActivity extends Activity {
         list.addView(UiTheme.makeLabel(this, pal, getString(R.string.saved_connections_fmt, profiles.size()), false, 15, true),
                 matchWrap(0, UiTheme.dp(this, 6)));
 
-        if (profiles.isEmpty() && keptSections.isEmpty()) {
+        if (profiles.isEmpty() && store.unreadable.isEmpty()) {
             LinearLayout empty = UiTheme.makeCard(this, pal);
             empty.addView(UiTheme.makeLabel(this, pal,
                     getString(R.string.empty_profiles),
@@ -534,8 +453,8 @@ public class ConnectionsActivity extends Activity {
             list.addView(card, matchWrap(0, UiTheme.dp(this, 6)));
         }
 
-        for (int i = 0; i < keptSections.size(); i++) {
-            final String k = keptSections.get(i);
+        for (int i = 0; i < store.unreadable.size(); i++) {
+            final String k = store.unreadable.get(i);
             LinearLayout card = UiTheme.makeCard(this, pal);
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
@@ -545,8 +464,7 @@ public class ConnectionsActivity extends Activity {
             Button btnRm = UiTheme.makeButton(this, pal, getString(R.string.btn_delete), 2);
             btnRm.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
-                    keptSections.remove(k);
-                    droppedKept.add(k);
+                    store.dropUnreadable(k);
                     saveConfig();
                     buildUi();
                 }
@@ -603,60 +521,48 @@ public class ConnectionsActivity extends Activity {
         sv.setBackgroundColor(pal.bg);
         sv.addView(form);
 
-        new AlertDialog.Builder(this)
+        final AlertDialog dlg = new AlertDialog.Builder(this)
                 .setTitle(existing == null ? R.string.dlg_add_title : R.string.dlg_edit_title)
                 .setView(sv)
                 .setNegativeButton(R.string.btn_cancel, null)
-                .setPositiveButton(R.string.btn_save, new DialogInterface.OnClickListener() {
-                    @Override public void onClick(DialogInterface dialog, int which) {
-                        Profile np = new Profile();
-                        np.name = edtName.getText().toString().trim();
-                        np.host = edtHost.getText().toString().trim();
-                        np.caPath = edtCa.getText().toString().trim();
-                        np.useTls = chkTls.isChecked();
-                        np.wgConfSealed = existing == null ? "" : existing.wgConfSealed;
-                        try {
-                            np.port = Integer.parseInt(edtPort.getText().toString().trim());
-                        } catch (NumberFormatException e) {
-                            toast(getString(R.string.toast_port_number));
-                            return;
-                        }
-                        String err = np.validate();
-                        if (err != null) {
-                            toast(err);
-                            return;
-                        }
-                        if (existing != null && !existing.name.equals(np.name)) {
-                            profiles.remove(existing);
-                            upsertProfile(np, existing);
-                            return;
-                        }
-                        upsertProfile(np, null);
-                    }
-                })
+                .setPositiveButton(R.string.btn_save, null)
                 .show();
+        // Set afterwards, so that the dialog and what was typed stay when something is wrong.
+        dlg.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                Profile np = new Profile();
+                np.name = edtName.getText().toString().trim();
+                np.host = edtHost.getText().toString().trim();
+                np.caPath = edtCa.getText().toString().trim();
+                np.useTls = chkTls.isChecked();
+                np.wgConfSealed = existing == null ? "" : existing.wgConfSealed;
+                try {
+                    np.port = Integer.parseInt(edtPort.getText().toString().trim());
+                } catch (NumberFormatException e) {
+                    toast(getString(R.string.toast_port_number));
+                    return;
+                }
+                String err = np.validate();
+                if (err != null) toast(err);
+                else if (upsertProfile(np, existing)) dlg.dismiss();
+            }
+        });
     }
 
-    private void upsertProfile(Profile np, Profile renamedFrom) {
-        for (int i = 0; i < profiles.size(); i++) {
-            if (profiles.get(i).name.equalsIgnoreCase(np.name)) {
-                profiles.set(i, np);
-                selectedName = np.name;
-                saveEditedProfiles(renamedFrom, np);
-                buildUi();
-                toast(getString(R.string.toast_saved_fmt, np.name));
-                return;
-            }
+    /** @param edited the entry np takes the place of, or null for a new one */
+    private boolean upsertProfile(Profile np, Profile edited) {
+        AppStore.Put put = store.put(np, edited);
+        if (put != AppStore.Put.SAVED) {
+            toast(put == AppStore.Put.FULL ? getString(R.string.toast_max_profiles_fmt, Profile.MAX_PROFILES)
+                    : getString(R.string.toast_name_taken_fmt, np.name));
+            return false;
         }
-        if (profiles.size() >= Profile.MAX_PROFILES) {
-            toast(getString(R.string.toast_max_profiles_fmt, Profile.MAX_PROFILES));
-            return;
-        }
-        profiles.add(np);
         selectedName = np.name;
-        saveEditedProfiles(renamedFrom, np);
+        boolean renamed = edited != null && !edited.name.equals(np.name);
+        boolean saved = saveEditedProfiles(renamed ? edited : null, renamed ? np : null);
         buildUi();
-        toast(getString(R.string.toast_saved_fmt, np.name));
+        if (saved) toast(getString(R.string.toast_saved_fmt, np.name));
+        return true;
     }
 
     private void addMoveButton(LinearLayout row, final Profile p, final int dir, boolean enabled) {
@@ -674,25 +580,14 @@ public class ConnectionsActivity extends Activity {
         addWithMargin(row, b, UiTheme.dp(this, 4), 0, 0, 0);
     }
 
-    /** Writes the new order first; the list changes only when the file did. */
     private void moveProfile(Profile p, int dir) {
-        if (iniLoadFailed) {
+        if (store.iniProtected()) {
             toast(getString(R.string.toast_ini_protected));
             return;
         }
         try {
-            String current = originalIniText.length() == 0
-                    ? ConfigStore.formatNew(profiles, settings)
-                    : ConfigStore.updateInPlace(originalIniText, profiles, settings, droppedKept);
-            String moved = ConfigStore.moveProfile(current, p.name, dir);
-            List<Profile> order = ConfigStore.parseKeep(moved).profiles;
-            AtomicFiles.write(iniFile(), moved.getBytes(UTF8), true);
-            originalIniText = moved;
-            droppedKept.clear();
-            profiles.clear();
-            profiles.addAll(order);
-        } catch (Exception e) {
-            logRing.append("INI save failed: " + e.getMessage());
+            store.move(p, dir);
+        } catch (IOException e) {
             toast(getString(R.string.toast_save_failed_fmt, e.getMessage()));
             return;
         }
@@ -719,7 +614,7 @@ public class ConnectionsActivity extends Activity {
     }
 
     private void duplicateProfile(Profile src) {
-        Set<String> kept = new HashSet<String>(keptSections);
+        Set<String> kept = new HashSet<String>(store.unreadable);
         String copyName = Profile.copyName(profiles, kept, src.name);
         if (copyName == null) {
             toast(getString(R.string.toast_dup_failed));
@@ -798,49 +693,94 @@ public class ConnectionsActivity extends Activity {
     }
 
     private void importIniText(String text) {
+        final ImportPlan plan;
         try {
-            ConfigStore.ParseResult pr = ConfigStore.parseKeep(text);
-            int added = 0;
-            for (int i = 0; i < pr.profiles.size(); i++) {
-                Profile np = pr.profiles.get(i);
-                boolean replaced = false;
-                for (int j = 0; j < profiles.size(); j++) {
-                    if (profiles.get(j).name.equalsIgnoreCase(np.name)) {
-                        profiles.set(j, np);
-                        replaced = true;
-                        break;
-                    }
-                }
-                if (!replaced && profiles.size() < Profile.MAX_PROFILES) {
-                    profiles.add(np);
-                }
-                added++;
-            }
-            if (originalIniText.length() == 0) {
-                originalIniText = text;
-            }
-            saveEditedProfiles(null, null);
-            buildUi();
-            logRing.append("Imported " + added + " profile(s) from INI");
-            toast(getString(R.string.toast_imported_fmt, added));
-        } catch (Exception e) {
+            plan = store.planImport(text);
+        } catch (IllegalArgumentException e) {
             toast(getString(R.string.toast_import_failed_fmt, e.getMessage()));
+            return;
         }
+        if (!plan.needsConsent()) {
+            applyImport(plan);
+            return;
+        }
+        AlertDialog.Builder ask = new AlertDialog.Builder(this)
+                .setTitle(R.string.dlg_import_check_title)
+                .setMessage(describe(plan))
+                .setNegativeButton(R.string.btn_cancel, null);
+        if (plan.count() > 0) {
+            ask.setPositiveButton(R.string.btn_import_ini, new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int w) { applyImport(plan); }
+            });
+        }
+        ask.show();
+    }
+
+    private String describe(ImportPlan plan) {
+        StringBuilder sb = new StringBuilder();
+        if (!plan.changed.isEmpty()) {
+            sb.append(getString(R.string.import_changes)).append('\n');
+            for (ImportPlan.Change c : plan.changed) {
+                sb.append("\n").append(c.before.name).append("\n  ").append(address(c.before))
+                        .append("\n  \u2192 ").append(address(c.after)).append('\n');
+                if (c.turnsTlsOff()) sb.append("  ").append(getString(R.string.import_tls_off)).append('\n');
+            }
+        }
+        if (!plan.added.isEmpty()) {
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(getString(R.string.import_adds_fmt, plan.added.size())).append('\n');
+        }
+        if (!plan.skipped.isEmpty()) {
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(getString(R.string.import_skips_fmt, Profile.MAX_PROFILES));
+            for (String name : plan.skipped) sb.append("\n  ").append(name);
+        }
+        return sb.toString();
+    }
+
+    private String address(Profile p) {
+        String s = p.host + ":" + p.port + " \u00B7 "
+                + getString(p.useTls ? R.string.tag_tls : R.string.tag_plain);
+        return p.caPath.length() == 0 ? s : s + " \u00B7 CA " + new File(p.caPath).getName();
+    }
+
+    private void applyImport(ImportPlan plan) {
+        store.apply(plan);
+        boolean saved = saveEditedProfiles(null, null);
+        buildUi();
+        logRing.append("Imported " + plan.count() + " profile(s) from INI");
+        if (saved) toast(getString(R.string.toast_imported_fmt, plan.count()));
+    }
+
+    private void exportIniToClipboard() {
+        final String text = store.text();
+        final boolean secret = ConfigStore.hasSecrets(text);
+        if (!secret) {
+            copyIni(text, false);
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.dlg_export_secret_title)
+                .setMessage(R.string.dlg_export_secret_msg)
+                .setNegativeButton(R.string.btn_cancel, null)
+                .setPositiveButton(R.string.btn_copy, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) { copyIni(text, true); }
+                })
+                .show();
     }
 
     @SuppressWarnings("deprecation")
-    private void exportIniToClipboard() {
-        String text = originalIniText.length() == 0
-                ? ConfigStore.formatNew(profiles, settings)
-                : ConfigStore.updateInPlace(originalIniText, profiles, settings, droppedKept);
-        android.text.ClipboardManager cm =
-                (android.text.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-        if (cm != null) {
-            cm.setText(text);
-            toast(getString(R.string.toast_exported));
+    private void copyIni(String text, boolean secret) {
+        boolean ok;
+        if (Build.VERSION.SDK_INT >= 11) {
+            ok = ClipboardModern.setText(this, text, secret);
         } else {
-            toast(getString(R.string.toast_clipboard_unavailable));
+            android.text.ClipboardManager cm =
+                    (android.text.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            ok = cm != null;
+            if (ok) cm.setText(text);
         }
+        toast(getString(ok ? R.string.toast_exported : R.string.toast_clipboard_unavailable));
     }
 
     @Override
@@ -849,7 +789,7 @@ public class ConnectionsActivity extends Activity {
         if (resultCode != RESULT_OK || data == null || Build.VERSION.SDK_INT < 19) return;
         try {
             if (requestCode == REQ_PICK_CA) {
-                byte[] pem = SafModern.readUriBytes(this, data, MAX_PEM_BYTES);
+                byte[] pem = SafModern.readUriBytes(this, data, ConnectTask.MAX_PEM_BYTES);
                 List<X509Cert> parsed = PemCerts.parsePemCertificates(pem);
                 if (parsed.isEmpty()) {
                     toast(getString(R.string.toast_invalid_pem));
@@ -910,7 +850,7 @@ public class ConnectionsActivity extends Activity {
     }
 
     private void connectAgain(Profile p, boolean openAccess) {
-        if (openAccess) startLinkWorker(p.copy(), "", new char[0], null, null);
+        if (openAccess) startConnect(p, "", new char[0], null, null);
         else showAuthDialog(p);
     }
 
@@ -1004,7 +944,7 @@ public class ConnectionsActivity extends Activity {
                                 @Override public void onCancel() { secret.wipe(); }
                             });
                         } else {
-                            startLinkWorker(p, secret.username, secret.password, null, saved);
+                            startConnect(p, secret.username, secret.password, null, saved);
                         }
                     }
                 });
@@ -1197,7 +1137,7 @@ public class ConnectionsActivity extends Activity {
                             askPinThenConnect(p, user, pw);
                         } else {
                             if (chkSave != null && chkSave.isChecked()) toast(getString(R.string.toast_password_not_saved));
-                            startLinkWorker(p, user, pw, null, null);
+                            startConnect(p, user, pw, null, null);
                         }
                     }
                 })
@@ -1206,460 +1146,115 @@ public class ConnectionsActivity extends Activity {
 
     private void askPinThenConnect(final Profile p, final String user, final char[] pw) {
         askNewPin(p, null, true, new NewPin() {
-            @Override public void onPin(char[] pin) { startLinkWorker(p, user, pw, pin, null); }
-            @Override public void onSkip() { startLinkWorker(p, user, pw, null, null); }
+            @Override public void onPin(char[] pin) { startConnect(p, user, pw, pin, null); }
+            @Override public void onSkip() { startConnect(p, user, pw, null, null); }
             @Override public void onCancel() { Arrays.fill(pw, '\0'); }
         });
     }
 
-    /** An optional channel may fail, but not because another server answered. */
-    private static void stopIfOtherServer(Exception ex) throws Exception {
-        if (SpiceTls.isCertBindingFailure(ex)) throw ex;
-    }
-
     /**
-     * Owns pwChars and savePin and clears both.
+     * The attempt owns pwChars and savePin and wipes both.
      * @param savePin saves the password under this PIN once every channel is in; null does not save
      * @param saved   the record the password came from, or null when it was typed
      */
-    private void startLinkWorker(final Profile p, final String username, final char[] pwChars,
-                                 final char[] savePin, final VaultRecord saved) {
-        final SpiceTls.CertBinding certs = !p.useTls || savePin == null && saved == null ? null
-                : new SpiceTls.CertBinding(saved == null ? null : saved.fingerprint);
-        final ProgressDialog pd = ProgressDialog.show(
-                this,
-                getString(R.string.dlg_connecting_title),
-                getString(R.string.dlg_connecting_msg_fmt, p.host, p.port),
-                true, false);
-        final ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
-        final int heapMb = am != null ? am.getMemoryClass() : 64;
-        final DisplayBudget budget = DisplayBudget.forHeapMb(heapMb);
-        new Thread(new Runnable() {
-            @Override public void run() {
-                SpiceChannel mainCh = null;
-                SpiceChannel dispCh = null;
-                SpiceChannel inputsCh = null;
-                SpiceChannel cursorCh = null;
-                SpiceChannel playbackCh = null;
-                SpiceChannel recordCh = null;
-                SpiceChannel webdavCh = null;
-                boolean handedOff = false;
-                try {
-                    List<X509Cert> anchors = p.useTls ? loadAnchorsForProfile(p) : null;
-                    String pin = p.useTls ? pinStore.get(p.host, p.port) : null;
-                    SpiceChannel.SpiceTransport mainTr = p.useTls
-                            ? SpiceTls.connectTransport(p.host, p.port, 8000,
-                                    SpiceTls.bind(SpiceTls.createPolicy(anchors, null, pin, true), certs))
-                            : SpiceChannel.openTcp(p.host, p.port, 8000);
-
-                    mainCh = new SpiceChannel(mainTr, SpiceProto.defaultMaxMsgBytes(SpiceProto.CH_MAIN));
-                    SpiceChannel.HandshakeOptions mainOpts = new SpiceChannel.HandshakeOptions();
-                    mainOpts.connectionId = 0;
-                    mainOpts.channelType = SpiceProto.CH_MAIN;
-                    mainOpts.channelCaps = (1 << SpiceProto.MAIN_CAP_AGENT_CONNECTED_TOKENS);
-                    mainOpts.username = username;
-                    mainOpts.passwordChars = pwChars;
-                    mainOpts.useTls = p.useTls;
-                    mainCh.handshake(mainOpts);
-
-                    SpiceChannel.MsgHeader hdr = new SpiceChannel.MsgHeader();
-                    final SpiceChannel.MainInit[] initHolder = new SpiceChannel.MainInit[1];
-                    final SpiceChannel.ChannelId[][] chListHolder = new SpiceChannel.ChannelId[1][];
-                    boolean attachedSent = false;
-
-                    Watchdog initLimit = new Watchdog(mainCh, SpiceProto.HANDSHAKE_LIMIT_MS);
-                    try {
-                        for (int step = 0; step < 12 && (initHolder[0] == null || chListHolder[0] == null); step++) {
-                            byte[] body = mainCh.readMsg(hdr);
-                            mainCh.dispatchMsg(hdr, body, new SpiceChannel.SubMsgHandler() {
-                                @Override public void onSubMsg(int type, byte[] subBody) throws IOException {
-                                    if (type == SpiceProto.MSG_MAIN_INIT) {
-                                        initHolder[0] = SpiceChannel.parseMainInit(subBody);
-                                    } else if (type == SpiceProto.MSG_MAIN_MULTI_MEDIA_TIME
-                                            && subBody.length >= 4 && initHolder[0] != null) {
-                                        initHolder[0].multiMediaTime = SpiceProto.getU32LE(subBody, 0);
-                                        initHolder[0].multiMediaNanos = System.nanoTime();
-                                    } else if (type == SpiceProto.MSG_MAIN_CHANNELS_LIST) {
-                                        chListHolder[0] = SpiceChannel.parseChannelsList(subBody);
-                                    }
-                                }
-                            });
-                            if (initHolder[0] != null && !attachedSent) {
-                                mainCh.sendAttachChannels();
-                                attachedSent = true;
-                            }
-                        }
-                    } finally {
-                        initLimit.finish();
-                    }
-                    if (initHolder[0] == null) {
-                        throw new IOException("server did not send MAIN_INIT");
-                    }
-                    if (!SpiceChannel.channelOffered(chListHolder[0], SpiceProto.CH_DISPLAY)) {
-                        throw new IOException(getString(R.string.toast_no_display_channel));
-                    }
-
-                    int videoDecMask = (Build.VERSION.SDK_INT >= 16)
-                            ? MediaCodecModern.probeDecodableMask() : 0;
-                    logRing.append("[Video] Probed decoders: " + VideoNegotiator.maskText(videoDecMask));
-
-                    SpiceChannel.SpiceTransport dispTr = p.useTls
-                            ? SpiceTls.connectTransport(p.host, p.port, 8000,
-                                    SpiceTls.bind(SpiceTls.createPolicy(anchors, null, pin, true), certs))
-                            : SpiceChannel.openTcp(p.host, p.port, 8000);
-                    dispCh = new SpiceChannel(dispTr, SpiceProto.defaultMaxMsgBytes(SpiceProto.CH_DISPLAY));
-                    SpiceChannel.HandshakeOptions dispOpts = new SpiceChannel.HandshakeOptions();
-                    dispOpts.connectionId = (int) initHolder[0].sessionId;
-                    dispOpts.channelType = SpiceProto.CH_DISPLAY;
-                    dispOpts.channelId = 0;
-                    dispOpts.channelCaps = VideoNegotiator.displayCaps(videoDecMask, settings.streamReport);
-                    dispOpts.username = username;
-                    dispOpts.passwordChars = pwChars;
-                    dispOpts.useTls = p.useTls;
-                    dispCh.handshake(dispOpts);
-
-                    long dCaps = dispCh.channelCaps();
-                    logRing.append("[Video] Server display caps=0x" + Long.toHexString(dCaps)
-                            + " multi=" + ((dCaps & (1L << SpiceProto.DISPLAY_CAP_MULTI_CODEC)) != 0L)
-                            + " prefVideo=" + ((dCaps & (1L << SpiceProto.DISPLAY_CAP_PREF_VIDEO_CODEC_TYPE)) != 0L)
-                            + " h264=" + ((dCaps & (1L << SpiceProto.DISPLAY_CAP_CODEC_H264)) != 0L)
-                            + " vp9=" + ((dCaps & (1L << SpiceProto.DISPLAY_CAP_CODEC_VP9)) != 0L)
-                            + " vp8=" + ((dCaps & (1L << SpiceProto.DISPLAY_CAP_CODEC_VP8)) != 0L)
-                            + " h265=" + ((dCaps & (1L << SpiceProto.DISPLAY_CAP_CODEC_H265)) != 0L)
-                            + " mjpeg=" + ((dCaps & (1L << SpiceProto.DISPLAY_CAP_CODEC_MJPEG)) != 0L)
-                            + " sized=" + ((dCaps & (1L << SpiceProto.DISPLAY_CAP_SIZED_STREAM)) != 0L));
-                    if ((dCaps & (1L << SpiceProto.DISPLAY_CAP_PREF_COMPRESSION)) != 0L) {
-                        dispCh.sendPreferredCompression(
-                                SpiceProto.imageCompressionFromName(settings.preferredCompression));
-                    }
-                    if ((dCaps & (1L << SpiceProto.DISPLAY_CAP_PREF_VIDEO_CODEC_TYPE)) != 0L) {
-                        byte[] order = VideoNegotiator.preferenceOrder(videoDecMask, 0);
-                        dispCh.sendPreferredVideoCodecs(order);
-                        StringBuilder orderSb = new StringBuilder();
-                        for (int oi = 0; oi < order.length; oi++) {
-                            if (oi > 0) orderSb.append('>');
-                            orderSb.append(VideoNegotiator.codecName(order[oi] & 0xFF));
-                        }
-                        logRing.append("[Video] Preferred codecs, sent once the display starts: " + orderSb.toString());
-                    } else {
-                        logRing.append("[Video] Server does not advertise PREF_VIDEO_CODEC_TYPE");
-                    }
-                    dispCh.sendDisplayInit(1, budget.pixmapCachePixels(), 1, budget.glzWindowPixels);
-
-                    if (SpiceChannel.channelOffered(chListHolder[0], SpiceProto.CH_INPUTS)) {
-                        try {
-                            SpiceChannel.SpiceTransport inTr = p.useTls
-                                    ? SpiceTls.connectTransport(p.host, p.port, 8000,
-                                            SpiceTls.bind(SpiceTls.createPolicy(anchors, null, pin, false), certs))
-                                    : SpiceChannel.openTcp(p.host, p.port, 8000);
-                            inputsCh = new SpiceChannel(inTr, SpiceProto.defaultMaxMsgBytes(SpiceProto.CH_INPUTS));
-                            SpiceChannel.HandshakeOptions inOpts = new SpiceChannel.HandshakeOptions();
-                            inOpts.connectionId = (int) initHolder[0].sessionId;
-                            inOpts.channelType = SpiceProto.CH_INPUTS;
-                            inOpts.channelId = 0;
-                            inOpts.username = username;
-                            inOpts.passwordChars = pwChars;
-                            inOpts.useTls = p.useTls;
-                            inputsCh.handshake(inOpts);
-                        } catch (Exception ex) {
-                            closeQuietly(inputsCh);
-                            stopIfOtherServer(ex);
-                            inputsCh = null;
-                            logRing.append("Inputs channel skipped: " + ex.getMessage());
-                        }
-                    }
-
-                    if (SpiceChannel.channelOffered(chListHolder[0], SpiceProto.CH_CURSOR)) {
-                        try {
-                            SpiceChannel.SpiceTransport cuTr = p.useTls
-                                    ? SpiceTls.connectTransport(p.host, p.port, 8000,
-                                            SpiceTls.bind(SpiceTls.createPolicy(anchors, null, pin, false), certs))
-                                    : SpiceChannel.openTcp(p.host, p.port, 8000);
-                            cursorCh = new SpiceChannel(cuTr, SpiceProto.defaultMaxMsgBytes(SpiceProto.CH_CURSOR));
-                            SpiceChannel.HandshakeOptions cuOpts = new SpiceChannel.HandshakeOptions();
-                            cuOpts.connectionId = (int) initHolder[0].sessionId;
-                            cuOpts.channelType = SpiceProto.CH_CURSOR;
-                            cuOpts.channelId = 0;
-                            cuOpts.username = username;
-                            cuOpts.passwordChars = pwChars;
-                            cuOpts.useTls = p.useTls;
-                            cursorCh.handshake(cuOpts);
-                        } catch (Exception ex) {
-                            closeQuietly(cursorCh);
-                            stopIfOtherServer(ex);
-                            cursorCh = null;
-                            logRing.append("Cursor channel skipped: " + ex.getMessage());
-                        }
-                    }
-
-                    if (settings.audioPlaybackEnabled
-                            && SpiceChannel.channelOffered(chListHolder[0], SpiceProto.CH_PLAYBACK)) {
-                        try {
-                            int pbCaps = (1 << SpiceProto.PLAYBACK_CAP_VOLUME)
-                                    | (1 << SpiceProto.PLAYBACK_CAP_LATENCY);
-                            if (Build.VERSION.SDK_INT >= 21 && OpusModern.probeOpusDecoder()) {
-                                pbCaps |= (1 << SpiceProto.PLAYBACK_CAP_OPUS);
-                            }
-                            SpiceChannel.SpiceTransport pbTr = p.useTls
-                                    ? SpiceTls.connectTransport(p.host, p.port, 8000,
-                                            SpiceTls.bind(SpiceTls.createPolicy(anchors, null, pin, false), certs))
-                                    : SpiceChannel.openTcp(p.host, p.port, 8000);
-                            playbackCh = new SpiceChannel(pbTr, SpiceProto.defaultMaxMsgBytes(SpiceProto.CH_PLAYBACK));
-                            SpiceChannel.HandshakeOptions pbOpts = new SpiceChannel.HandshakeOptions();
-                            pbOpts.connectionId = (int) initHolder[0].sessionId;
-                            pbOpts.channelType = SpiceProto.CH_PLAYBACK;
-                            pbOpts.channelId = 0;
-                            pbOpts.channelCaps = pbCaps;
-                            pbOpts.username = username;
-                            pbOpts.passwordChars = pwChars;
-                            pbOpts.useTls = p.useTls;
-                            playbackCh.handshake(pbOpts);
-                        } catch (Exception ex) {
-                            closeQuietly(playbackCh);
-                            stopIfOtherServer(ex);
-                            playbackCh = null;
-                            logRing.append("Playback channel skipped: " + ex.getMessage());
-                        }
-                    }
-
-                    boolean canRec = (Build.VERSION.SDK_INT < 23)
-                            || PermissionModern.hasRecordAudio(ConnectionsActivity.this);
-                    if (settings.audioRecordEnabled && canRec
-                            && SpiceChannel.channelOffered(chListHolder[0], SpiceProto.CH_RECORD)) {
-                        try {
-                            SpiceChannel.SpiceTransport rcTr = p.useTls
-                                    ? SpiceTls.connectTransport(p.host, p.port, 8000,
-                                            SpiceTls.bind(SpiceTls.createPolicy(anchors, null, pin, false), certs))
-                                    : SpiceChannel.openTcp(p.host, p.port, 8000);
-                            recordCh = new SpiceChannel(rcTr, SpiceProto.defaultMaxMsgBytes(SpiceProto.CH_RECORD));
-                            SpiceChannel.HandshakeOptions rcOpts = new SpiceChannel.HandshakeOptions();
-                            rcOpts.connectionId = (int) initHolder[0].sessionId;
-                            rcOpts.channelType = SpiceProto.CH_RECORD;
-                            rcOpts.channelId = 0;
-                            rcOpts.channelCaps = (1 << SpiceProto.RECORD_CAP_VOLUME);
-                            rcOpts.username = username;
-                            rcOpts.passwordChars = pwChars;
-                            rcOpts.useTls = p.useTls;
-                            recordCh.handshake(rcOpts);
-                        } catch (Exception ex) {
-                            closeQuietly(recordCh);
-                            stopIfOtherServer(ex);
-                            recordCh = null;
-                            logRing.append("Record channel skipped: " + ex.getMessage());
-                        }
-                    }
-
-                    File sharedDir = null;
-                    if (settings.webdavEnabled
-                            && SpiceChannel.channelOffered(chListHolder[0], SpiceProto.CH_WEBDAV)) {
-                        try {
-                            sharedDir = (settings.webdavDir != null && settings.webdavDir.trim().length() > 0)
-                                    ? new File(settings.webdavDir.trim())
-                                    : new File(getFilesDir(), "shared");
-                            if (!sharedDir.exists()) sharedDir.mkdirs();
-                            SpiceChannel.SpiceTransport wdTr = p.useTls
-                                    ? SpiceTls.connectTransport(p.host, p.port, 8000,
-                                            SpiceTls.bind(SpiceTls.createPolicy(anchors, null, pin, false), certs))
-                                    : SpiceChannel.openTcp(p.host, p.port, 8000);
-                            webdavCh = new SpiceChannel(wdTr, SpiceProto.defaultMaxMsgBytes(SpiceProto.CH_WEBDAV));
-                            SpiceChannel.HandshakeOptions wdOpts = new SpiceChannel.HandshakeOptions();
-                            wdOpts.connectionId = (int) initHolder[0].sessionId;
-                            wdOpts.channelType = SpiceProto.CH_WEBDAV;
-                            wdOpts.channelId = 0;
-                            wdOpts.username = username;
-                            wdOpts.passwordChars = pwChars;
-                            wdOpts.useTls = p.useTls;
-                            webdavCh.handshake(wdOpts);
-                        } catch (Exception ex) {
-                            closeQuietly(webdavCh);
-                            stopIfOtherServer(ex);
-                            webdavCh = null;
-                            logRing.append("WebDAV channel skipped: " + ex.getMessage());
-                        }
-                    }
-                    if (savePin != null) {
-                        boolean kept = false;
-                        try {
-                            vault.save(savePin, p, certs == null ? "" : certs.fingerprint(), username, pwChars);
-                            kept = true;
-                        } catch (Exception ex) {
-                            logRing.append("Password not saved: " + ex.getClass().getSimpleName());
-                        }
-                        final int note = kept ? R.string.toast_password_saved : R.string.toast_password_not_saved;
-                        runOnUiThread(new Runnable() {
-                            @Override public void run() {
-                                toast(getString(note));
-                                rebuildKeepingDraft();
-                            }
-                        });
-                    }
-                    boolean openAccess = pwChars.length == 0 && username.length() == 0;
-                    Arrays.fill(pwChars, '\0');
-
-                    boolean sentMouseModeReq = false;
-                    if (InputsState.shouldRequestClientMouse(
-                            initHolder[0].supportedMouseModes, initHolder[0].currentMouseMode)) {
-                        try {
-                            mainCh.sendMouseModeRequest(SpiceProto.MOUSE_MODE_CLIENT);
-                            sentMouseModeReq = true;
-                        } catch (IOException ignored) {}
-                    }
-
-                    final Runnable persist = new Runnable() {
-                        @Override public void run() {
-                            runOnUiThread(new Runnable() {
-                                @Override public void run() { saveConfig(); }
-                            });
-                        }
-                    };
-                    final SpiceSession session = new SpiceSession(
-                            p.copy(), settings, logRing, budget, mainCh, dispCh, inputsCh, cursorCh,
-                            playbackCh, recordCh, webdavCh, sharedDir,
-                            initHolder[0], chListHolder[0], persist,
-                            videoDecMask, new File(getFilesDir(), "received"));
-                    if (sentMouseModeReq) session.inputs.clientMouseRequested();
-                    session.openAccess = openAccess;
-                    handedOff = true;
-                    SpiceSession.setActive(session);
-                    session.start();
-                    logRing.append("Connected " + p.name + " (" + dispCh.tlsSummary()
-                            + ", auth=" + mainCh.authMech()
-                            + ", inputs=" + (inputsCh != null)
-                            + ", cursor=" + (cursorCh != null)
-                            + ", playback=" + (playbackCh != null)
-                            + ", record=" + (recordCh != null)
-                            + ", webdav=" + (webdavCh != null)
-                            + ", heap=" + heapMb + "MB)");
-
-                    runOnUiThread(new Runnable() {
-                        @Override public void run() {
-                            dismissQuietly(pd);
-                            Intent intent = new Intent(ConnectionsActivity.this, ViewerActivity.class);
-                            startActivity(intent);
-                        }
-                    });
-                } catch (final Throwable ex) {
-                    final SpiceTls.PinRequiredException pinEx = SpiceTls.findPinException(ex);
-                    if (saved != null && (pinEx != null || SpiceTls.isCertBindingFailure(ex))) {
-                        logRing.append("Saved password withheld: certificate of " + p.host + ":" + p.port + " changed");
-                        runOnUiThread(new Runnable() {
-                            @Override public void run() {
-                                dismissQuietly(pd);
-                                if (!isFinishing()) offerTyping(p, getString(R.string.vault_cert_changed));
-                            }
-                        });
-                        return;
-                    }
-                    if (pinEx != null) {
-                        final char[] retryPin = savePin == null ? null : savePin.clone();
-                        final char[] retryPw = pwChars.clone();
-                        Arrays.fill(pwChars, '\0');
-                        logRing.append("TLS cert prompt for " + p.host + ":" + p.port + " changed=" + pinEx.changed);
-                        runOnUiThread(new Runnable() {
-                            @Override public void run() {
-                                dismissQuietly(pd);
-                                showTlsPinDialog(p, username, retryPw, retryPin, pinEx);
-                            }
-                        });
-                        return;
-                    }
-                    final boolean openAccess = pwChars.length == 0 && username.length() == 0;
-                    Arrays.fill(pwChars, '\0');
-                    final String why = ex instanceof OutOfMemoryError ? "out of memory" : String.valueOf(ex.getMessage());
-                    logRing.append("Connect failed (" + p.host + ":" + p.port + "): " + why);
-                    runOnUiThread(new Runnable() {
-                        @Override public void run() {
-                            dismissQuietly(pd);
-                            new AlertDialog.Builder(ConnectionsActivity.this)
-                                    .setTitle(R.string.dlg_connect_failed)
-                                    .setMessage(why)
-                                    .setNegativeButton(R.string.btn_close, null)
-                                    .setPositiveButton(R.string.btn_retry, new DialogInterface.OnClickListener() {
-                                        @Override public void onClick(DialogInterface d, int w) {
-                                            connectAgain(p, openAccess);
-                                        }
-                                    })
-                                    .show();
-                        }
-                    });
-                } finally {
-                    Arrays.fill(pwChars, '\0');
-                    if (savePin != null) Arrays.fill(savePin, '\0');
-                    if (!handedOff) {
-                        closeQuietly(webdavCh);
-                        closeQuietly(recordCh);
-                        closeQuietly(playbackCh);
-                        closeQuietly(cursorCh);
-                        closeQuietly(inputsCh);
-                        closeQuietly(dispCh);
-                        closeQuietly(mainCh);
-                    }
-                }
-            }
-        }).start();
+    private void startConnect(Profile p, String username, char[] pwChars, char[] savePin, VaultRecord saved) {
+        endAttempt();
+        progress = new ProgressDialog(this);
+        progress.setTitle(R.string.dlg_connecting_title);
+        progress.setMessage(getString(R.string.dlg_connecting_msg_fmt, p.host, p.port));
+        progress.setIndeterminate(true);
+        progress.setCanceledOnTouchOutside(false);
+        progress.setButton(DialogInterface.BUTTON_NEGATIVE, getString(R.string.btn_cancel),
+                new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) { endAttempt(); }
+                });
+        progress.setOnCancelListener(new DialogInterface.OnCancelListener() {
+            @Override public void onCancel(DialogInterface d) { endAttempt(); }
+        });
+        progress.show();
+        task = new ConnectTask(app, connectHost, p, username, pwChars, savePin, saved);
+        task.start();
     }
 
+    /** Cancels an attempt that still runs. */
+    private void endAttempt() {
+        if (task != null) task.cancel();
+        task = null;
+        dismissQuietly(progress);
+        progress = null;
+    }
+
+    private final ConnectTask.Host connectHost = new ConnectTask.Host() {
+        @Override public void onConnected() {
+            endAttempt();
+            startActivity(new Intent(ConnectionsActivity.this, ViewerActivity.class));
+        }
+
+        @Override public void onFailed(final Profile p, String why, final boolean openAccess) {
+            endAttempt();
+            connectDialog = new AlertDialog.Builder(ConnectionsActivity.this)
+                    .setTitle(R.string.dlg_connect_failed)
+                    .setMessage(why)
+                    .setNegativeButton(R.string.btn_close, null)
+                    .setPositiveButton(R.string.btn_retry, new DialogInterface.OnClickListener() {
+                        @Override public void onClick(DialogInterface d, int w) { connectAgain(p, openAccess); }
+                    })
+                    .show();
+        }
+
+        @Override public void onSavedPasswordWithheld(Profile p) {
+            endAttempt();
+            offerTyping(p, getString(R.string.vault_cert_changed));
+        }
+
+        @Override public void onCertificateQuestion(
+                Profile p, SpiceTls.PinRequiredException question, ConnectTask.Trust trust) {
+            endAttempt();
+            showTlsPinDialog(p, question, trust);
+        }
+
+        @Override public void onPasswordSaved(boolean saved) {
+            toast(getString(saved ? R.string.toast_password_saved : R.string.toast_password_not_saved));
+            rebuildKeepingDraft();
+        }
+
+        @Override public void connect(Profile p, String username, char[] password, char[] savePin) {
+            startConnect(p, username, password, savePin, null);
+        }
+    };
+
     private void showTlsPinDialog(
-            final Profile p, final String username, final char[] pwChars, final char[] savePin,
-            final SpiceTls.PinRequiredException pinEx) {
+            final Profile p, final SpiceTls.PinRequiredException pinEx, final ConnectTask.Trust trust) {
         int titleId = pinEx.changed ? R.string.dlg_pin_changed_title : R.string.dlg_pin_unknown_title;
         String msg = pinEx.changed
                 ? getString(R.string.dlg_pin_changed_msg_fmt, p.host, p.port, pinEx.fingerprint)
                 : getString(R.string.dlg_pin_unknown_msg_fmt, pinEx.reason, p.host, p.port, pinEx.fingerprint);
-
-        AlertDialog.Builder ab = new AlertDialog.Builder(this)
+        final boolean[] trusted = new boolean[1];
+        connectDialog = new AlertDialog.Builder(this)
                 .setTitle(titleId)
                 .setMessage(msg)
-                .setNegativeButton(R.string.btn_cancel, new DialogInterface.OnClickListener() {
-                    @Override public void onClick(DialogInterface d, int w) {
-                        Arrays.fill(pwChars, '\0');
-                        if (savePin != null) Arrays.fill(savePin, '\0');
-                    }
-                })
+                .setNegativeButton(R.string.btn_cancel, null)
                 .setPositiveButton(R.string.btn_trust_save, new DialogInterface.OnClickListener() {
-                    @Override public void onClick(DialogInterface d, int w) {
-                        pinStore.put(p.host, p.port, pinEx.fingerprint);
-                        savePins();
-                        startLinkWorker(p, username, pwChars, savePin, null);
-                    }
-                });
-        AlertDialog dlg = ab.show();
-        TextView tv = (TextView) dlg.findViewById(android.R.id.message);
+                    @Override public void onClick(DialogInterface d, int w) { trusted[0] = true; }
+                })
+                .create();
+        // Whatever closes the dialog, the password is used once more or wiped.
+        connectDialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override public void onDismiss(DialogInterface d) {
+                if (!trusted[0]) {
+                    trust.no();
+                    return;
+                }
+                if (!store.trust(p, pinEx.fingerprint)) toast(getString(R.string.toast_pins_protected));
+                trust.yes();
+            }
+        });
+        connectDialog.show();
+        TextView tv = (TextView) connectDialog.findViewById(android.R.id.message);
         if (tv != null) {
             tv.setTypeface(Typeface.MONOSPACE);
             tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         }
-    }
-
-    private String buildSuccessSummary(
-            SpiceChannel ch, SpiceChannel.MainInit init, SpiceChannel.ChannelId[] list) {
-        StringBuilder sb = new StringBuilder();
-        sb.append("전송: ").append(ch.tlsSummary()).append('\n');
-        sb.append("인증: ").append(ch.authMech()).append('\n');
-        if (init != null) {
-            sb.append("Session ID: ").append(init.sessionId).append('\n');
-            sb.append("Mouse mode: ").append(init.currentMouseMode)
-              .append(" (supported=").append(init.supportedMouseModes).append(")\n");
-            sb.append("Agent connected: ").append(init.agentConnected != 0).append('\n');
-        }
-        if (list != null) {
-            sb.append("Channels (").append(list.length).append("): ");
-            for (int i = 0; i < list.length; i++) {
-                if (i > 0) sb.append(", ");
-                sb.append(SpiceProto.channelTypeName(list[i].type)).append('#').append(list[i].id);
-            }
-        }
-        return sb.toString();
-    }
-
-    private List<X509Cert> loadAnchorsForProfile(Profile p) throws IOException {
-        if (p.caPath != null && p.caPath.length() > 0) {
-            File f = new File(p.caPath);
-            if (!f.exists()) throw new IOException("CA PEM not found: " + p.caPath);
-            byte[] bytes = readFileBytes(f, MAX_PEM_BYTES);
-            return PemCerts.parsePemCertificates(bytes);
-        }
-        return bundledRoots;
     }
 
     private void showSettingsDialog() {
@@ -1947,30 +1542,6 @@ public class ConnectionsActivity extends Activity {
 
     private static int parseIntSafe(String s, int def) {
         try { return Integer.parseInt(s.trim()); } catch (Exception e) { return def; }
-    }
-
-    private static byte[] readFileBytes(File f, int maxBytes) throws IOException {
-        FileInputStream in = null;
-        try {
-            in = new FileInputStream(f);
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buf = new byte[4096];
-            int total = 0;
-            int n;
-            while ((n = in.read(buf)) >= 0) {
-                if (n == 0) continue;
-                total += n;
-                if (total > maxBytes) throw new IOException("file exceeds size limit");
-                out.write(buf, 0, n);
-            }
-            return out.toByteArray();
-        } finally {
-            closeQuietly(in);
-        }
-    }
-
-    private static String readFileUtf8(File f, int maxBytes) throws IOException {
-        return new String(readFileBytes(f, maxBytes), UTF8);
     }
 
     private static void dismissQuietly(ProgressDialog pd) {

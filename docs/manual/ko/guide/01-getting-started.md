@@ -13,7 +13,7 @@ ReteSpice는 안드로이드 프레임워크만 사용해 순수 Java로 작성�
 
 ## 설치
 
-[GitHub Releases](https://github.com/rubidus-api/retespice_apk/releases) 페이지에서 `retespice-0.1.15.apk`를 내려받아(필요 시 `SHA256SUMS`로 체크섬 검증) 기기에 설치하세요. 별도의 라이브러리나 서비스가 필요하지 않습니다.
+[GitHub Releases](https://github.com/rubidus-api/retespice_apk/releases) 페이지에서 `retespice-0.1.16.apk`를 내려받아(필요 시 `SHA256SUMS`로 체크섬 검증) 기기에 설치하세요. 별도의 라이브러리나 서비스가 필요하지 않습니다.
 
 ## 접속 화면
 
@@ -30,7 +30,7 @@ ReteSpice는 안드로이드 프레임워크만 사용해 순수 Java로 작성�
 
 연결 카드의 **▲**, **▼** 버튼으로 목록 순서를 바꿀 수 있습니다. 순서는 `retespice.ini`에 저장되며, 섹션 전체가 바로 위 주석과 함께 이동합니다.
 
-**Import .ini** / **Export .ini** 버튼으로 RubraSpice `.ini` 파일을 가져오거나 내보낼 수 있습니다.
+**Import .ini** / **Export .ini** 버튼으로 RubraSpice `.ini` 파일을 가져오거나 내보낼 수 있습니다. 가져오기로 저장된 접속이 바뀌거나 빠지는 항목이 있으면 먼저 보여 주고 묻습니다.
 
 ## 기본 TLS 검증과 인증
 

@@ -76,6 +76,7 @@ public final class Profile {
             if (c <= 0x20 || c == 0x7F) {
                 return "Host must not contain whitespace or control characters.";
             }
+            if (c == '=' || c == '#') return "Host contains an invalid character.";
         }
 
         if (port < 1 || port > 65535) {

@@ -52,6 +52,8 @@ public final class E2eSpiceServer {
         this.server = new ServerSocket(port, 16, InetAddress.getByName("127.0.0.1"));
     }
 
+    int port() { return server.getLocalPort(); }
+
     public void runForever() throws Exception {
         System.out.println("E2E_READY port=" + server.getLocalPort());
         System.out.flush();
