@@ -465,7 +465,7 @@ public final class ConfigStore {
     private static Map<String, String> ownedSettingsMap(GlobalSettings s) {
         Map<String, String> m = new LinkedHashMap<String, String>();
         m.put("default_tls", s.defaultTls ? "1" : "0");
-        m.put("preferred_compression", s.preferredCompression);
+        m.put("image_compression", s.preferredCompression);
         m.put("scale_mode", s.scaleMode);
         m.put("force_resolution", s.forceResolution ? "1" : "0");
         m.put("forced_width", String.valueOf(s.forcedWidth));
@@ -532,7 +532,11 @@ public final class ConfigStore {
 
     private static void applySetting(GlobalSettings s, String key, String val) {
         if ("default_tls".equals(key)) s.defaultTls = parseBool(val, true);
-        else if ("preferred_compression".equals(key)) s.preferredCompression = val;
+        else if ("image_compression".equals(key)) s.preferredCompression = val;
+        else if ("preferred_compression".equals(key)) {
+            // Up to 0.2.0 every file had this key, with "lz" when nobody had chosen anything.
+            if (!"lz".equals(val)) s.preferredCompression = val;
+        }
         else if ("scale_mode".equals(key)) s.scaleMode = val;
         else if ("force_resolution".equals(key)) s.forceResolution = parseBool(val, false);
         else if ("forced_width".equals(key)) s.forcedWidth = parseInt(val, s.forcedWidth);

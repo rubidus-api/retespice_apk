@@ -504,7 +504,18 @@ public final class TestRunner {
         // keyboard_mode & preferred_compression defaults + INI round-trip
         GlobalSettings defKb = new GlobalSettings();
         checkEq("default keyboardMode auto", "auto", defKb.keyboardMode);
-        checkEq("default preferredCompression lz", "lz", defKb.preferredCompression);
+        checkEq("default compression is left to the server's choice per image", "auto_glz", defKb.preferredCompression);
+        String cmpIni = "[settings]\npreferred_compression=lz\n";
+        ConfigStore.ParseResult cmp = ConfigStore.parseKeep(cmpIni);
+        checkEq("the old default is not a choice", "auto_glz", cmp.settings.preferredCompression);
+        checkEq("an old choice stays", "quic", ConfigStore.parseKeep(
+                "[settings]\npreferred_compression=quic\n").settings.preferredCompression);
+        cmp.settings.preferredCompression = "lz";
+        String cmpSaved = ConfigStore.updateInPlace(cmpIni, cmp.profiles, cmp.settings, null);
+        checkEq("LZ can still be chosen", "lz", ConfigStore.parseKeep(cmpSaved).settings.preferredCompression);
+        cmp.settings.preferredCompression = "lz4";
+        checkEq("the new key wins", "lz4", ConfigStore.parseKeep(ConfigStore.updateInPlace(
+                "[settings]\npreferred_compression=quic\n", cmp.profiles, cmp.settings, null)).settings.preferredCompression);
         String kbIni = "[settings]\nkeyboard_mode=direct\n";
         ConfigStore.ParseResult kbParsed = ConfigStore.parseKeep(kbIni);
         checkEq("parse keyboard_mode=direct", "direct", kbParsed.settings.keyboardMode);

@@ -12,6 +12,7 @@ import org.retespice.core.codec.CodecException;
 import org.retespice.core.diag.LogRing;
 import org.retespice.core.display.DisplayBudget;
 import org.retespice.core.display.DisplayState;
+import org.retespice.core.display.OverlayRegion;
 import org.retespice.core.proto.SpiceChannel;
 import org.retespice.core.proto.SpiceProto;
 import org.retespice.core.video.VideoMemory;
@@ -264,8 +265,10 @@ final class VideoPipeline {
         synchronized (overlayLock) {
             Bitmap old = pool[idx];
             if (old != bitmap && old != null) old.recycle();
-            if (reserved) memory.release(slotBytes[idx]);
-            slotBytes[idx] = 4L * job.w * job.h;
+            if (reserved) {
+                memory.release(slotBytes[idx]);
+                slotBytes[idx] = 4L * job.w * job.h;
+            }
             pool[idx] = bitmap;
             if (closed) return;
             frontIdx = idx;
@@ -280,33 +283,61 @@ final class VideoPipeline {
         synchronized (overlayLock) {
             if (closed || front == null) return;
             o = front;
-            front = null;
-            if (o.bitmap.isRecycled()) return;
         }
-        int need = o.w * o.h;
-        if (need <= 0 || o.dest == null || !DisplayState.visibleClip(o.clipRects)) return;
-        int[] pixels = scratch(need);
+        copyToSurface(o, OverlayRegion.visible(o.dest, o.clipRects));
+        synchronized (overlayLock) {
+            if (front == o) front = null;
+        }
+    }
+
+    /** Before the frame of job replaces the overlay: keeps the parts that the new frame does not cover. */
+    private void keepUncovered(DisplayState.StreamJob job) throws IOException {
+        Overlay o;
+        synchronized (overlayLock) {
+            if (closed || front == null) return;
+            o = front;
+        }
+        DisplayState.Rect[] rest = OverlayRegion.visible(o.dest, o.clipRects);
+        if (o.surfaceId == job.surfaceId) {
+            rest = OverlayRegion.subtract(rest, OverlayRegion.visible(job.dest, job.overlayClips()));
+        }
+        copyToSurface(o, rest);
+    }
+
+    private void copyToSurface(Overlay o, DisplayState.Rect[] parts) throws IOException {
+        if (parts.length == 0 || o.w <= 0 || o.h <= 0) return;
+        DisplayState.Rect d = o.dest;
+        // Unscaled parts are read alone; a scaled frame is needed as a whole.
+        boolean alone = d.right - d.left == o.areaW && d.bottom - d.top == o.areaH
+                && o.areaW <= o.w && o.areaH <= o.h && parts.length <= OverlayRegion.MAX_RECTS;
+        if (!alone) {
+            copyPart(o, 0, 0, o.w, o.h, o.areaW, o.areaH, d, parts);
+            return;
+        }
+        boolean topDown = (o.flags & SpiceProto.STREAM_FLAG_TOP_DOWN) != 0;
+        for (DisplayState.Rect r : parts) {
+            int w = r.right - r.left, h = r.bottom - r.top, y = r.top - d.top;
+            copyPart(o, r.left - d.left, topDown ? y : o.h - y - h, w, h, w, h, r, null);
+        }
+    }
+
+    private void copyPart(Overlay o, int x, int y, int w, int h, int areaW, int areaH,
+            DisplayState.Rect dest, DisplayState.Rect[] clips) throws IOException {
+        int[] pixels = scratch(w * h);
         try {
-            o.bitmap.getPixels(pixels, 0, o.w, 0, 0, o.w, o.h);
+            o.bitmap.getPixels(pixels, 0, w, x, y, w, h);
         } catch (RuntimeException ex) {
             throw new IOException("video readback failed");
         }
         synchronized (display.lock) {
-            display.blitRawStreamOverlay(o.surfaceId, o.flags, o.w, o.h, o.areaW, o.areaH, o.dest, o.clipRects, pixels);
+            display.blitRawStreamOverlay(o.surfaceId, o.flags, w, h, areaW, areaH, dest, clips, pixels);
         }
     }
 
-    private void flushIfChanged(DisplayState.StreamJob job) throws IOException {
-        boolean flush;
-        synchronized (overlayLock) {
-            DisplayState.Rect a = front == null ? null : front.dest, b = job.dest;
-            flush = front != null && (front.streamId != job.id || a == null
-                    || a.left != b.left || a.right != b.right || a.top != b.top || a.bottom != b.bottom);
-        }
-        if (flush) flushOverlay();
-    }
-
-    /** True when the message may draw on, read or end what the overlay covers. */
+    /**
+     * True when the message may draw on, read or end what the overlay covers. A new clip is for the
+     * frames after it: what is on the screen stays until something is drawn there.
+     */
     private static boolean endsOverlay(Overlay o, int type, byte[] body) {
         if (type == SpiceProto.MSG_DISPLAY_STREAM_CLIP && body.length >= 4) return false;
         if (type == SpiceProto.MSG_DISPLAY_STREAM_DESTROY && body.length >= 4) {
@@ -316,11 +347,9 @@ final class VideoPipeline {
                 || DisplayState.messageIntersectsRect(type, body, o.surfaceId, o.dest);
     }
 
-    private void updateClip(int streamId) {
-        DisplayState.Rect[] clips;
-        synchronized (display.lock) { clips = display.copyStreamClipRects(streamId); }
+    private void cutOverlay(DisplayState.Rect[] left) {
         synchronized (overlayLock) {
-            if (front != null && front.streamId == streamId) front = new Overlay(front, clips);
+            if (front != null) front = left.length == 0 ? null : new Overlay(front, left);
         }
     }
 
@@ -362,21 +391,26 @@ final class VideoPipeline {
     }
 
     private void decodeJpeg(DisplayState.StreamJob job, byte[] body) throws IOException {
-        flushIfChanged(job);
         int idx = freeSlot();
         long bytes = 4L * job.w * job.h;
         // Include a temporary bitmap for a padded frame or failed inBitmap reuse.
         if (!memory.reserve(2 * bytes)) throw new IOException("JPEG budget exhausted");
         Bitmap decoded = null;
+        Bitmap old = pool[idx];
+        boolean fresh = false;
         try {
-            decoded = JpegModern.decodeToBitmap(body, job.dataOff, job.dataLen, job.w, job.h, pool[idx], budget.preferRgb565);
+            decoded = JpegModern.decodeToBitmap(body, job.dataOff, job.dataLen, job.w, job.h, old, budget.preferRgb565);
             if (decoded == null) {
                 synchronized (display.lock) { display.recordStreamFrameError(job.codecType); }
             } else {
-                publish(idx, decoded, job, true);
+                // A reused bitmap keeps its size in memory and so its reservation, also for a smaller frame.
+                boolean isNew = decoded != old;
+                keepUncovered(job);
+                publish(idx, decoded, job, isNew);
+                fresh = isNew;
             }
         } finally {
-            memory.release(decoded == null ? 2 * bytes : bytes);
+            memory.release(fresh ? bytes : 2 * bytes);
         }
     }
 
@@ -438,8 +472,23 @@ final class VideoPipeline {
     private void onDisplayMessage(int type, byte[] body) throws IOException, CodecException {
         Overlay o;
         synchronized (overlayLock) { o = front; }
-        if (o != null && endsOverlay(o, type, body)) flushOverlay();
+        DisplayState.Rect[] cut = o == null ? null : OverlayRegion.replaced(type, body, o.surfaceId);
+        DisplayState.Rect[] left = null;
+        if (cut != null) {
+            DisplayState.Rect[] whole = OverlayRegion.visible(o.dest, o.clipRects);
+            if (OverlayRegion.touches(whole, cut)) {
+                left = OverlayRegion.subtract(whole, cut);
+                if (left.length > OverlayRegion.MAX_RECTS) {
+                    flushOverlay();
+                    left = null;
+                }
+            }
+        } else if (o != null && endsOverlay(o, type, body)) {
+            flushOverlay();
+        }
         display.handleMsg(type, body);
+        // Only now: until the draw is on the surface, the frame hides that nothing is there yet.
+        if (left != null) cutOverlay(left);
         int w = 0, h = 0;
         synchronized (display.lock) {
             DisplayState.Surface prim = display.primarySurface();
@@ -447,9 +496,6 @@ final class VideoPipeline {
                 w = prim.width;
                 h = prim.height;
             }
-        }
-        if (o != null && type == SpiceProto.MSG_DISPLAY_STREAM_CLIP && SpiceProto.getI32LE(body, 0) == o.streamId) {
-            updateClip(o.streamId);
         }
         if (w > 0 && h > 0 && (w != lastW || h != lastH)) {
             lastW = w;
@@ -484,7 +530,6 @@ final class VideoPipeline {
     /** Everything but MJPEG for the overlay is decoded on the display thread. */
     private void decodeHere(DisplayState.StreamJob job, byte[] body) throws IOException {
         queue.awaitIdle();
-        if (overlayEnabled) flushIfChanged(job);
         int[] buf = scratch(job.w * job.h);
         int result = display.decodeStreamJob(job, body, buf);
         job.health.record(result);
@@ -514,6 +559,7 @@ final class VideoPipeline {
                 if (Build.VERSION.SDK_INT >= 12) SurfaceModern.setHasAlphaFalse(target);
             }
             target.setPixels(pixels, 0, job.w, 0, 0, job.w, job.h);
+            keepUncovered(job); // uses the array of pixels
             publish(idx, target, job, replace);
             published = true;
         } catch (OutOfMemoryError oom) {

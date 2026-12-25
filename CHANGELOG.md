@@ -6,6 +6,21 @@ This project follows Keep a Changelog.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-26
+
+### Changed
+
+- Videos in the guest need much less work while the controls of the player show or something beside the video changes: only the changed parts are copied, and memory for frames is reused.
+- The Wi-Fi radio stays awake while the guest screen is visible, so answers to clicks and keys do not wait in the access point. The app asks for the permission `WAKE_LOCK` for this; Android grants it without a question.
+- The default image compression is now automatic (`auto_glz`) instead of LZ, which sends less data for scrolling and photos. A saved LZ setting changes too, because it was the old default; it can be chosen again in Settings.
+- The network receive window can grow as far as the system allows.
+
+### Fixed
+
+- A fast wheel turn scrolled only one step per event; now the whole distance counts, and touchpads with fine steps no longer send too many.
+- With the pointer captured, quick mouse movements lost a part of their distance.
+- Old picture parts could flash beside the video when the player controls appeared.
+
 ## [0.2.0] - 2026-12-25
 
 ### Changed

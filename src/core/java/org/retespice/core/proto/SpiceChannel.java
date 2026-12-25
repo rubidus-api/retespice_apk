@@ -25,6 +25,7 @@ public final class SpiceChannel implements Closeable {
     private static final Charset UTF8 = Charset.forName("UTF-8");
 
     private static final int BODY_START_BYTES = 65536;
+    private int provenBytes = BODY_START_BYTES; /* reading thread only */
 
     /** close() must not wait for a read or write in progress; it ends them. */
     public interface SpiceTransport extends Closeable {
@@ -821,15 +822,21 @@ public final class SpiceChannel implements Closeable {
         return buf;
     }
 
-    /** Grows with the data that arrived: a header alone cannot claim the whole size (up to 64 MiB). */
+    /**
+     * Grows with the data that arrived: a header alone cannot claim the whole size (up to 64 MiB).
+     * What came in full once is trusted from then on, so big images are not copied while they grow.
+     */
     private byte[] readBody(int size) throws IOException {
         try {
-            byte[] buf = new byte[Math.min(size, BODY_START_BYTES)];
+            byte[] buf = new byte[Math.min(size, provenBytes)];
             int got = 0;
             while (true) {
                 readExactInto(buf, got, buf.length - got);
                 got = buf.length;
-                if (got == size) return buf;
+                if (got == size) {
+                    if (size > provenBytes) provenBytes = size;
+                    return buf;
+                }
                 buf = Arrays.copyOf(buf, (int) Math.min(size, got * 4L));
             }
         } catch (OutOfMemoryError oom) {

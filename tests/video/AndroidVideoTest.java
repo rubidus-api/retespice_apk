@@ -236,8 +236,8 @@ public final class AndroidVideoTest {
             byte[] clip = new byte[9];
             clip[4] = SpiceProto.CLIP_RECTS;
             send(sender, SpiceProto.MSG_DISPLAY_STREAM_CREATE, create);
-            send(sender, SpiceProto.MSG_DISPLAY_STREAM_DATA, data);
             send(sender, SpiceProto.MSG_DISPLAY_STREAM_CLIP, clip);
+            send(sender, SpiceProto.MSG_DISPLAY_STREAM_DATA, data);
             send(sender, SpiceProto.MSG_DISPLAY_STREAM_DESTROY, new byte[4]);
             send(sender, SpiceProto.MSG_DISPLAY_MARK, new byte[0]);
             long deadline = android.os.SystemClock.uptimeMillis() + 5000;

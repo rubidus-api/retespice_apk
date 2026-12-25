@@ -82,7 +82,7 @@ public final class GlobalSettings {
 
     /* RubraSpice-compatible fields */
     public boolean defaultTls = true;
-    public String preferredCompression = "lz";
+    public String preferredCompression = "auto_glz";
     public String scaleMode = "fit";
     public boolean forceResolution = false;
     public int forcedWidth = 1920;
@@ -146,7 +146,7 @@ public final class GlobalSettings {
     }
 
     public void normalize() {
-        preferredCompression = oneOf(preferredCompression, "lz",
+        preferredCompression = oneOf(preferredCompression, "auto_glz",
                 "off", "auto_glz", "auto_lz", "quic", "glz", "lz", "lz4");
         scaleMode = oneOf(scaleMode, "fit",
                 "fit", "1:1", "one_to_one", "stretch", "integer", "auto_resize");

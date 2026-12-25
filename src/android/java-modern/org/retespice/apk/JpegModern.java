@@ -94,9 +94,12 @@ public final class JpegModern {
                 if (opts.outWidth == expectedW && opts.outHeight == expectedH
                         && reuseTarget != null && !reuseTarget.isRecycled()
                         && reuseTarget.isMutable()
-                        && reuseTarget.getWidth() == expectedW
-                        && reuseTarget.getHeight() == expectedH
-                        && reuseTarget.getConfig() == cfg) {
+                        && reuseTarget.getConfig() == cfg
+                        && (Build.VERSION.SDK_INT >= 19
+                                // A page with a video alternates between two sizes of frames.
+                                ? reuseTarget.getAllocationByteCount()
+                                        >= (preferRgb565 ? 2L : 4L) * expectedW * expectedH
+                                : reuseTarget.getWidth() == expectedW && reuseTarget.getHeight() == expectedH)) {
                     opts.inBitmap = reuseTarget;
                 }
             }

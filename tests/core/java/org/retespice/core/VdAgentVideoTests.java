@@ -30,6 +30,7 @@ final class VdAgentVideoTests {
         testFileXferCodecs(c);
         testVideoNegotiator(c);
         VideoPipelineTests.run(c);
+        OverlayRegionTests.run(c);
         testMockVdAgentAndVideoLoopback(c);
     }
 

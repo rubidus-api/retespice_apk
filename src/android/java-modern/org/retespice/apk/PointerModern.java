@@ -31,6 +31,11 @@ public final class PointerModern {
         return ev.getButtonState();
     }
 
+    /** The moves of this touch arrive at once instead of with the next frame of the display. */
+    public static void unbuffered(View view, MotionEvent down) {
+        if (Build.VERSION.SDK_INT >= 21) view.requestUnbufferedDispatch(down);
+    }
+
     public static float getVScroll(MotionEvent ev) {
         if (ev == null || Build.VERSION.SDK_INT < 12) return 0f;
         return ev.getAxisValue(MotionEvent.AXIS_VSCROLL);
@@ -104,10 +109,19 @@ public final class PointerModern {
         view.setOnCapturedPointerListener(new View.OnCapturedPointerListener() {
             @Override
             public boolean onCapturedPointer(View v, MotionEvent ev) {
+                float dx = ev.getX();
+                float dy = ev.getY();
+                // One event can carry several movements; for a mouse each is a distance of its own.
+                if (ev.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE)) {
+                    for (int i = ev.getHistorySize() - 1; i >= 0; i--) {
+                        dx += ev.getHistoricalX(i);
+                        dy += ev.getHistoricalY(i);
+                    }
+                }
                 cb.onCapturedPointer(
                         ev.getActionMasked(),
-                        ev.getX(),
-                        ev.getY(),
+                        dx,
+                        dy,
                         ev.getButtonState(),
                         ev.getAxisValue(MotionEvent.AXIS_VSCROLL));
                 return true;

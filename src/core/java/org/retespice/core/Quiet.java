@@ -40,7 +40,7 @@ public final class Quiet {
             /* see above */
         }
         try {
-            s.setReceiveBufferSize(512 * 1024);
+            // No fixed receive buffer: it switches off the growing window of the system.
             s.setSendBufferSize(128 * 1024);
         } catch (IOException unsupported) {
             /* see above */

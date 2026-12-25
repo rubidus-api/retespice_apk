@@ -3,9 +3,11 @@ package org.retespice.apk;
 
 import android.os.Build;
 import android.os.Handler;
+import android.os.SystemClock;
 import android.view.MotionEvent;
 
 import org.retespice.core.ViewportMath;
+import org.retespice.core.input.ScrollSteps;
 import org.retespice.core.proto.SpiceProto;
 
 /**
@@ -69,6 +71,8 @@ final class ViewerTouchController implements PointerCallbacks {
     private boolean directDragging;
     private float subDx, subDy;
     private float scrollAccum;
+    private float capturedDx, capturedDy;
+    private final ScrollSteps wheel = new ScrollSteps();
     private float lastPinchDist;
     private float lastMidX, lastMidY;
     private int lastMouseButtons;
@@ -459,9 +463,8 @@ final class ViewerTouchController implements PointerCallbacks {
     public void onScroll(float vScroll, float hScroll) {
         SpiceSession s = host.session();
         if (s == null || host.isPointerTaken() || host.isZoomMode()) return;
-        if (vScroll != 0f) {
-            s.sendMouseWheel(vScroll > 0f ? 1 : -1);
-        }
+        int steps = wheel.add(vScroll, SystemClock.uptimeMillis());
+        if (steps != 0) s.sendMouseWheel(steps);
     }
 
     @Override
@@ -469,11 +472,16 @@ final class ViewerTouchController implements PointerCallbacks {
         SpiceSession s = host.session();
         if (s == null || host.isZoomMode()) return;
         if (dx != 0f || dy != 0f) {
-            s.sendMouseMoveRelative(Math.round(dx), Math.round(dy));
+            capturedDx += dx;
+            capturedDy += dy;
+            int ix = (int) capturedDx;
+            int iy = (int) capturedDy;
+            capturedDx -= ix;
+            capturedDy -= iy;
+            if (ix != 0 || iy != 0) s.sendMouseMoveRelative(ix, iy);
         }
-        if (vScroll != 0f) {
-            s.sendMouseWheel(vScroll > 0f ? 1 : -1);
-        }
+        int steps = wheel.add(vScroll, SystemClock.uptimeMillis());
+        if (steps != 0) s.sendMouseWheel(steps);
         syncMouseButtons(buttonState, s);
     }
 

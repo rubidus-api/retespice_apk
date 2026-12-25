@@ -295,7 +295,20 @@ final class ViewerRenderer {
         }
     };
 
+    /**
+     * The video frame is taken before the surface is read: what has been cut out of the frame, or was
+     * copied from the frame before it, is then in the surface already.
+     */
     private void renderFrame(boolean forceFullUpload) {
+        VideoPipeline.Overlay overlay = surfaceReady ? session.video.acquireOverlay() : null;
+        try {
+            renderFrame(forceFullUpload, overlay);
+        } finally {
+            if (overlay != null) session.video.releaseOverlay();
+        }
+    }
+
+    private void renderFrame(boolean forceFullUpload, VideoPipeline.Overlay overlay) {
         View v = view;
 
         // Avoid consuming dirty state / advancing upload generation before Surface is ready
@@ -397,7 +410,6 @@ final class ViewerRenderer {
         synchronized (surfaceLock) {
             if (surfaceReady) {
                 Canvas canvas = null;
-                VideoPipeline.Overlay overlay = null;
                 boolean drewVideo = false;
                 try {
                     if (allowHwCanvas && Build.VERSION.SDK_INT >= 26) {
@@ -441,7 +453,6 @@ final class ViewerRenderer {
                             dstRectTmp.set(dl, dt, dr, db);
                             canvas.drawBitmap(backBitmap, srcRectTmp, dstRectTmp, vl.crispNearest ? crispPaint : drawPaint);
 
-                            overlay = session.video.acquireOverlay();
                             if (overlay != null && overlay.surfaceId == headSurfId) {
                                 drewVideo = drawStreamOverlay(canvas, vl, overlay, headLeft, headTop);
                             }
@@ -464,23 +475,16 @@ final class ViewerRenderer {
                 } catch (RuntimeException surfaceFailure) {
                     needRetry = true;
                 } finally {
-                    try {
-                        if (canvas != null) {
-                            try {
-                                holder.unlockCanvasAndPost(canvas);
-                                posted = !needRetry;
-                            } catch (RuntimeException surfaceLost) {
-                                needRetry = true;
-                            }
+                    if (canvas != null) {
+                        try {
+                            holder.unlockCanvasAndPost(canvas);
+                            posted = !needRetry;
+                        } catch (RuntimeException surfaceLost) {
+                            needRetry = true;
                         }
-                    } finally {
-                        if (overlay != null) {
-                            if (posted && drewVideo && overlay.codecType == SpiceProto.VIDEO_CODEC_MJPEG) {
-                                session.video.timings.posted(overlay.sequence,
-                                        System.nanoTime() - overlay.receivedNanos);
-                            }
-                            session.video.releaseOverlay();
-                        }
+                    }
+                    if (posted && drewVideo && overlay.codecType == SpiceProto.VIDEO_CODEC_MJPEG) {
+                        session.video.timings.posted(overlay.sequence, System.nanoTime() - overlay.receivedNanos);
                     }
                 }
             } else {

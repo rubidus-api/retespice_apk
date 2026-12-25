@@ -13,7 +13,7 @@ ReteSpice is a standalone, MIT-licensed SPICE v2.2 client for Android written in
 
 ## Installing
 
-Download `retespice-0.2.0.apk` from the [GitHub Releases](https://github.com/rubidus-api/retespice_apk/releases) page, verify its checksum against `SHA256SUMS` if desired, and install it on your device. No separate libraries or services are required.
+Download `retespice-0.2.1.apk` from the [GitHub Releases](https://github.com/rubidus-api/retespice_apk/releases) page, verify its checksum against `SHA256SUMS` if desired, and install it on your device. No separate libraries or services are required.
 
 ## Connections Screen
 
@@ -24,7 +24,7 @@ When ReteSpice launches, it opens the **Connections** screen styled with the fla
 Header buttons fit on a single row even on narrow 320dp screens:
 
 - **`+`**: Add a new SPICE connection profile.
-- **`Settings`**: Configure theme, default compression, clipboard policy, `vdagent` file transfer, incoming file policy (`off` / `ask` / `auto`), audio, and WebDAV.
+- **`Settings`**: Configure theme, default compression (`auto_glz`: the server picks the method for each picture), clipboard policy, `vdagent` file transfer, incoming file policy (`off` / `ask` / `auto`), audio, and WebDAV.
 - **`Log`**: View the in-memory ring buffer log (credentials and tickets are never logged).
 - **`?`**: Open the built-in Guest Setup Help reference.
 

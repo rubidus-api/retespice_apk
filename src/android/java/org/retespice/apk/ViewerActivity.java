@@ -76,6 +76,7 @@ public class ViewerActivity extends Activity implements
 
     private AppPalette pal;
     private ViewerTouchController touchController;
+    private final WifiBoost wifiBoost = new WifiBoost();
     private final Handler handler = new Handler();
 
     private int activeHeadIdx = 0;
@@ -259,6 +260,18 @@ public class ViewerActivity extends Activity implements
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        if (session != null) wifiBoost.start(this, session.logRing);
+    }
+
+    @Override
+    protected void onStop() {
+        wifiBoost.stop();
+        super.onStop();
+    }
+
+    @Override
     protected void onPause() {
         if (keys != null) keys.reset();
         if (session != null) session.releaseAllInputs();
@@ -391,6 +404,9 @@ public class ViewerActivity extends Activity implements
         surfaceView.getHolder().addCallback(this);
         surfaceView.setOnTouchListener(new View.OnTouchListener() {
             @Override public boolean onTouch(View v, MotionEvent event) {
+                if (Build.VERSION.SDK_INT >= 21 && event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                    PointerModern.unbuffered(v, event);
+                }
                 return touchController.onTouchEvent(event);
             }
         });
