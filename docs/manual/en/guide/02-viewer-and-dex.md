@@ -55,6 +55,8 @@ The service only looks at key presses while the viewer is in front. It reads no 
 
 The last picture stays on the screen with **Reconnect** and **Leave**. ReteSpice does not keep passwords, so it asks for the PIN or password again unless the server needs none.
 
+If the server closes only the input channel, the picture goes on but keys, mouse and touch do nothing. ReteSpice shows a message; leave and connect again.
+
 If the guest display is asleep when you connect, ReteSpice wakes it by itself: it taps **Shift** and nudges the pointer up to three times while the screen stays dark. Your own touch or key press stops this.
 
 ## Keyboard modes and video diagnostics

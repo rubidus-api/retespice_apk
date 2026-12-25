@@ -15,7 +15,10 @@ import org.retespice.core.proto.SpiceProto;
 final class AudioPlaybackEngine {
 
     private AudioTrack track;
+    private static final int MAX_OPUS_RESTARTS = 5;
+
     private Object opusHandle;
+    private int opusRestarts; /* in a row */
     private int curChannels;
     private int curFreq;
     private float volumeGain = 1.0f;
@@ -47,10 +50,15 @@ final class AudioPlaybackEngine {
         if (mode == SpiceProto.AUDIO_DATA_MODE_OPUS && Build.VERSION.SDK_INT >= 21) {
             opusHandle = OpusModern.createDecoder(freq, channels);
         }
+        opusRestarts = 0;
         this.track = t;
         this.curChannels = channels;
         this.curFreq = freq;
-        t.play();
+        try {
+            t.play();
+        } catch (IllegalStateException ex) {
+            stop();
+        }
     }
 
     synchronized void writeData(int mode, byte[] data, int off, int len) {
@@ -65,7 +73,15 @@ final class AudioPlaybackEngine {
                 return;
             }
             byte[] decoded = OpusModern.decodePacket(opusHandle, data, off, len);
-            if (decoded == null || decoded.length == 0) return;
+            if (decoded == null) {
+                // A codec in the error state never recovers, so a new one takes the next packet.
+                OpusModern.destroy(opusHandle);
+                opusHandle = opusRestarts++ < MAX_OPUS_RESTARTS
+                        ? OpusModern.createDecoder(curFreq, curChannels) : null;
+                return;
+            }
+            opusRestarts = 0;
+            if (decoded.length == 0) return;
             pcm = decoded;
             pOff = 0;
             pLen = decoded.length;

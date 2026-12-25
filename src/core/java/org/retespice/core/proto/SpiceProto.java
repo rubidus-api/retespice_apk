@@ -18,6 +18,7 @@ public final class SpiceProto {
     public static final int LINK_REPLY_MIN_BODY = 4 + TICKET_PUBKEY_BYTES + 12; /* 178 */
     public static final int MAX_PASSWORD_LEN = 60;
     public static final int MAX_LINK_SIZE = 4096;
+    public static final int HANDSHAKE_LIMIT_MS = 30000;
     public static final int DEFAULT_MAX_MSG_BYTES = 64 * 1024 * 1024;
 
     public static final int MINI_HEADER_SIZE = 6;

@@ -565,6 +565,49 @@ public final class DisplayState {
         }
     }
 
+    public static boolean createsPrimary(int msgType, byte[] msg) {
+        return msgType == SpiceProto.MSG_DISPLAY_SURFACE_CREATE && msg.length >= 20
+                && (SpiceProto.getI32LE(msg, 0) == 0
+                || (SpiceProto.getI32LE(msg, 16) & SpiceProto.SURFACE_FLAG_PRIMARY) != 0);
+    }
+
+    /** All surfaces, the kept picture and the reused buffers share twice the budget of one surface. */
+    private int[] allocateSurface(int px, Surface prev) throws CodecException {
+        long others = 0L;
+        for (Surface s : surfaces.values()) {
+            if (s != prev) others += 4L * s.pixels.length;
+        }
+        long limit = 2L * budget.maxSurfaceBytes;
+        if (others + 4L * px > limit) {
+            throw new CodecException(CodecException.NOMEM, "surfaces exceed budget: " + (others + 4L * px));
+        }
+        long spare = 4L * (length(keptPixels) + length(imageScratch) + length(streamScratch));
+        if (others + spare + 4L * px > limit) dropSpareBuffers();
+        try {
+            return new int[px];
+        } catch (OutOfMemoryError oom) {
+            dropSpareBuffers();
+        }
+        try {
+            return new int[px];
+        } catch (OutOfMemoryError oom) {
+            // A new screen is worth more than the old one; anything else is not.
+            if (prev == null || !prev.isPrimary()) throw oom;
+        }
+        destroySurface(prev.id);
+        dropSpareBuffers();
+        return new int[px];
+    }
+
+    private static long length(int[] a) { return a == null ? 0L : a.length; }
+
+    private void dropSpareBuffers() {
+        keptPixels = null;
+        keptW = keptH = keptFmt = 0;
+        imageScratch = null;
+        streamScratch = null;
+    }
+
     private void createSurface(int sid, long wU, long hU, int fmt, int flags) throws CodecException {
         if (fmt != SpiceProto.SURFACE_FMT_32_xRGB
                 && fmt != SpiceProto.SURFACE_FMT_32_ARGB
@@ -583,22 +626,26 @@ public final class DisplayState {
         int w = (int) wU;
         int h = (int) hU;
 
-        destroySurface(sid);
-        if (surfaces.size() >= MAX_SURFACES) {
+        Surface prev = surfaces.get(Integer.valueOf(sid));
+        if (prev == null && surfaces.size() >= MAX_SURFACES) {
             throw new CodecException(CodecException.OUT_OF_BOUNDS, "max surfaces reached");
         }
 
         boolean primary = (sid == 0 || (flags & SpiceProto.SURFACE_FLAG_PRIMARY) != 0);
-        int[] pixels;
-        boolean kept = false;
-        if (primary && keptPixels != null && keptPixels.length == (int) pxCount
-                && keptW == w && keptH == h && keptFmt == fmt) {
-            pixels = keptPixels;
-            keptPixels = null;
-            kept = true;
-        } else {
-            pixels = new int[(int) pxCount];
+        int[] pixels = null;
+        if (primary) {
+            // The picture stays on screen when the server only restarts a surface of the same size.
+            if (prev != null && prev.isPrimary() && everDrawn) {
+                if (prev.width == w && prev.height == h && prev.format == fmt) pixels = prev.pixels;
+            } else if (keptPixels != null && keptPixels.length == (int) pxCount
+                    && keptW == w && keptH == h && keptFmt == fmt) {
+                pixels = keptPixels;
+            }
         }
+        boolean kept = pixels != null;
+        // Until here nothing changed, so a surface that does not fit leaves the old one in place.
+        if (!kept) pixels = allocateSurface((int) pxCount, prev);
+        destroySurface(sid);
         if (primary) {
             keptPixels = null;
             keptW = keptH = keptFmt = 0;
@@ -660,7 +707,20 @@ public final class DisplayState {
     }
 
     public void handleMsg(int msgType, byte[] msg) throws CodecException {
-        handleMsgDepth(msgType, msg != null ? msg : new byte[0], 0);
+        try {
+            handleMsgDepth(msgType, msg != null ? msg : new byte[0], 0);
+        } catch (OutOfMemoryError oom) {
+            throw noMemory(msgType);
+        }
+    }
+
+    /** One message that does not fit in memory fails alone; the caller keeps the session. */
+    private CodecException noMemory(int msgType) {
+        synchronized (this.lock) {
+            stats.lastErrorMsgType = msgType;
+            stats.lastErrorCode = CodecException.NOMEM;
+        }
+        return new CodecException(CodecException.NOMEM, "not enough memory");
     }
 
     /**
@@ -668,7 +728,11 @@ public final class DisplayState {
      * outside DisplayState.lock and acquires DisplayState.lock only for the fast blit/state commit.
      */
     public void handleMsgAsyncDecode(int msgType, byte[] msg) throws CodecException {
-        handleMsgAsyncDecodeDepth(msgType, msg != null ? msg : new byte[0], 0);
+        try {
+            handleMsgAsyncDecodeDepth(msgType, msg != null ? msg : new byte[0], 0);
+        } catch (OutOfMemoryError oom) {
+            throw noMemory(msgType);
+        }
     }
 
     private void handleMsgAsyncDecodeDepth(int msgType, byte[] msg, int depth) throws CodecException {

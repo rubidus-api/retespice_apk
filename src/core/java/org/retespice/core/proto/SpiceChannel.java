@@ -13,8 +13,6 @@ import java.net.Socket;
 import java.nio.charset.Charset;
 import java.util.Arrays;
 
-import org.reteget.core.tls.TlsConnection;
-
 /**
  * SPICE v2.2 RedLink handshake, framing, MSG_LIST unwrapping, and common message dispatch.
  * Zero android.* imports; matches rubraspice/src/core/rs_spice_link.c & rs_spice_conn.c.
@@ -23,6 +21,9 @@ public final class SpiceChannel implements Closeable {
 
     private static final Charset UTF8 = Charset.forName("UTF-8");
 
+    private static final int BODY_START_BYTES = 65536;
+
+    /** close() must not wait for a read or write in progress; it ends them. */
     public interface SpiceTransport extends Closeable {
         InputStream in();
         OutputStream out();
@@ -55,6 +56,8 @@ public final class SpiceChannel implements Closeable {
         public boolean useTls = true;
         public boolean allowInsecureSaslPlain;
         public int maxMsgBytes;
+        /** Limit for the whole link and login. A slow server cannot restart it with every byte. */
+        public int totalTimeoutMs = SpiceProto.HANDSHAKE_LIMIT_MS;
     }
 
     public static final class LinkReply {
@@ -128,14 +131,24 @@ public final class SpiceChannel implements Closeable {
     public static SpiceTransport openTcp(String host, int port, int timeoutMs) throws IOException {
         final Socket sock = new Socket();
         int ms = timeoutMs > 0 ? timeoutMs : 5000;
-        sock.connect(new InetSocketAddress(host, port), ms);
-        sock.setTcpNoDelay(true);
-        try { sock.setKeepAlive(true); } catch (IOException ignored) {}
-        try { sock.setReceiveBufferSize(512 * 1024); } catch (IOException ignored) {}
-        try { sock.setSendBufferSize(128 * 1024); } catch (IOException ignored) {}
-        sock.setSoTimeout(ms);
-        final InputStream sin = sock.getInputStream();
-        final OutputStream sout = sock.getOutputStream();
+        final InputStream sin;
+        final OutputStream sout;
+        boolean ready = false;
+        try {
+            sock.connect(new InetSocketAddress(host, port), ms);
+            sock.setTcpNoDelay(true);
+            try { sock.setKeepAlive(true); } catch (IOException ignored) {}
+            try { sock.setReceiveBufferSize(512 * 1024); } catch (IOException ignored) {}
+            try { sock.setSendBufferSize(128 * 1024); } catch (IOException ignored) {}
+            sock.setSoTimeout(ms);
+            sin = sock.getInputStream();
+            sout = sock.getOutputStream();
+            ready = true;
+        } finally {
+            if (!ready) {
+                try { sock.close(); } catch (IOException ignored) {}
+            }
+        }
         return new SpiceTransport() {
             @Override public InputStream in() { return sin; }
             @Override public OutputStream out() { return sout; }
@@ -144,19 +157,6 @@ public final class SpiceChannel implements Closeable {
                 sock.setSoTimeout(tMs > 0 ? tMs : 0);
             }
             @Override public void close() throws IOException { sock.close(); }
-        };
-    }
-
-    public static SpiceTransport wrapTls(final TlsConnection tls) {
-        final InputStream sin = tls.getInputStream();
-        final OutputStream sout = tls.getOutputStream();
-        final String summary = tls.getSummary();
-        return new SpiceTransport() {
-            @Override public InputStream in() { return sin; }
-            @Override public OutputStream out() { return sout; }
-            @Override public String tlsSummary() { return summary; }
-            @Override public void setReadTimeout(int tMs) throws IOException { /* no raw socket handle */ }
-            @Override public void close() throws IOException { tls.close(); }
         };
     }
 
@@ -281,6 +281,15 @@ public final class SpiceChannel implements Closeable {
 
     public void handshake(HandshakeOptions opts) throws IOException {
         if (opts == null) throw new IllegalArgumentException("options required");
+        Watchdog limit = new Watchdog(transport, opts.totalTimeoutMs);
+        try {
+            linkAndLogin(opts);
+        } finally {
+            limit.finish();
+        }
+    }
+
+    private void linkAndLogin(HandshakeOptions opts) throws IOException {
         String user = opts.username == null ? "" : opts.username;
         boolean wantSasl = user.length() > 0;
 
@@ -385,7 +394,12 @@ public final class SpiceChannel implements Closeable {
             if (pwBytes.length > 0) {
                 System.arraycopy(pwBytes, 0, pwNul, 0, pwBytes.length);
             }
-            cipher = RsaOaepSha1.encrypt(pubKey, pwNul);
+            try {
+                cipher = RsaOaepSha1.encrypt(pubKey, pwNul);
+            } catch (IllegalArgumentException badKey) {
+                throw new LinkException("AUTH_SPICE", SpiceProto.LINK_ERR_INVALID_DATA,
+                        "bad server public key: " + badKey.getMessage());
+            }
             out.write(cipher);
             out.flush();
         } finally {
@@ -532,7 +546,7 @@ public final class SpiceChannel implements Closeable {
             throw new IOException("SPICE message too large: " + sizeU32 + " > " + maxMsgBytes);
         }
         outHdr.size = (int) sizeU32;
-        byte[] body = outHdr.size > 0 ? readExact(outHdr.size) : new byte[0];
+        byte[] body = readBody(outHdr.size);
         rxBytes += hdrLen + outHdr.size;
         rxMsgs++;
 
@@ -782,6 +796,22 @@ public final class SpiceChannel implements Closeable {
         byte[] buf = new byte[len];
         readExactInto(buf, 0, len);
         return buf;
+    }
+
+    /** Grows with the data that arrived: a header alone cannot claim the whole size (up to 64 MiB). */
+    private byte[] readBody(int size) throws IOException {
+        try {
+            byte[] buf = new byte[Math.min(size, BODY_START_BYTES)];
+            int got = 0;
+            while (true) {
+                readExactInto(buf, got, buf.length - got);
+                got = buf.length;
+                if (got == size) return buf;
+                buf = Arrays.copyOf(buf, (int) Math.min(size, got * 4L));
+            }
+        } catch (OutOfMemoryError oom) {
+            throw new IOException("not enough memory for a message of " + size + " bytes");
+        }
     }
 
     private void readExactInto(byte[] dst, int off, int len) throws IOException {

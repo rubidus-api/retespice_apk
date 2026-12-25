@@ -51,6 +51,7 @@ final class SpiceSession implements Closeable {
     private static final Charset UTF8 = Charset.forName("UTF-8");
     private static final int MAX_PENDING_AGENT_CHUNKS = 8192;
     private static final int MAX_INPUT_CMD_QUEUE = 256;
+    private static final long RELEASE_KEYS_MS = 300L;
     private static final long MAX_DOWNLOAD_BYTES = 16L * 1024L * 1024L;
 
     static final class StreamOverlaySnapshot {
@@ -76,6 +77,8 @@ final class SpiceSession implements Closeable {
         void onGuestClipboardText(String text);
         void onIncomingFileOffer(int xferId, String safeName, long sizeBytes);
         void onFileXferNotice(String message);
+        /** The guest no longer gets keys, mouse or touch, although the picture goes on. */
+        void onInputsLost();
     }
 
     private static final class OutgoingUpload {
@@ -161,7 +164,7 @@ final class SpiceSession implements Closeable {
     private final AudioState.RecordState recordState = new AudioState.RecordState();
     private final AudioPlaybackEngine playbackEngine = new AudioPlaybackEngine();
     private final AudioRecordEngine recordEngine;
-    private WebDavServer webDavServer;
+    private volatile WebDavServer webDavServer;
     private final WebDavServer.MuxDemux webDavDemux = new WebDavServer.MuxDemux();
     private volatile boolean webdavPortOpened;
 
@@ -189,7 +192,7 @@ final class SpiceSession implements Closeable {
     private int[] videoScratch;
     private int videoUsers;
     private boolean videoReleased;
-    private Thread videoDecThread;
+    private volatile Thread videoDecThread;
 
     /* Synchronized vdagent Unicode clipboard-paste state */
     private final Object unicodePasteLock = new Object();
@@ -254,15 +257,15 @@ final class SpiceSession implements Closeable {
     private volatile SessionListener listener;
     private volatile String disconnectReason;
     private volatile boolean started;
-    private Thread mainThread;
-    private Thread displayThread;
-    private Thread inputsThread;
-    private Thread cursorThread;
-    private Thread playbackThread;
-    private Thread recordThread;
-    private Thread webdavThread;
-    private Thread inputTxThread;
-    private Thread agentTxThread;
+    private volatile Thread mainThread;
+    private volatile Thread displayThread;
+    private volatile Thread inputsThread;
+    private volatile Thread cursorThread;
+    private volatile Thread playbackThread;
+    private volatile Thread recordThread;
+    private volatile Thread webdavThread;
+    private volatile Thread inputTxThread;
+    private volatile Thread agentTxThread;
 
     SpiceSession(
             Profile profile,
@@ -383,6 +386,7 @@ final class SpiceSession implements Closeable {
             if (agentConnected) {
                 l.onAgentStateChanged(true);
             }
+            if (inputsBroken && !closed.get()) l.onInputsLost();
             boolean hasPrimary;
             synchronized (display.lock) {
                 hasPrimary = (display.primarySurface() != null);
@@ -521,6 +525,14 @@ final class SpiceSession implements Closeable {
     synchronized void start() {
         if (started || closed.get()) return;
         started = true;
+        try {
+            startThreads();
+        } catch (Throwable t) {
+            fail("start", t);
+        }
+    }
+
+    private void startThreads() {
 
         try { mainCh.setReadTimeout(0); } catch (IOException ignored) {}
         try { displayCh.setReadTimeout(0); } catch (IOException ignored) {}
@@ -635,11 +647,34 @@ final class SpiceSession implements Closeable {
         if (Build.VERSION.SDK_INT >= 11 && jpegCtx != null) JpegModern.destroy(jpegCtx);
     }
 
-    private Thread spawnDaemon(String name, Runnable r) {
-        Thread t = new Thread(r, name);
+    /** Every thread of the session starts here: what it does not handle ends this session, not the app. */
+    private Thread spawnDaemon(final String name, final Runnable r) {
+        Thread t = new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    r.run();
+                } catch (Throwable failure) {
+                    fail(name, failure);
+                }
+            }
+        }, name);
         t.setDaemon(true);
         t.start();
         return t;
+    }
+
+    /** Ends the session after a failure that no channel can handle, such as no memory. */
+    void fail(String where, Throwable failure) {
+        try {
+            if (!closed.get()) {
+                notifyDisconnected(failure instanceof OutOfMemoryError
+                        ? "out of memory (" + where + ")" : where + ": " + failure);
+            }
+        } catch (Throwable ignored) {
+            // Out of memory again: closing below is what frees it.
+        } finally {
+            close();
+        }
     }
 
     private void offerInputCmdLocked(Runnable r) {
@@ -649,15 +684,19 @@ final class SpiceSession implements Closeable {
         inputCmdQueue.addLast(r);
     }
 
-    private void markInputsBroken(IOException ex) {
-        if (!inputsBroken) {
-            inputsBroken = true;
-            logRing.append("Inputs channel tx failed: " + ex.getMessage());
-        }
+    private void markInputsBroken(Exception ex) {
+        boolean first;
         synchronized (inputLock) {
+            first = !inputsBroken && !closed.get();
+            inputsBroken = true;
             inputCmdQueue.clear();
             motionCoalescer.clear();
             inputLock.notifyAll();
+        }
+        if (first) {
+            logRing.append("Inputs channel lost: " + ex.getMessage());
+            SessionListener l = listener;
+            if (l != null) l.onInputsLost();
         }
     }
 
@@ -1036,7 +1075,7 @@ final class SpiceSession implements Closeable {
         if (!agentConnected || curW < 320 || curH < 200) return false;
         final int bounceW = Math.max(320, curW - 8);
         sendMonitorsConfig(bounceW, curH, true);
-        Thread t = new Thread(new Runnable() {
+        spawnDaemon("retespice-redraw-bounce", new Runnable() {
             @Override public void run() {
                 try {
                     Thread.sleep(250L);
@@ -1047,9 +1086,7 @@ final class SpiceSession implements Closeable {
                     sendMonitorsConfig(curW, curH, true);
                 }
             }
-        }, "retespice-redraw-bounce");
-        t.setDaemon(true);
-        t.start();
+        });
         return true;
     }
 
@@ -1472,7 +1509,11 @@ final class SpiceSession implements Closeable {
                 }
                 if (closed.get() || inputsBroken) break;
                 if (cmd != null) {
-                    cmd.run();
+                    try {
+                        cmd.run();
+                    } catch (RuntimeException ex) {
+                        logRing.append("Input command failed: " + ex);
+                    }
                 } else if (sendPos) {
                     try {
                         InputsState.sendMousePosition(inputsCh, posTmp[0], posTmp[1], tracker.buttonsMask(), posTmp[2]);
@@ -1499,6 +1540,9 @@ final class SpiceSession implements Closeable {
             }
         } catch (InterruptedException ignored) {
             /* exit cleanly */
+        } finally {
+            // Keys and buttons still down would stay down in the guest. close() waits for this only briefly.
+            if (!inputsBroken) tracker.releaseAll(inputsCh);
         }
     }
 
@@ -1506,7 +1550,11 @@ final class SpiceSession implements Closeable {
         try {
             while (!closed.get()) {
                 Runnable task = agentTxQueue.take();
-                task.run();
+                try {
+                    task.run();
+                } catch (RuntimeException ex) {
+                    logRing.append("[vdagent] Task failed: " + ex);
+                }
             }
         } catch (InterruptedException ignored) {
             /* exit cleanly */
@@ -1584,6 +1632,7 @@ final class SpiceSession implements Closeable {
         } catch (Exception ex) {
             if (!closed.get()) {
                 notifyDisconnected("Main channel: " + ex.getMessage());
+                close();
             }
         }
     }
@@ -1893,6 +1942,9 @@ final class SpiceSession implements Closeable {
                                 checkVideoNegotiation(display.stats.lastStreamCodec, 0);
                             }
                         } catch (CodecException ex) {
+                            if (ex.code == CodecException.NOMEM && DisplayState.createsPrimary(type, subBody)) {
+                                throw new IOException("not enough memory for the guest screen");
+                            }
                             int imgType;
                             synchronized (display.lock) {
                                 imgType = display.stats.lastErrorImgType;
@@ -1960,15 +2012,7 @@ final class SpiceSession implements Closeable {
                 });
             }
         } catch (Exception ex) {
-            if (!closed.get() && !inputsBroken) {
-                inputsBroken = true;
-                logRing.append("Inputs channel closed: " + ex.getMessage());
-                synchronized (inputLock) {
-                    inputCmdQueue.clear();
-                    motionCoalescer.clear();
-                    inputLock.notifyAll();
-                }
-            }
+            if (!closed.get()) markInputsBroken(ex);
         }
     }
 
@@ -2270,6 +2314,7 @@ final class SpiceSession implements Closeable {
         return sb.toString();
     }
 
+    /** Marks the session closed and returns. Nothing here waits, so the UI thread may call it. */
     @Override
     public void close() {
         synchronized (streamOverlayLock) {
@@ -2277,16 +2322,26 @@ final class SpiceSession implements Closeable {
             overlayClosed = true;
             overlayActive = false;
         }
+        agentConnected = false;
+        clearActive(this);
+        Runnable rest = new Runnable() {
+            @Override public void run() { releaseEverything(); }
+        };
+        try {
+            Thread t = new Thread(rest, "retespice-close");
+            t.setDaemon(true);
+            t.start();
+        } catch (Throwable noThread) {
+            rest.run();
+        }
+    }
+
+    /**
+     * The sockets close before anything takes a lock that a thread may hold while it waits for the
+     * network. Only the release of held keys comes earlier, and it gets RELEASE_KEYS_MS at most.
+     */
+    private void releaseEverything() {
         videoQueue.close();
-        synchronized (agentLock) {
-            agentConnected = false;
-            agentTxChunks.clear();
-            uploads.clear();
-            downloads.clear();
-        }
-        if (inputsCh != null) {
-            try { tracker.releaseAll(inputsCh); } catch (Throwable ignored) {}
-        }
         synchronized (inputLock) {
             inputCmdQueue.clear();
             motionCoalescer.clear();
@@ -2295,29 +2350,33 @@ final class SpiceSession implements Closeable {
         synchronized (unicodePasteLock) {
             unicodePasteLock.notifyAll();
         }
-        if (inputTxThread != null) inputTxThread.interrupt();
-        if (agentTxThread != null) agentTxThread.interrupt();
-        if (videoDecThread != null) videoDecThread.interrupt();
-        playbackEngine.close();
+        Thread tx = inputTxThread;
+        if (tx != null && tx != Thread.currentThread()) {
+            try { tx.join(RELEASE_KEYS_MS); } catch (InterruptedException ignored) {}
+        }
+        Closeable[] channels = { mainCh, displayCh, inputsCh, cursorCh, playbackCh, recordCh, webdavCh };
+        for (int i = 0; i < channels.length; i++) closeQuietly(channels[i]);
+        Thread[] threads = { mainThread, displayThread, videoDecThread, inputsThread, inputTxThread,
+                agentTxThread, cursorThread, playbackThread, recordThread, webdavThread };
+        for (int i = 0; i < threads.length; i++) {
+            if (threads[i] != null) threads[i].interrupt();
+        }
         recordEngine.close();
-        if (webDavServer != null) webDavServer.closeAll();
-        closeQuietly(webdavCh);
-        closeQuietly(recordCh);
-        closeQuietly(playbackCh);
-        closeQuietly(cursorCh);
-        closeQuietly(inputsCh);
-        closeQuietly(displayCh);
-        closeQuietly(mainCh);
-        if (mainThread != null) mainThread.interrupt();
-        if (displayThread != null) displayThread.interrupt();
-        if (inputsThread != null) inputsThread.interrupt();
-        if (cursorThread != null) cursorThread.interrupt();
-        if (playbackThread != null) playbackThread.interrupt();
-        if (recordThread != null) recordThread.interrupt();
-        if (webdavThread != null) webdavThread.interrupt();
+        playbackEngine.close();
+        if (webDavServer != null) {
+            // The files of a request belong to this thread while it runs.
+            try {
+                if (webdavThread != null) webdavThread.join(1000L);
+            } catch (InterruptedException ignored) {}
+            webDavServer.closeAll();
+        }
+        synchronized (agentLock) {
+            agentTxChunks.clear();
+            uploads.clear();
+            downloads.clear();
+        }
         releaseVideoIfIdle();
         synchronized (cursor.lock) { cursor.reset(); }
-        clearActive(this);
         logRing.append("Session closed (" + profile.name + ")");
     }
 

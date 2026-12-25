@@ -55,6 +55,7 @@ import org.retespice.core.proto.PemCerts;
 import org.retespice.core.proto.SpiceChannel;
 import org.retespice.core.proto.SpiceProto;
 import org.retespice.core.proto.SpiceTls;
+import org.retespice.core.proto.Watchdog;
 import org.retespice.core.vault.DeviceKeys;
 import org.retespice.core.vault.VaultPolicy;
 import org.retespice.core.vault.VaultRecord;
@@ -1266,25 +1267,30 @@ public class ConnectionsActivity extends Activity {
                     final SpiceChannel.ChannelId[][] chListHolder = new SpiceChannel.ChannelId[1][];
                     boolean attachedSent = false;
 
-                    for (int step = 0; step < 12 && (initHolder[0] == null || chListHolder[0] == null); step++) {
-                        byte[] body = mainCh.readMsg(hdr);
-                        mainCh.dispatchMsg(hdr, body, new SpiceChannel.SubMsgHandler() {
-                            @Override public void onSubMsg(int type, byte[] subBody) throws IOException {
-                                if (type == SpiceProto.MSG_MAIN_INIT) {
-                                    initHolder[0] = SpiceChannel.parseMainInit(subBody);
-                                } else if (type == SpiceProto.MSG_MAIN_MULTI_MEDIA_TIME
-                                        && subBody.length >= 4 && initHolder[0] != null) {
-                                    initHolder[0].multiMediaTime = SpiceProto.getU32LE(subBody, 0);
-                                    initHolder[0].multiMediaNanos = System.nanoTime();
-                                } else if (type == SpiceProto.MSG_MAIN_CHANNELS_LIST) {
-                                    chListHolder[0] = SpiceChannel.parseChannelsList(subBody);
+                    Watchdog initLimit = new Watchdog(mainCh, SpiceProto.HANDSHAKE_LIMIT_MS);
+                    try {
+                        for (int step = 0; step < 12 && (initHolder[0] == null || chListHolder[0] == null); step++) {
+                            byte[] body = mainCh.readMsg(hdr);
+                            mainCh.dispatchMsg(hdr, body, new SpiceChannel.SubMsgHandler() {
+                                @Override public void onSubMsg(int type, byte[] subBody) throws IOException {
+                                    if (type == SpiceProto.MSG_MAIN_INIT) {
+                                        initHolder[0] = SpiceChannel.parseMainInit(subBody);
+                                    } else if (type == SpiceProto.MSG_MAIN_MULTI_MEDIA_TIME
+                                            && subBody.length >= 4 && initHolder[0] != null) {
+                                        initHolder[0].multiMediaTime = SpiceProto.getU32LE(subBody, 0);
+                                        initHolder[0].multiMediaNanos = System.nanoTime();
+                                    } else if (type == SpiceProto.MSG_MAIN_CHANNELS_LIST) {
+                                        chListHolder[0] = SpiceChannel.parseChannelsList(subBody);
+                                    }
                                 }
+                            });
+                            if (initHolder[0] != null && !attachedSent) {
+                                mainCh.sendAttachChannels();
+                                attachedSent = true;
                             }
-                        });
-                        if (initHolder[0] != null && !attachedSent) {
-                            mainCh.sendAttachChannels();
-                            attachedSent = true;
                         }
+                    } finally {
+                        initLimit.finish();
                     }
                     if (initHolder[0] == null) {
                         throw new IOException("server did not send MAIN_INIT");
@@ -1532,7 +1538,7 @@ public class ConnectionsActivity extends Activity {
                             startActivity(intent);
                         }
                     });
-                } catch (final Exception ex) {
+                } catch (final Throwable ex) {
                     final SpiceTls.PinRequiredException pinEx = SpiceTls.findPinException(ex);
                     if (saved != null && (pinEx != null || SpiceTls.isCertBindingFailure(ex))) {
                         logRing.append("Saved password withheld: certificate of " + p.host + ":" + p.port + " changed");
@@ -1559,13 +1565,14 @@ public class ConnectionsActivity extends Activity {
                     }
                     final boolean openAccess = pwChars.length == 0 && username.length() == 0;
                     Arrays.fill(pwChars, '\0');
-                    logRing.append("Connect failed (" + p.host + ":" + p.port + "): " + ex.getMessage());
+                    final String why = ex instanceof OutOfMemoryError ? "out of memory" : String.valueOf(ex.getMessage());
+                    logRing.append("Connect failed (" + p.host + ":" + p.port + "): " + why);
                     runOnUiThread(new Runnable() {
                         @Override public void run() {
                             dismissQuietly(pd);
                             new AlertDialog.Builder(ConnectionsActivity.this)
                                     .setTitle(R.string.dlg_connect_failed)
-                                    .setMessage(String.valueOf(ex.getMessage()))
+                                    .setMessage(why)
                                     .setNegativeButton(R.string.btn_close, null)
                                     .setPositiveButton(R.string.btn_retry, new DialogInterface.OnClickListener() {
                                         @Override public void onClick(DialogInterface d, int w) {

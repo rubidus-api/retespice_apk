@@ -20,19 +20,20 @@ import org.retespice.core.proto.SpiceProto;
 final class AudioRecordEngine {
 
     private final LogRing logRing;
-    private volatile boolean running;
-    private volatile boolean muted;
-    private volatile AudioRecord recorder;
-    private Thread thread;
     private final AudioState.RecordState state;
+    private volatile boolean muted;
+    private Capture current;
 
     AudioRecordEngine(AudioState.RecordState state, LogRing logRing) {
         this.state = state;
         this.logRing = logRing;
     }
 
-    synchronized void start(final SpiceChannel recordCh, final int channels, final int freq) {
+    synchronized void start(SpiceChannel recordCh, int channels, int freq) {
+        Capture previous = current;
         stop();
+        // Some devices give the microphone to one recorder only, so the old one goes first.
+        if (previous != null) previous.awaitRelease(500L);
         if (recordCh == null || channels < 1 || channels > 2 || freq < AudioState.MIN_FREQ) return;
         int chMask = (channels == 1)
                 ? AudioFormat.CHANNEL_IN_MONO
@@ -42,9 +43,9 @@ final class AudioRecordEngine {
             logRing.append("[AudioRec] unsupported format " + freq + "Hz/" + channels + "ch");
             return;
         }
-        final int frameBytes = Math.max(640, (freq / 50) * channels * 2);
+        int frameBytes = Math.max(640, (freq / 50) * channels * 2);
         int bufBytes = Math.max(minBuf * 2, frameBytes * 4);
-        final AudioRecord ar;
+        AudioRecord ar;
         try {
             ar = new AudioRecord(
                     MediaRecorder.AudioSource.MIC,
@@ -62,43 +63,89 @@ final class AudioRecordEngine {
             return;
         }
 
-        this.recorder = ar;
-        this.running = true;
-        thread = new Thread(new Runnable() {
-            @Override public void run() {
-                long t0 = System.currentTimeMillis();
-                byte[] buf = new byte[frameBytes];
-                try {
-                    recordCh.sendRecordMode(0L, SpiceProto.AUDIO_DATA_MODE_RAW);
-                    recordCh.sendRecordStartMark(0L);
-                    ar.startRecording();
-                    while (running) {
-                        int n = ar.read(buf, 0, buf.length);
-                        if (n <= 0) continue;
-                        if (muted || state.muted) {
-                            Arrays.fill(buf, 0, n, (byte) 0);
-                        }
-                        long ts = Math.max(0L, System.currentTimeMillis() - t0);
-                        recordCh.sendRecordData(ts, buf, 0, n);
-                        state.packetsTx++;
-                        state.bytesTx += n;
-                    }
-                } catch (IOException ex) {
-                    if (running) {
-                        logRing.append("[AudioRec] tx error: " + ex.getMessage());
-                    }
-                } catch (Throwable t) {
-                    if (running) {
-                        logRing.append("[AudioRec] capture error: " + t.getMessage());
-                    }
-                } finally {
-                    try { ar.stop(); } catch (Throwable ignored) {}
-                    try { ar.release(); } catch (Throwable ignored) {}
-                }
-            }
-        }, "retespice-audio-rec");
+        Capture c = new Capture(recordCh, ar, frameBytes);
+        Thread thread = new Thread(c, "retespice-audio-rec");
         thread.setDaemon(true);
-        thread.start();
+        boolean launched = false;
+        try {
+            thread.start();
+            launched = true;
+        } finally {
+            if (!launched) c.release();
+        }
+        current = c;
+    }
+
+    /** One recording. It has its own stop flag, so a restart cannot revive the previous one. */
+    private final class Capture implements Runnable {
+        private final SpiceChannel ch;
+        private final AudioRecord rec;
+        private final int frameBytes;
+        private volatile boolean stopped;
+        private boolean released; /* guarded by this */
+
+        Capture(SpiceChannel ch, AudioRecord rec, int frameBytes) {
+            this.ch = ch;
+            this.rec = rec;
+            this.frameBytes = frameBytes;
+        }
+
+        @Override
+        public void run() {
+            long t0 = System.currentTimeMillis();
+            try {
+                byte[] buf = new byte[frameBytes];
+                ch.sendRecordMode(0L, SpiceProto.AUDIO_DATA_MODE_RAW);
+                ch.sendRecordStartMark(0L);
+                rec.startRecording();
+                while (!stopped) {
+                    int n = rec.read(buf, 0, buf.length);
+                    if (stopped) break;
+                    if (n < 0) throw new IOException("microphone error " + n);
+                    if (n == 0) {
+                        Thread.sleep(5L);
+                        continue;
+                    }
+                    if (muted || state.muted) {
+                        Arrays.fill(buf, 0, n, (byte) 0);
+                    }
+                    long ts = Math.max(0L, System.currentTimeMillis() - t0);
+                    ch.sendRecordData(ts, buf, 0, n);
+                    state.packetsTx++;
+                    state.bytesTx += n;
+                }
+            } catch (Throwable t) {
+                if (!stopped) logRing.append("[AudioRec] stopped: " + t.getMessage());
+            } finally {
+                release();
+            }
+        }
+
+        /** Ends a read in progress; the thread then releases the recorder. */
+        synchronized void stop() {
+            stopped = true;
+            if (released) return;
+            try { rec.stop(); } catch (Throwable ignored) {}
+        }
+
+        synchronized void release() {
+            if (released) return;
+            released = true;
+            try { rec.stop(); } catch (Throwable ignored) {}
+            try { rec.release(); } catch (Throwable ignored) {}
+            notifyAll();
+        }
+
+        synchronized void awaitRelease(long limitMs) {
+            long end = System.nanoTime() + limitMs * 1000000L;
+            try {
+                for (long left = limitMs; !released && left > 0L; left = (end - System.nanoTime()) / 1000000L) {
+                    wait(left);
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
     }
 
     void setMuted(boolean m) {
@@ -106,16 +153,8 @@ final class AudioRecordEngine {
     }
 
     synchronized void stop() {
-        running = false;
-        AudioRecord ar = this.recorder;
-        this.recorder = null;
-        if (ar != null) {
-            try { ar.stop(); } catch (Throwable ignored) {}
-        }
-        if (thread != null) {
-            thread.interrupt();
-            thread = null;
-        }
+        if (current != null) current.stop();
+        current = null;
     }
 
     void close() {

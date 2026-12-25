@@ -6,6 +6,21 @@ This project follows Keep a Changelog.
 
 ## [Unreleased]
 
+## [0.1.14] - 2026-12-25
+
+### Fixed
+
+- Leaving or reconnecting no longer freezes the app when the server has stopped reading. Keys and mouse buttons that are still down are released in the guest.
+- Running out of memory, or an unexpected error in one part of a session, ends that session with a message instead of the whole app. A server can no longer make the app reserve up to 64 MB with one message header.
+- When the server closes the main connection, the microphone and all other channels stop at once.
+- If the server closes only the input channel, the app now says that keys, mouse and touch no longer work.
+- Microphone: an error no longer keeps a CPU core busy, and recording works again after a quick stop and start. Opus sound comes back after a decoder error.
+- A server that answers very slowly can no longer hold a connection attempt open: the TLS handshake, the login and the first answer may take 30 seconds each. A broken server key shows a connection error.
+
+### Changed
+
+- All guest screens and hidden drawing areas together now have a memory limit.
+
 ## [0.1.13] - 2026-12-25
 
 ### Fixed

@@ -96,7 +96,14 @@ public final class CursorState {
     }
 
     public void handleMsg(int msgType, byte[] body) throws CodecException {
-        byte[] p = body != null ? body : new byte[0];
+        try {
+            apply(msgType, body != null ? body : new byte[0]);
+        } catch (OutOfMemoryError oom) {
+            throw new CodecException(CodecException.NOMEM, "not enough memory for the cursor");
+        }
+    }
+
+    private void apply(int msgType, byte[] p) throws CodecException {
         switch (msgType) {
             case SpiceProto.MSG_CURSOR_INIT: {
                 if (p.length < 11) {

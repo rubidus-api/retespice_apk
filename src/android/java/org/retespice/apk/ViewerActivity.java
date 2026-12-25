@@ -139,6 +139,7 @@ public class ViewerActivity extends Activity implements
 
     private final Object surfaceLock = new Object();
     private final Object renderLock = new Object();
+    private static final int MAX_RENDER_RETRIES = 30;
     private Thread renderThread;
     private boolean renderRunning;
     private boolean renderDirty;
@@ -382,7 +383,11 @@ public class ViewerActivity extends Activity implements
                     fullUpload = renderForceFullUpload;
                     renderForceFullUpload = false;
                 }
-                renderFrameOnThread(fullUpload);
+                try {
+                    renderFrameOnThread(fullUpload);
+                } catch (Throwable failure) {
+                    renderFailed(failure);
+                }
             }
         } finally {
             if (backBitmap != null) {
@@ -1583,6 +1588,19 @@ public class ViewerActivity extends Activity implements
         });
     }
 
+    @Override
+    public void onInputsLost() {
+        // A server that goes away ends this channel first; then the disconnect screen says enough.
+        handler.postDelayed(inputsLostRunnable, 1500L);
+    }
+
+    private final Runnable inputsLostRunnable = new Runnable() {
+        @Override public void run() {
+            if (isFinishing() || lastDisconnect != null || session.isClosed()) return;
+            Toast.makeText(ViewerActivity.this, R.string.toast_inputs_lost, Toast.LENGTH_LONG).show();
+        }
+    };
+
     /** Auto asks the guest for the size of the area inside the margins, also after a rotation (R5.2). */
     private boolean resizesGuest() {
         return session != null && !session.settings.forceResolution
@@ -2120,7 +2138,12 @@ public class ViewerActivity extends Activity implements
         if (curImg != null && curImg.pixels != null && curImg.width > 0 && curImg.height > 0) {
             if (cursorBitmap == null || cursorBitmapGen != gen) {
                 if (cursorBitmap != null) cursorBitmap.recycle();
-                cursorBitmap = Bitmap.createBitmap(curImg.width, curImg.height, Bitmap.Config.ARGB_8888);
+                cursorBitmap = null;
+                try {
+                    cursorBitmap = Bitmap.createBitmap(curImg.width, curImg.height, Bitmap.Config.ARGB_8888);
+                } catch (OutOfMemoryError oom) {
+                    return; // the next frame tries again
+                }
                 cursorBitmap.setPixels(curImg.pixels, 0, curImg.width, 0, 0, curImg.width, curImg.height);
                 cursorBitmapGen = gen;
             }
@@ -2169,11 +2192,22 @@ public class ViewerActivity extends Activity implements
         cursorPaint.setAntiAlias(prevAa);
     }
 
+    /** One frame may fail for lack of memory; a picture that keeps failing ends the session. */
+    private void renderFailed(Throwable failure) {
+        SpiceSession sess = session;
+        if (renderRetryCount == 0) sess.logRing.append("Drawing failed: " + failure);
+        if (renderRetryCount >= MAX_RENDER_RETRIES) {
+            sess.fail("drawing", failure);
+        } else {
+            requestRenderRetry();
+        }
+    }
+
     private void requestRenderRetry() {
         synchronized (renderLock) {
             renderForceFullUpload = true;
         }
-        if (renderRetryCount < 30 && surfaceReady) {
+        if (renderRetryCount < MAX_RENDER_RETRIES && surfaceReady) {
             renderRetryCount++;
             handler.removeCallbacks(renderRetryRunnable);
             handler.postDelayed(renderRetryRunnable, 32L);
@@ -2336,6 +2370,7 @@ public class ViewerActivity extends Activity implements
         handler.removeCallbacks(surfaceSafetyRedrawRunnable);
         handler.removeCallbacks(wakeNudgeRunnable);
         handler.removeCallbacks(connectWakeRunnable);
+        handler.removeCallbacks(inputsLostRunnable);
         if (root != null && imeLayoutListener != null) {
             try {
                 root.getViewTreeObserver().removeGlobalOnLayoutListener(imeLayoutListener);

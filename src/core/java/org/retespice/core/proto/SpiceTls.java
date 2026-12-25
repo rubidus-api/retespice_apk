@@ -170,6 +170,12 @@ public final class SpiceTls {
      */
     public static SpiceChannel.SpiceTransport connectTransport(
             String host, int port, int timeoutMs, CertificatePolicy policy) throws IOException {
+        return connectTransport(host, port, timeoutMs, SpiceProto.HANDSHAKE_LIMIT_MS, policy);
+    }
+
+    /** @param totalMs limit for all TLS handshakes together; timeoutMs limits the connect and each read */
+    public static SpiceChannel.SpiceTransport connectTransport(
+            String host, int port, int timeoutMs, int totalMs, CertificatePolicy policy) throws IOException {
         if (host == null || host.trim().length() == 0) {
             throw new IllegalArgumentException("host is required");
         }
@@ -181,16 +187,25 @@ public final class SpiceTls {
         }
         String asciiHost = IDN.toASCII(host.trim()).toLowerCase(Locale.US);
         int ms = timeoutMs > 0 ? timeoutMs : 8000;
-        Socket sock = openRawSocket(asciiHost, port, ms);
-        Socket chosenSock;
-        TlsConnection chosenTls;
+        long startNanos = System.nanoTime();
+        Socket chosenSock = openRawSocket(asciiHost, port, ms);
+        TlsConnection chosenTls = null;
+        Watchdog limit = new Watchdog(chosenSock, totalMs);
         try {
-            chosenTls = Tls13Socket.over(sock, asciiHost, policy, null, false, false);
-            chosenSock = sock;
+            chosenTls = Tls13Socket.over(chosenSock, asciiHost, policy, null, false, false);
         } catch (TlsVersionException e) {
-            Socket sock2 = openRawSocket(asciiHost, port, ms);
-            chosenTls = Tls12Socket.over(sock2, asciiHost, policy, null, false);
-            chosenSock = sock2;
+            /* second attempt below */
+        } finally {
+            limit.finish();
+        }
+        if (chosenTls == null) {
+            chosenSock = openRawSocket(asciiHost, port, ms);
+            limit = new Watchdog(chosenSock, totalMs - (System.nanoTime() - startNanos) / 1000000L);
+            try {
+                chosenTls = Tls12Socket.over(chosenSock, asciiHost, policy, null, false);
+            } finally {
+                limit.finish();
+            }
         }
         final Socket activeSock = chosenSock;
         final TlsConnection tls = chosenTls;
@@ -205,9 +220,9 @@ public final class SpiceTls {
                 activeSock.setSoTimeout(tMs > 0 ? tMs : 0);
             }
             @Override public void close() throws IOException {
-                try { tls.close(); } finally {
-                    try { activeSock.close(); } catch (IOException ignored) {}
-                }
+                // The socket goes first and there is no close_notify: sending one waits for the write
+                // lock, which a writer keeps for as long as the server does not read.
+                activeSock.close();
             }
         };
     }
