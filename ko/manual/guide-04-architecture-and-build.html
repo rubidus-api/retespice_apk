@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ko">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>4 구조와 빌드 — ReteSpice 매뉴얼</title><link rel="alternate" hreflang="en" href="../../en/manual/guide-04-architecture-and-build.html"><link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml"><style>@font-face { font-family:"Doc Serif"; src:url("../../fonts/serif.woff2") format("woff2");
+  font-weight:400; font-style:normal; font-display:swap;
+  unicode-range:U+0000-024F,U+2000-206F,U+20A0-20BF,U+2100-21FF,U+2190-2BFF; }
+@font-face { font-family:"Doc Serif"; src:url("../../fonts/serif-bold.woff2") format("woff2");
+  font-weight:700; font-style:normal; font-display:swap;
+  unicode-range:U+0000-024F,U+2000-206F,U+20A0-20BF,U+2100-21FF,U+2190-2BFF; }
+@font-face { font-family:"Doc Serif"; src:url("../../fonts/serif-italic.woff2") format("woff2");
+  font-weight:400; font-style:italic; font-display:swap;
+  unicode-range:U+0000-024F,U+2000-206F,U+20A0-20BF,U+2100-21FF,U+2190-2BFF; }
+@font-face { font-family:"Doc Serif"; src:url("../../fonts/serif-kr.woff2") format("woff2");
+  font-weight:400; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Serif"; src:url("../../fonts/serif-kr-bold.woff2") format("woff2");
+  font-weight:700; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Sans"; src:url("../../fonts/sans.woff2") format("woff2");
+  font-weight:400; font-style:normal; font-display:swap;
+  unicode-range:U+0000-024F,U+2000-206F,U+20A0-20BF,U+2100-21FF,U+2190-2BFF; }
+@font-face { font-family:"Doc Sans"; src:url("../../fonts/sans-bold.woff2") format("woff2");
+  font-weight:700; font-style:normal; font-display:swap;
+  unicode-range:U+0000-024F,U+2000-206F,U+20A0-20BF,U+2100-21FF,U+2190-2BFF; }
+@font-face { font-family:"Doc Sans"; src:url("../../fonts/sans-kr.woff2") format("woff2");
+  font-weight:400; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Sans"; src:url("../../fonts/sans-kr-bold.woff2") format("woff2");
+  font-weight:700; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Mono"; src:url("../../fonts/mono.woff2") format("woff2");
+  font-weight:400; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Mono"; src:url("../../fonts/mono-bold.woff2") format("woff2");
+  font-weight:700; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Mono En"; src:url("../../fonts/mono-en.woff2") format("woff2");
+  font-weight:400; font-style:normal; font-display:swap; }
+@font-face { font-family:"Doc Mono En"; src:url("../../fonts/mono-en-bold.woff2") format("woff2");
+  font-weight:700; font-style:normal; font-display:swap; }
+</style><link rel="stylesheet" href="/kit/v1/doc.css" onerror="this.onerror=null;this.href='../../assets/kit/v1/doc.css'">
+<script>(function(){try{var L=localStorage,o='retespice-read';if(o&&o!=='doc-read'&&L.getItem(o)!==null&&L.getItem('doc-read')===null){var v=JSON.parse(L.getItem(o)||'{}');delete v.width;L.setItem('doc-read',JSON.stringify(v));L.removeItem(o);}var s=JSON.parse(L.getItem('doc-read')||'{}');var r=document.documentElement;if(s.theme&&s.theme!=='auto')r.setAttribute('data-theme',s.theme);if(s.fg)r.style.setProperty('--fg',s.fg);if(s.bg)r.style.setProperty('--bg',s.bg);if(s.link)r.style.setProperty('--link',s.link);if(s.width==='fit')r.setAttribute('data-measure','fit');if(s.layout==='desktop'||s.layout==='mobile')r.setAttribute('data-layout',s.layout);if(s.layout==='desktop'){var m=document.querySelector('meta[name=viewport]');if(m)m.setAttribute('content','width=1100');}}catch(e){}})();</script></head>
+<body>
+<a class="skip" href="#content">본문으로 건너뛰기</a>
+<div class="bar"><button class="menu-btn" id="set-open" type="button" aria-expanded="false" aria-controls="here-panel" aria-label="메뉴" title="메뉴">☰</button><a class="back" href="index.html" title="뒤로">← <span class="lbl">뒤로</span></a><span class="place"><strong><a href="index.html">ReteSpice 매뉴얼</a></strong><span class="cur"> › 4장</span></span><span class="bar-nav"><a class="nb prev" href="guide-03-guest-audio-webdav.html">‹ <span class="lbl">이전</span></a><a class="nb toc" href="index.html"><span class="lbl">목차</span></a><span class="nb next off" aria-hidden="true"><span class="lbl">다음</span> ›</span></span></div><div id="here-panel" class="here-panel" hidden><div class="here-head"><strong>이 장의 차례</strong></div><div class="here-body"><a class="lv3" href="#디렉터리-구조"><span class="tf-no">4.1</span>디렉터리 구조</a><a class="lv3" href="#재현-가능한-zero-gradle-빌드"><span class="tf-no">4.2</span>재현 가능한 Zero-Gradle 빌드</a><a class="lv3" href="#설정-파일-retespiceini"><span class="tf-no">4.3</span>설정 파일 (retespice.ini)</a><a class="lv3" href="#라이선스"><span class="tf-no">4.4</span>라이선스</a></div></div>
+<main id="content"><div class="wrap">
+<h2>4 구조와 빌드</h2><h3 id="디렉터리-구조">4.1 디렉터리 구조<a class="plink" href="#디렉터리-구조" aria-label="이 절의 주소" title="이 절의 주소">#</a></h3><ul><li><strong><code>src/core/java/org/retespice/core/</code></strong>: <code>android.*</code> 의존성이 전혀 없는 순수 Java SPICE v2.2 코어 — 프로토콜 프레이밍, RSA-OAEP-SHA1, TLS 래퍼, 코덱, 디스플레이 상태·예산, XT 스캔코드, 커서 상태, <code>vdagent</code>, 비디오 협상, 오디오 상태 머신, HTTP/1.1 WebDAV 서버, INI 저장, 인증서 핀 저장소, 메모리 링 로그.</li><li><strong><code>vendor/reteget_tls/</code></strong>: 읽기 전용 순수 Java TLS 1.3/1.2 구현(<code>org.reteget.core.tls</code>)과 내장 루트 인증서(<code>src/android/res/raw/trusted_roots.pem</code>).</li><li><strong><code>src/android/java-modern/</code></strong>: <code>android-34</code> (Android 14) 기준 1패스 컴파일되는 API 20–34 (Android 4.4W–14) 헬퍼(인셋, immersive, 포인터 캡처, SAF, <code>MediaCodec</code>, 클립보드, Opus, 런타임 권한).</li><li><strong><code>src/android/java/</code></strong>: <code>android-19</code> (Android 4.4) 기준 2패스 컴파일 후 <code>api-check.py</code>로 <code>minSdk 9</code> (Android 2.3) 안전성을 검증하는 UI 및 엔진.</li><li><strong><code>tests/core/</code></strong>: 독립 JVM 단위·코덱·루프백 SPICE·WebDAV·소크 테스트(<code>TestRunner</code>).</li></ul><h3 id="재현-가능한-zero-gradle-빌드">4.2 재현 가능한 Zero-Gradle 빌드<a class="plink" href="#재현-가능한-zero-gradle-빌드" aria-label="이 절의 주소" title="이 절의 주소">#</a></h3><p>JDK와 Android SDK CLI 도구(<code>aapt2</code>, <code>javac</code>, <code>d8</code>, <code>zipalign</code>, <code>apksigner</code>)만으로 빌드하며, 모든 zip 타임스탬프는 UTC(<code>TZ=UTC</code>)로 고정됩니다.</p><pre><code data-lang="sh"><strong>sh</strong><strong> scripts/test.sh                 </strong><em><span class="tok-c">#</span></em><em><span class="tok-c"> 순수 Java 단위·코덱·루프백·소크 테스트 450개 실행</span></em>
+<strong>sh</strong><strong> scripts/build.sh                </strong><em><span class="tok-c">#</span></em><em><span class="tok-c"> 2-pass javac, api-check (minSdk 9 / Android 2.3), 단일 dex 디버그 APK</span></em>
+<strong>sh</strong><strong> scripts/build.sh</strong><strong><span class="tok-x"> --</span></strong><strong>unsigned     </strong><em><span class="tok-c">#</span></em><em><span class="tok-c"> 재현성 검증용 미서명 결정적 APK 빌드</span></em></code></pre><p>릴리스 빌드는 JDK 21과 <code>RETESPICE_KEYSTORE</code>, <code>RETESPICE_KEY_ALIAS</code>, <code>RETESPICE_KEYSTORE_PASS</code> 환경 변수가 필요합니다.</p><pre><code data-lang="sh">JAVA_HOME<strong><span class="tok-x">=</span></strong><span class="tok-s">/path/to/jdk-21</span> <span class="tok-x">\</span>
+RETESPICE_KEYSTORE<strong><span class="tok-x">=</span></strong><span class="tok-s">/path/to/retespice.keystore</span> <span class="tok-x">\</span>
+RETESPICE_KEY_ALIAS<strong><span class="tok-x">=</span></strong><span class="tok-s">retespice</span> <span class="tok-x">\</span>
+RETESPICE_KEYSTORE_PASS<strong><span class="tok-x">=</span></strong><span class="tok-s">"</span><span class="tok-x">$</span><span class="tok-x">(</span><strong>cat</strong><strong> /path/to/pass</strong><span class="tok-x">)</span><span class="tok-s">"</span> <span class="tok-x">\</span>
+<strong>sh</strong><strong> scripts/build.sh</strong><strong><span class="tok-x"> --</span></strong><strong>release</strong></code></pre><h3 id="설정-파일-retespiceini">4.3 설정 파일 (<code>retespice.ini</code>)<a class="plink" href="#설정-파일-retespiceini" aria-label="이 절의 주소" title="이 절의 주소">#</a></h3><p>프로필과 전역 설정은 앱 내부 저장소의 <code>retespice.ini</code>에 저장됩니다. 저장 시 변경된 키만 제자리에서 수정하므로 주석, 빈 줄, 알 수 없는 키(RubraSpice에서 가져온 WireGuard 키 포함), 줄바꿈 형식이 그대로 보존됩니다. 이 파일에는 비밀번호와 인증 티켓이 들어가지 않습니다. 사용자가 저장하기로 한 암호는 백업에서 제외되는 별도 폴더에 암호화해 보관합니다.</p><pre><code data-lang="ini"><span class="tok-x">[</span>workstation<span class="tok-x">]</span>
+<strong><span class="tok-k">host</span></strong><span class="tok-x">=</span><span class="tok-s">spice.example.internal</span>
+<strong><span class="tok-k">port</span></strong><span class="tok-x">=</span><span class="tok-s">5900</span>
+<strong><span class="tok-k">tls</span></strong><span class="tok-x">=</span><span class="tok-s">1</span></code></pre><h3 id="라이선스">4.4 라이선스<a class="plink" href="#라이선스" aria-label="이 절의 주소" title="이 절의 주소">#</a></h3><p>ReteSpice는 <strong>MIT 라이선스</strong>로 배포됩니다. <a href="https://github.com/rubidus-api/retespice_apk/blob/main/LICENSE">LICENSE</a>를 참조하세요.</p>
+<div class="nav"><a href="guide-03-guest-audio-webdav.html">← 이전</a><span class="sp"></span><a href="index.html">목차로</a><span class="sp"></span><span></span></div>
+</div></main>
+<script type="application/json" id="doc-data">{"lang": "ko", "other": "../../en/manual/guide-04-architecture-and-build.html", "ver": "v0.2.4", "toc_full": "toc.html", "pdf": "https://rubidus-api.github.io/retespice_apk/download/retespice-manual-0.2.4-ko.pdf", "repo": "https://github.com/rubidus-api/retespice_apk", "home": "https://rubidus-api.github.io/", "repos": "https://github.com/rubidus-api?tab=repositories", "t_repo": "ReteSpice GitHub 저장소", "t_home": "rubidus-api.github.io - 전체 프로젝트", "t_repos": "github.com/rubidus-api - 전체 저장소", "links": [], "colors": true, "search_none": "찾은 항목이 없습니다"}</script><script src="/kit/v1/doc.js" onerror="var s=document.createElement('script');s.src='../../assets/kit/v1/doc.js';document.body.appendChild(s)"></script></body></html>
