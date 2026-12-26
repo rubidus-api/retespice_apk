@@ -205,6 +205,7 @@
     <string name="toast_clip_sent">Sent host clipboard to guest.</string>
     <string name="toast_clip_empty">Host clipboard is empty.</string>
     <string name="toast_clip_blocked">Clipboard mode blocks sending to guest.</string>
+    <string name="toast_no_file_picker">This device has no file picker.</string>
     <string name="toast_upload_legacy">File upload picker requires Android 4.4 (API 19+).</string>
     <string name="toast_upload_started_fmt">Uploading %1$s...</string>
     <string name="toast_upload_blocked">File transfer disabled or vdagent disconnected.</string>

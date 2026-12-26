@@ -1,4 +1,4 @@
-[한국어](README.ko.md) | **English** · [Pages](https://rubidus-api.github.io/retespice_apk/) · [Releases](https://github.com/rubidus-api/retespice_apk/releases) · [APK v0.2.1](https://github.com/rubidus-api/retespice_apk/releases/download/v0.2.1/retespice-0.2.1.apk) · [Manual](https://rubidus-api.github.io/retespice_apk/en/manual/) · [PDF(en)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.2.1/retespice-manual-0.2.1-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.2.1/retespice-manual-0.2.1-ko.pdf)
+[한국어](README.ko.md) | **English** · [Pages](https://rubidus-api.github.io/retespice_apk/) · [Releases](https://github.com/rubidus-api/retespice_apk/releases) · [APK v0.2.2](https://github.com/rubidus-api/retespice_apk/releases/download/v0.2.2/retespice-0.2.2.apk) · [Manual](https://rubidus-api.github.io/retespice_apk/en/manual/) · [PDF(en)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.2.2/retespice-manual-0.2.2-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.2.2/retespice-manual-0.2.2-ko.pdf)
 
 # ReteSpice
 
@@ -12,7 +12,7 @@ A lightweight, pure-Java SPICE client for Android under the MIT license, inspire
 
 ## Status
 
-ReteSpice `v0.2.1` does less work for each video frame, keeps the Wi-Fi radio awake while the guest screen is visible, and lets the server choose the image compression, which sends less data when you scroll. You can cancel a connection attempt, and an import asks before it changes saved connections or turns off TLS.
+ReteSpice `v0.2.2` does less work for each video frame, keeps the Wi-Fi radio awake while the guest screen is visible, and lets the server choose the image compression, which sends less data when you scroll. You can cancel a connection attempt, and an import asks before it changes saved connections or turns off TLS.
 
 ## Features
 
@@ -33,7 +33,7 @@ ReteSpice `v0.2.1` does less work for each video frame, keeps the Wi-Fi radio aw
 | Best-effort floor | API 9–15 (Android 2.3–4.0) | Core TLS, software codecs + `BitmapFactory`, `AudioTrack` PCM, `RGB_565` tier option |
 | Transitional | API 16–20 (Android 4.1–4.4) | Adds `MediaCodec` H.264/VP8, hover/stylus, `IMMERSIVE_STICKY`, SAF open document |
 | Primary minimum baseline | API 21–25 (Android 5.0–7.1) | Full baseline (`ARGB_8888`, Opus, `WindowInsets`) |
-| Modern & DeX | API 26–36 (Android 8.0–16, `targetSdk 28` / Android 9) | Pointer capture, cutouts, Samsung DeX guard margins & keep-alive hints |
+| Modern & DeX | API 26–36 (Android 8.0–16, `targetSdk 34` / Android 14) | Pointer capture, cutouts, Samsung DeX guard margins & keep-alive hints |
 
 ## Build & Test
 
@@ -43,7 +43,7 @@ Requires JDK and Android SDK command-line tools only (no Gradle, no AndroidX, no
 sh scripts/test.sh                 # Pure-Java unit, codec, loopback & soak tests
 sh scripts/build.sh                # Two-pass javac, api-check (minSdk 9 / Android 2.3), single-dex debug APK
 sh scripts/build.sh --unsigned     # Deterministic unsigned APK for reproducibility verification
-sh scripts/emulator.sh <avd-name> dist/retespice-0.2.1-debug.apk
+sh scripts/emulator.sh <avd-name> dist/retespice-0.2.2-debug.apk
 ```
 
 ## Guest Setup

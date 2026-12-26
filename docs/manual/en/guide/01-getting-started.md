@@ -9,11 +9,11 @@ ReteSpice is a standalone, MIT-licensed SPICE v2.2 client for Android written in
 | Best-effort floor | API 9–15 (Android 2.3–4.0) | Pure-Java TLS 1.3/1.2, software decoders + `BitmapFactory`, `AudioTrack` PCM, `RGB_565` tier option |
 | Transitional | API 16–20 (Android 4.1–4.4) | Adds `MediaCodec` H.264/VP8, hover/stylus events, `IMMERSIVE_STICKY`, and SAF document picker |
 | Primary minimum baseline | API 21–25 (Android 5.0–7.1) | Full baseline (`ARGB_8888`, Opus, `WindowInsets`) |
-| Modern & DeX | API 26–36 (Android 8.0–16, `targetSdk 28` / Android 9) | Pointer capture, display cutouts, Samsung DeX guard margins, and keep-alive hints |
+| Modern & DeX | API 26–36 (Android 8.0–16, `targetSdk 34` / Android 14) | Pointer capture, display cutouts, Samsung DeX guard margins, and keep-alive hints |
 
 ## Installing
 
-Download `retespice-0.2.1.apk` from the [GitHub Releases](https://github.com/rubidus-api/retespice_apk/releases) page, verify its checksum against `SHA256SUMS` if desired, and install it on your device. No separate libraries or services are required.
+Download `retespice-0.2.2.apk` from the [GitHub Releases](https://github.com/rubidus-api/retespice_apk/releases) page, verify its checksum against `SHA256SUMS` if desired, and install it on your device. No separate libraries or services are required.
 
 ## Connections Screen
 

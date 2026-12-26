@@ -23,6 +23,8 @@ VERSION=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' "$MANIFEST")
 [ -n "$MIN_SDK" ] || fail "cannot read minSdkVersion from the manifest"
 [ -n "$TARGET_SDK" ] || fail "cannot read targetSdkVersion from the manifest"
 [ -n "$VERSION" ] || fail "cannot read versionName from the manifest"
+grep -q "String VERSION = \"$VERSION\";" "$ROOT/src/core/java/org/retespice/core/Version.java" \
+    || fail "Version.java does not say $VERSION like the manifest"
 
 MODE=debug
 case "${1:-}" in

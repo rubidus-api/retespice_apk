@@ -2,11 +2,13 @@
 package org.retespice.apk;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
 import android.provider.OpenableColumns;
 import android.util.Log;
+import android.widget.Toast;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -19,11 +21,16 @@ public final class SafModern {
 
     private SafModern() {}
 
-    public static void launchOpenDocument(Activity activity, int requestCode, String mimeType) {
+    /** Shows noPicker on a device without a file picker, such as some TV boxes. */
+    public static void launchOpenDocument(Activity activity, int requestCode, String mimeType, String noPicker) {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType(mimeType == null ? "*/*" : mimeType);
-        activity.startActivityForResult(intent, requestCode);
+        try {
+            activity.startActivityForResult(intent, requestCode);
+        } catch (ActivityNotFoundException ex) {
+            Toast.makeText(activity, noPicker, Toast.LENGTH_LONG).show();
+        }
     }
 
     public static String queryDisplayName(Activity activity, Intent data) {

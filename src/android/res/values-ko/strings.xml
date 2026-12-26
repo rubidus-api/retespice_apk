@@ -205,6 +205,7 @@
     <string name="toast_clip_sent">클립보드를 게스트로 전송했습니다.</string>
     <string name="toast_clip_empty">기기 클립보드가 비어 있습니다.</string>
     <string name="toast_clip_blocked">현재 클립보드 정책으로 전송할 수 없습니다.</string>
+    <string name="toast_no_file_picker">이 기기에는 파일 선택 화면이 없습니다.</string>
     <string name="toast_upload_legacy">파일 업로드 선택기는 Android 4.4 (API 19+)가 필요합니다.</string>
     <string name="toast_upload_started_fmt">%1$s 업로드 시작...</string>
     <string name="toast_upload_blocked">파일 전송이 꺼져 있거나 vdagent가 미연결입니다.</string>

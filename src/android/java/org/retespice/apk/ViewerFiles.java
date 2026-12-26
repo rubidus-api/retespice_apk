@@ -132,7 +132,7 @@ final class ViewerFiles {
             return;
         }
         if (Build.VERSION.SDK_INT >= 19) {
-            SafModern.launchOpenDocument(act, REQ_UPLOAD_FILE, "*/*");
+            SafModern.launchOpenDocument(act, REQ_UPLOAD_FILE, "*/*", act.getString(R.string.toast_no_file_picker));
         } else {
             Toast.makeText(act, act.getString(R.string.toast_upload_legacy), Toast.LENGTH_SHORT).show();
         }

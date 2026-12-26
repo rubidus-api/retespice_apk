@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.retespice"
-    android:versionCode="19"
-    android:versionName="0.2.1"
+    android:versionCode="20"
+    android:versionName="0.2.2"
     android:installLocation="auto">
 
     <!-- Best-effort minSdk 9 floor (D2); raise promptly to 16 or 21 on real friction.
-         targetSdk 28 keeps Android 14-16 installable and preserves direct framework behavior. -->
+         targetSdk 34 (D22): no install warning up to Android 16, and no forced edge-to-edge (35). -->
     <uses-sdk
         android:minSdkVersion="9"
-        android:targetSdkVersion="28" />
+        android:targetSdkVersion="34" />
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -36,6 +36,7 @@
     <application
         android:allowBackup="true"
         android:fullBackupContent="@xml/backup"
+        android:dataExtractionRules="@xml/backup_rules"
         android:icon="@drawable/ic_launcher"
         android:label="@string/app_name"
         android:theme="@style/AppTheme"

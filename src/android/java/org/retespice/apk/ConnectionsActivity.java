@@ -649,7 +649,7 @@ public class ConnectionsActivity extends Activity {
         activeCaField = target;
         caPickerTargetWide = wide;
         if (Build.VERSION.SDK_INT >= 19) {
-            SafModern.launchOpenDocument(this, REQ_PICK_CA, "*/*");
+            SafModern.launchOpenDocument(this, REQ_PICK_CA, "*/*", getString(R.string.toast_no_file_picker));
         } else {
             toast(getString(R.string.toast_saf_legacy));
         }
@@ -666,7 +666,8 @@ public class ConnectionsActivity extends Activity {
             Button btnFile = UiTheme.makeButton(this, pal, getString(R.string.btn_pick_ini), 0);
             btnFile.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
-                    SafModern.launchOpenDocument(ConnectionsActivity.this, REQ_IMPORT_INI, "*/*");
+                    SafModern.launchOpenDocument(ConnectionsActivity.this, REQ_IMPORT_INI, "*/*",
+                            getString(R.string.toast_no_file_picker));
                 }
             });
             box.addView(btnFile, matchWrap(0, UiTheme.dp(this, 8)));

@@ -129,8 +129,14 @@ public final class TestRunner {
         }
     }
 
-    private static void testVersion() {
-        checkEq("Version.displayTitle", "ReteSpice 0.2.0", Version.displayTitle());
+    /** T081: the app names the version that Android installs. */
+    private static void testVersion() throws IOException {
+        String manifest = new String(java.nio.file.Files.readAllBytes(
+                java.nio.file.Paths.get("src/android/AndroidManifest.xml")), "UTF-8");
+        String key = "android:versionName=\"";
+        int from = manifest.indexOf(key) + key.length();
+        checkEq("Version.displayTitle", "ReteSpice " + manifest.substring(from, manifest.indexOf('"', from)),
+                Version.displayTitle());
     }
 
     private static void testThemeMode() {

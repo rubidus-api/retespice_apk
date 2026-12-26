@@ -6,6 +6,17 @@ This project follows Keep a Changelog.
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-26
+
+### Changed
+
+- The app is now made for Android 14 (`targetSdk 34`, before 28). Newer phones no longer have that reason to warn about an app for an older Android version. Old devices stay supported down to the same version as before.
+
+### Fixed
+
+- The app named itself 0.2.0 on its first screen although 0.2.1 was installed.
+- Choosing a file no longer ends the app on devices without a file picker.
+
 ## [0.2.1] - 2026-12-26
 
 ### Changed
