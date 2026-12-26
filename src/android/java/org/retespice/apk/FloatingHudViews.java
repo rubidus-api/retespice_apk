@@ -15,6 +15,8 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import java.util.ArrayList;
+
 import org.retespice.core.AppPalette;
 import org.retespice.core.TapThenDrag;
 import org.retespice.core.input.XtScancode;
@@ -449,66 +451,68 @@ final class FloatingHudViews {
     }
 
     /** Optional compact Quick Keys strip (Esc / Tab / Ctrl / Alt / Win / Arrows / Keyboard). */
-    static LinearLayout makeQuickKeysBar(
-            final Context ctx, final AppPalette pal,
-            final SpiceSession session, final Runnable onToggleKeyboard) {
-        LinearLayout bar = new LinearLayout(ctx);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        int p = UiTheme.dp(ctx, 4);
-        bar.setPadding(p, p, p, p);
-        UiTheme.setBg(bar, UiTheme.boxDrawable(ctx, withAlpha(pal.bg2, 235), pal.line, 1));
+    static final class QuickKeysBar extends LinearLayout {
+        private final AppPalette pal;
+        private final SpiceSession session;
+        private final ArrayList<Button> held = new ArrayList<Button>();
 
-        final boolean[] sticky = new boolean[3]; // ctrl, alt, win
-        addTapKey(ctx, bar, pal, "Esc", XtScancode.ESC, session);
-        addTapKey(ctx, bar, pal, "Tab", XtScancode.TAB, session);
-        addTapKey(ctx, bar, pal, "\uD55C/\uC601", XtScancode.RALT, session);
-        addStickyKey(ctx, bar, pal, "Ctrl", XtScancode.LCTRL, sticky, 0, session);
-        addStickyKey(ctx, bar, pal, "Alt", XtScancode.LALT, sticky, 1, session);
-        addStickyKey(ctx, bar, pal, "Win", XtScancode.LWIN, sticky, 2, session);
-        addTapKey(ctx, bar, pal, "\u2190", XtScancode.LEFT, session);
-        addTapKey(ctx, bar, pal, "\u2191", XtScancode.UP, session);
-        addTapKey(ctx, bar, pal, "\u2193", XtScancode.DOWN, session);
-        addTapKey(ctx, bar, pal, "\u2192", XtScancode.RIGHT, session);
+        QuickKeysBar(Context ctx, AppPalette pal, SpiceSession session, Runnable onToggleKeyboard) {
+            super(ctx);
+            this.pal = pal;
+            this.session = session;
+            setOrientation(LinearLayout.HORIZONTAL);
+            setGravity(Gravity.CENTER_VERTICAL);
+            int p = UiTheme.dp(ctx, 4);
+            setPadding(p, p, p, p);
+            UiTheme.setBg(this, UiTheme.boxDrawable(ctx, withAlpha(pal.bg2, 235), pal.line, 1));
 
-        Button kb = hudBtn(ctx, pal, "KB", 1, onToggleKeyboard);
-        bar.addView(kb);
-        return bar;
-    }
+            addTapKey("Esc", XtScancode.ESC);
+            addTapKey("Tab", XtScancode.TAB);
+            addTapKey("\uD55C/\uC601", XtScancode.RALT);
+            addStickyKey("Ctrl", XtScancode.LCTRL);
+            addStickyKey("Alt", XtScancode.LALT);
+            addStickyKey("Win", XtScancode.LWIN);
+            addTapKey("\u2190", XtScancode.LEFT);
+            addTapKey("\u2191", XtScancode.UP);
+            addTapKey("\u2193", XtScancode.DOWN);
+            addTapKey("\u2192", XtScancode.RIGHT);
+            addView(hudBtn(ctx, pal, "KB", 1, onToggleKeyboard));
+        }
 
-    private static void addTapKey(
-            Context ctx, LinearLayout bar, AppPalette pal, String label, final int xt,
-            final SpiceSession session) {
-        Button b = hudBtn(ctx, pal, label, 0, new Runnable() {
-            @Override public void run() {
-                if (session != null) session.sendKeyTap(xt);
-            }
-        });
-        bar.addView(b);
-        bar.addView(gap(ctx, 4));
-    }
+        /** The session has released every key; the buttons must not say otherwise. */
+        void showReleased() {
+            for (Button b : held) show(b, false);
+            held.clear();
+        }
 
-    private static void addStickyKey(
-            final Context ctx, LinearLayout bar, final AppPalette pal, String label,
-            final int xt, final boolean[] state, final int idx, final SpiceSession session) {
-        final Button b = UiTheme.makeButton(ctx, pal, label, 0);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        b.setPadding(UiTheme.dp(ctx, 8), 0, UiTheme.dp(ctx, 8), 0);
-        b.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                state[idx] = !state[idx];
-                if (session != null) session.sendKey(xt, state[idx]);
-                if (state[idx]) {
-                    b.setTextColor(pal.accentFg);
-                    UiTheme.setBg(b, UiTheme.boxDrawable(ctx, pal.accent, pal.accent, 1));
-                } else {
-                    b.setTextColor(pal.fg);
-                    UiTheme.setBg(b, UiTheme.boxDrawable(ctx, pal.bg, pal.lineStrong, 1));
+        private void show(Button b, boolean down) {
+            b.setTextColor(down ? pal.accentFg : pal.fg);
+            UiTheme.setBg(b, UiTheme.boxDrawable(getContext(), down ? pal.accent : pal.bg, down ? pal.accent : pal.lineStrong, 1));
+        }
+
+        private void addTapKey(String label, final int xt) {
+            add(hudBtn(getContext(), pal, label, 0, new Runnable() {
+                @Override public void run() { session.sendKeyTap(xt); }
+            }));
+        }
+
+        private void addStickyKey(String label, final int xt) {
+            final Button[] b = new Button[1];
+            b[0] = hudBtn(getContext(), pal, label, 0, new Runnable() {
+                @Override public void run() {
+                    boolean down = !held.remove(b[0]);
+                    if (down) held.add(b[0]);
+                    session.sendKey(xt, down);
+                    show(b[0], down);
                 }
-            }
-        });
-        bar.addView(b);
-        bar.addView(gap(ctx, 4));
+            });
+            add(b[0]);
+        }
+
+        private void add(Button b) {
+            addView(b);
+            addView(gap(getContext(), 4));
+        }
     }
 
     private static Button hudBtn(Context ctx, AppPalette pal, String text, int kind, final Runnable r) {

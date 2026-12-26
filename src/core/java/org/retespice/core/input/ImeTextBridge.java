@@ -81,10 +81,6 @@ public final class ImeTextBridge {
         else sink.sendNonAscii(tail);
     }
 
-    public String composingPreview() {
-        return composingSentLive ? "" : composing;
-    }
-
     public void onSetComposingText(CharSequence text) {
         String s = text == null ? "" : text.toString();
         if (s.length() == 0) {

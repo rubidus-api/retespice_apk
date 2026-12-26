@@ -4,7 +4,27 @@ All notable changes to this project will be documented in this file.
 
 This project follows Keep a Changelog.
 
-## [Unreleased]
+## [0.2.3] - 2026-12-26
+
+### Fixed
+
+- A click or a turn of the wheel right after moving the pointer acts at the new place, not at the old one.
+- Lifting one finger after a two-finger scroll no longer presses the left button or moves the pointer. In zoom mode the picture no longer jumps.
+- Closing the margin dialog with Cancel or Back ends its red preview and restores the margins. Before, Auto stopped following the screen.
+- Ctrl, Alt and Win of the quick keys no longer look pressed after the app has released them, and a held hardware Ctrl is not released early while text is being typed.
+- Settings are saved also when the settings section of the file has no entries yet. A file that starts with a byte order mark keeps its first connection.
+- Switching TLS on for a connection also changes the older `use_tls` entry, which could switch it off again.
+- An upload whose file cannot be read gives its place back and tells the guest.
+- A received file whose name starts with `.recv-` is kept. A file name with control characters no longer hides the whole shared folder.
+- When there is not enough memory for a video frame, that frame is left out instead of ending the session. When there is none for the guest screen, the app says so.
+- With several guest monitors the pointer is drawn in the right place on the second one, and there is a way back when that monitor goes away.
+- Turning a tablet keeps what was typed in the connection editor.
+- The clipboard and Auto resolution work also when the guest agent starts while the app is still connecting.
+
+### Security
+
+- A server can no longer keep the app busy with one drawing command that covers the screen thousands of times, or fill its memory with oversized agent messages.
+- Release builds no longer pass the signing password on the command line.
 
 ## [0.2.2] - 2026-12-26
 

@@ -377,19 +377,23 @@ public final class AgentChannel {
                     addLocked(chunks, null);
                 }
             } while (left > 0L);
-        } catch (IOException ex) {
-            boolean mine;
-            synchronized (lock) {
-                mine = !up.ended;
-                up.ended = true;
-                uploads.remove(Integer.valueOf(up.id));
-            }
-            if (mine) {
-                sendStatus(up.id, VdAgent.FILE_XFER_STATUS_CANCELLED);
-                notice("Upload failed (" + ex.getMessage() + "): " + up.name);
-            }
+        } catch (IOException | RuntimeException ex) { // a document provider throws SecurityException and others
+            uploadFailed(up, ex);
         }
         return true;
+    }
+
+    private void uploadFailed(Upload up, Exception ex) {
+        boolean mine;
+        synchronized (lock) {
+            mine = !up.ended;
+            up.ended = true;
+            uploads.remove(Integer.valueOf(up.id));
+        }
+        if (mine) {
+            sendStatus(up.id, VdAgent.FILE_XFER_STATUS_CANCELLED);
+            notice("Upload failed (" + ex.getMessage() + "): " + up.name);
+        }
     }
 
     private void handleUploadStatus(VdAgent.FileXferStatus st) {
@@ -491,7 +495,7 @@ public final class AgentChannel {
             forcedW = w;
             forcedH = h;
             forcedTries = 0;
-            forcedMs = System.currentTimeMillis();
+            forcedMs = System.nanoTime() / 1000000L;
         }
         return sendMonitors(w, h, true);
     }
@@ -511,8 +515,8 @@ public final class AgentChannel {
                 forcedH = fh;
                 forcedTries = 0;
             }
-            long now = System.currentTimeMillis();
-            if (forcedTries >= 3 || now - forcedMs < 2000L) return;
+            long now = System.nanoTime() / 1000000L;
+            if (forcedTries >= 3 || forcedMs != 0L && now - forcedMs < 2000L) return;
             forcedTries++;
             forcedMs = now;
         }
@@ -550,10 +554,6 @@ public final class AgentChannel {
             waiting.addLast(new Chunk(chunks.get(i), i == chunks.size() - 1 ? after : null));
         }
         lock.notifyAll();
-    }
-
-    int waitingChunks() {
-        synchronized (lock) { return waiting.size(); }
     }
 
     /** Runs until close(). Sends one part for every token the guest gives. */

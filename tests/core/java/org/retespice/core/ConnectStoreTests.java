@@ -94,6 +94,16 @@ final class ConnectStoreTests {
         c.checkEq("Connect: session id", 7777L, con.init.sessionId);
         con.close();
 
+        server.newsBeforeChannels = true;
+        con = new ServerConnector(request(server.port(), "pw"), log).connect();
+        c.checkEq("Connect: the agent that starts before the channels are listed is known", "1 9",
+                con.init.agentConnected + " " + con.init.agentTokens);
+        c.check("Connect: and so is a change of the mouse mode",
+                con.init.supportedMouseModes == SpiceProto.MOUSE_MODE_SERVER
+                        && con.init.currentMouseMode == SpiceProto.MOUSE_MODE_SERVER && !con.clientMouseRequested);
+        con.close();
+        server.newsBeforeChannels = false;
+
         String error = null;
         try {
             new ServerConnector(request(server.port(), "wrong"), log).connect();

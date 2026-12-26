@@ -20,6 +20,7 @@ import org.reteget.core.tls.X509Cert;
 import org.retespice.core.Leftovers;
 import org.retespice.core.Version;
 import org.retespice.core.config.AppStore;
+import org.retespice.core.config.GlobalSettings;
 import org.retespice.core.config.Profile;
 import org.retespice.core.diag.LogRing;
 import org.retespice.core.display.DisplayBudget;
@@ -124,6 +125,7 @@ final class ConnectTask implements Runnable {
     private final SpiceTls.CertBinding certs;
     private final ServerConnector.Request request = new ServerConnector.Request();
     private final ServerConnector connector;
+    private GlobalSettings settings;
 
     /* UI thread */
     private Host host;
@@ -148,6 +150,7 @@ final class ConnectTask implements Runnable {
     }
 
     void start() {
+        settings = app.store.settings.copy(); // the screen may change them meanwhile
         request.pin = p.useTls ? app.store.pin(p) : null;
         new Thread(this, "retespice-connect").start();
     }
@@ -228,8 +231,8 @@ final class ConnectTask implements Runnable {
     private File fillRequest() throws IOException {
         boolean canRecord = Build.VERSION.SDK_INT < 23 || PermissionModern.hasRecordAudio(app.context);
         File sharedDir = null;
-        if (app.store.settings.webdavEnabled) {
-            String dir = app.store.settings.webdavDir;
+        if (settings.webdavEnabled) {
+            String dir = settings.webdavDir;
             sharedDir = dir.length() > 0 ? new File(dir) : new File(app.context.getFilesDir(), "shared");
             if (!sharedDir.exists()) sharedDir.mkdirs();
         }
@@ -243,13 +246,13 @@ final class ConnectTask implements Runnable {
         r.password = password;
         r.anchors = p.useTls ? anchors() : null;
         r.certs = certs;
-        r.playback = app.store.settings.audioPlaybackEnabled;
+        r.playback = settings.audioPlaybackEnabled;
         r.opus = r.playback && Build.VERSION.SDK_INT >= 21 && OpusModern.probeOpusDecoder();
-        r.record = app.store.settings.audioRecordEnabled && canRecord;
+        r.record = settings.audioRecordEnabled && canRecord;
         r.webdav = sharedDir != null;
         r.videoDecoders = decoders;
-        r.streamReport = app.store.settings.streamReport;
-        r.compression = app.store.settings.preferredCompression;
+        r.streamReport = settings.streamReport;
+        r.compression = settings.preferredCompression;
         ActivityManager am = (ActivityManager) app.context.getSystemService(Context.ACTIVITY_SERVICE);
         r.budget = DisplayBudget.forHeapMb(am != null ? am.getMemoryClass() : 64);
         return sharedDir;

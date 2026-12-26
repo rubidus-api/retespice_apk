@@ -36,16 +36,6 @@ public final class PointerModern {
         if (Build.VERSION.SDK_INT >= 21) view.requestUnbufferedDispatch(down);
     }
 
-    public static float getVScroll(MotionEvent ev) {
-        if (ev == null || Build.VERSION.SDK_INT < 12) return 0f;
-        return ev.getAxisValue(MotionEvent.AXIS_VSCROLL);
-    }
-
-    public static float getHScroll(MotionEvent ev) {
-        if (ev == null || Build.VERSION.SDK_INT < 12) return 0f;
-        return ev.getAxisValue(MotionEvent.AXIS_HSCROLL);
-    }
-
     /** Hooks hover and wheel listeners (API 14+). */
     public static void installHoverAndGenericListeners(View view, final PointerCallbacks cb) {
         if (view == null || cb == null || Build.VERSION.SDK_INT < 14) return;
@@ -127,21 +117,6 @@ public final class PointerModern {
                 return true;
             }
         });
-    }
-
-    public static void requestCapture(View view) {
-        if (view != null && Build.VERSION.SDK_INT >= 26) {
-            view.setFocusable(true);
-            view.setFocusableInTouchMode(true);
-            view.requestFocus();
-            view.requestPointerCapture();
-        }
-    }
-
-    public static void releaseCapture(View view) {
-        if (view != null && Build.VERSION.SDK_INT >= 26 && view.hasPointerCapture()) {
-            view.releasePointerCapture();
-        }
     }
 
     public static boolean isDesktopOrExternalDisplay(Activity act) {

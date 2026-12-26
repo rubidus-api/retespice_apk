@@ -26,7 +26,7 @@ final class IncomingFile {
     IncomingFile(File dir, int id, String name, long size) {
         this.dir = dir;
         this.id = id;
-        this.name = name;
+        this.name = name.startsWith(TMP_PREFIX) ? "_" + name : name; // or it would be deleted as a leftover
         this.size = size;
     }
 

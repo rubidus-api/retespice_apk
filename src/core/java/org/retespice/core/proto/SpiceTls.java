@@ -250,27 +250,4 @@ public final class SpiceTls {
             throw e;
         }
     }
-
-    /**
-     * Tries TLS 1.3 first; retries TLS 1.2 ONLY when the server indicates it does not speak
-     * TLS 1.3 (TlsVersionException). Certificate/pin/signature failures are never downgraded.
-     */
-    public static TlsConnection connect(String host, int port, int timeoutMs, CertificatePolicy policy)
-            throws IOException {
-        if (host == null || host.trim().length() == 0) {
-            throw new IllegalArgumentException("host is required");
-        }
-        if (port < 1 || port > 65535) {
-            throw new IllegalArgumentException("invalid port: " + port);
-        }
-        if (policy == null) {
-            throw new IllegalArgumentException("CertificatePolicy is required");
-        }
-        String asciiHost = IDN.toASCII(host.trim()).toLowerCase(Locale.US);
-        try {
-            return Tls13Socket.connect(asciiHost, port, timeoutMs, policy);
-        } catch (TlsVersionException e) {
-            return Tls12Socket.connect(asciiHost, port, timeoutMs, policy);
-        }
-    }
 }

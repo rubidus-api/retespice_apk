@@ -175,11 +175,6 @@ public final class InputsState {
         ch.writeMsgBuffered(SpiceProto.MSGC_INPUTS_KEY_UP, encodeKeyUp(makeScancode));
     }
 
-    public static void sendKeyModifiers(SpiceChannel ch, int modifiers) throws IOException {
-        if (ch == null) return;
-        ch.writeMsg(SpiceProto.MSGC_INPUTS_KEY_MODIFIERS, encodeKeyModifiers(modifiers));
-    }
-
     public static void sendMouseMotion(SpiceChannel ch, int dx, int dy, int buttons) throws IOException {
         if (ch == null) return;
         ch.writeMsg(SpiceProto.MSGC_INPUTS_MOUSE_MOTION, encodeMouseMotion(dx, dy, buttons));

@@ -197,6 +197,13 @@ final class ViewerTouchController implements PointerCallbacks {
                     host.setZoomAndPan(host.zoom(), host.panX() + dx, host.panY() + dy);
                 }
                 return true;
+            case MotionEvent.ACTION_POINTER_UP: {
+                int rest = ev.getActionIndex() == 0 ? 1 : 0; // go on from the finger that stays
+                lastX = ev.getX(rest);
+                lastY = ev.getY(rest);
+                lastPinchDist = 0f;
+                return true;
+            }
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
                 lastPinchDist = 0f;
@@ -297,6 +304,7 @@ final class ViewerTouchController implements PointerCallbacks {
                     }
                     return true;
                 }
+                if (multiTouchSeen) return true; // the finger left over from a scroll does not drag
                 if (!movedPastSlop && dist(ev.getX() - downX, ev.getY() - downY) > TAP_SLOP_PX) {
                     movedPastSlop = true;
                     handler.removeCallbacks(longPressTask);
@@ -381,6 +389,7 @@ final class ViewerTouchController implements PointerCallbacks {
                     }
                     return true;
                 }
+                if (multiTouchSeen) return true; // the finger left over from a scroll does not move the cursor
                 float rdx = ev.getX() - lastX;
                 float rdy = ev.getY() - lastY;
                 lastX = ev.getX();

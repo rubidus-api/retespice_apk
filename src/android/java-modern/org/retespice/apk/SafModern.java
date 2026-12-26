@@ -3,6 +3,7 @@ package org.retespice.apk;
 
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
@@ -33,14 +34,14 @@ public final class SafModern {
         }
     }
 
-    public static String queryDisplayName(Activity activity, Intent data) {
-        if (activity == null || data == null || data.getData() == null) {
+    public static String queryDisplayName(Context context, Intent data) {
+        if (context == null || data == null || data.getData() == null) {
             return "upload.bin";
         }
         Uri uri = data.getData();
         Cursor c = null;
         try {
-            c = activity.getContentResolver().query(
+            c = context.getContentResolver().query(
                     uri, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null);
             if (c != null && c.moveToFirst()) {
                 int idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
@@ -64,11 +65,11 @@ public final class SafModern {
     }
 
     /** Size of the document, or -1 when its provider does not tell. */
-    public static long querySize(Activity activity, Intent data) {
-        if (activity == null || data == null || data.getData() == null) return -1L;
+    public static long querySize(Context context, Intent data) {
+        if (context == null || data == null || data.getData() == null) return -1L;
         Cursor c = null;
         try {
-            c = activity.getContentResolver().query(
+            c = context.getContentResolver().query(
                     data.getData(), new String[] { OpenableColumns.SIZE }, null, null, null);
             if (c != null && c.moveToFirst() && !c.isNull(0)) return c.getLong(0);
         } catch (RuntimeException ignored) {
@@ -79,17 +80,17 @@ public final class SafModern {
         return -1L;
     }
 
-    public static InputStream open(Activity activity, Intent data) throws IOException {
-        if (activity == null || data == null || data.getData() == null) {
+    public static InputStream open(Context context, Intent data) throws IOException {
+        if (context == null || data == null || data.getData() == null) {
             throw new IOException("No document selected.");
         }
-        InputStream in = activity.getContentResolver().openInputStream(data.getData());
+        InputStream in = context.getContentResolver().openInputStream(data.getData());
         if (in == null) throw new IOException("Cannot open selected document.");
         return in;
     }
 
-    public static byte[] readUriBytes(Activity activity, Intent data, int maxBytes) throws IOException {
-        InputStream in = open(activity, data);
+    public static byte[] readUriBytes(Context context, Intent data, int maxBytes) throws IOException {
+        InputStream in = open(context, data);
         try {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buf = new byte[8192];

@@ -2,7 +2,6 @@
 package org.retespice.core.config;
 
 import org.retespice.core.ThemeMode;
-import org.retespice.core.ViewportMath;
 
 /**
  * Global settings compatible with RubraSpice [settings] plus ReteSpice mobile/DeX options.
@@ -70,13 +69,6 @@ public final class GlobalSettings {
             floatingPos = o.floatingPos;
             panX = o.panX;
             panY = o.panY;
-        }
-
-        public ViewportMath.BarGuardConfig toBarGuardConfig() {
-            return new ViewportMath.BarGuardConfig(
-                    autoInsets,
-                    immersive,
-                    new ViewportMath.Insets(guardLeft, guardTop, guardRight, guardBottom));
         }
     }
 

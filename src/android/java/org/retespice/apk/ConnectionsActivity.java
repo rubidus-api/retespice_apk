@@ -32,10 +32,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-import org.reteget.core.tls.X509Cert;
 import org.retespice.core.AtomicFiles;
 import org.retespice.core.AppPalette;
-import org.retespice.core.ThemeMode;
 import org.retespice.core.Version;
 import org.retespice.core.config.AppStore;
 import org.retespice.core.config.ConfigStore;
@@ -60,7 +58,7 @@ public class ConnectionsActivity extends Activity {
     private static final Charset UTF8 = Charset.forName("UTF-8");
     private static final int REQ_PICK_CA = 1001;
     private static final int REQ_IMPORT_INI = 1002;
-    private static final int REQ_PERM_RECORD_AUDIO = 2001;
+    static final int REQ_PERM_RECORD_AUDIO = 2001;
 
     /* One per process, see ConnectTask.App. */
     private ConnectTask.App app;
@@ -81,6 +79,9 @@ public class ConnectionsActivity extends Activity {
     private EditText wideEdtCa;
     private CheckBox wideChkTls;
     private String wideDraftWg = "";
+    /** The connection the fields of the wide editor were filled from. */
+    private String wideDraftOf;
+    private boolean gone;
 
     private AppPalette pal;
     private boolean caPickerTargetWide;
@@ -110,7 +111,7 @@ public class ConnectionsActivity extends Activity {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        buildUi();
+        rebuildKeepingDraft();
     }
 
     @Override
@@ -132,6 +133,7 @@ public class ConnectionsActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        gone = true;
         endAttempt();
         if (connectDialog != null) connectDialog.dismiss();
         super.onDestroy();
@@ -294,6 +296,7 @@ public class ConnectionsActivity extends Activity {
 
         Profile sel = findProfile(selectedName);
         wideDraftWg = sel == null ? "" : sel.wgConfSealed;
+        wideDraftOf = selectedName;
 
         wideEdtName = UiTheme.makeEdit(this, pal, getString(R.string.hint_name), sel == null ? "" : sel.name);
         wideEdtHost = UiTheme.makeEdit(this, pal, getString(R.string.hint_host), sel == null ? "" : sel.host);
@@ -560,6 +563,7 @@ public class ConnectionsActivity extends Activity {
             return false;
         }
         selectedName = np.name;
+        wideEdtName = null; // saved, no draft any more
         boolean renamed = edited != null && !edited.name.equals(np.name);
         boolean saved = saveEditedProfiles(renamed ? edited : null, renamed ? np : null);
         buildUi();
@@ -598,7 +602,8 @@ public class ConnectionsActivity extends Activity {
 
     /** Rebuilds the screen without losing unsaved text in the wide-layout editor. */
     private void rebuildKeepingDraft() {
-        if (!isWideLayout() || wideEdtName == null) {
+        boolean same = wideDraftOf == null ? selectedName == null : wideDraftOf.equals(selectedName);
+        if (!isWideLayout() || wideEdtName == null || !same) {
             buildUi();
             return;
         }
@@ -787,34 +792,58 @@ public class ConnectionsActivity extends Activity {
     }
 
     @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+    protected void onActivityResult(int requestCode, int resultCode, final Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (resultCode != RESULT_OK || data == null || Build.VERSION.SDK_INT < 19) return;
-        try {
-            if (requestCode == REQ_PICK_CA) {
-                byte[] pem = SafModern.readUriBytes(this, data, ConnectTask.MAX_PEM_BYTES);
-                List<X509Cert> parsed = PemCerts.parsePemCertificates(pem);
-                if (parsed.isEmpty()) {
+        if (requestCode != REQ_PICK_CA && requestCode != REQ_IMPORT_INI) return;
+        final boolean ca = requestCode == REQ_PICK_CA;
+        // A document may have to come from the network first.
+        new Thread("retespice-document") {
+            @Override public void run() {
+                Runnable result;
+                try {
+                    byte[] raw = SafModern.readUriBytes(app.context, data,
+                            ca ? ConnectTask.MAX_PEM_BYTES : ConfigStore.MAX_FILE_BYTES);
+                    result = ca ? keepCa(raw) : importOf(new String(raw, UTF8));
+                } catch (final Exception e) {
+                    result = new Runnable() {
+                        @Override public void run() { toast(getString(R.string.toast_file_read_error_fmt, e.getMessage())); }
+                    };
+                }
+                final Runnable shown = result;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() { if (!isFinishing() && !gone) shown.run(); }
+                });
+            }
+        }.start();
+    }
+
+    private Runnable importOf(final String text) {
+        return new Runnable() {
+            @Override public void run() { importIniText(text); }
+        };
+    }
+
+    /** Not on the UI thread; the result is for it. */
+    private Runnable keepCa(byte[] pem) throws Exception {
+        final int count = PemCerts.parsePemCertificates(pem).size();
+        final File dst = new File(new File(getFilesDir(), "ca"), "ca-" + System.currentTimeMillis() + ".pem");
+        if (count > 0) {
+            dst.getParentFile().mkdirs();
+            AtomicFiles.write(dst, pem, true);
+        }
+        return new Runnable() {
+            @Override public void run() {
+                if (count == 0) {
                     toast(getString(R.string.toast_invalid_pem));
                     return;
                 }
-                File caDir = new File(getFilesDir(), "ca");
-                if (!caDir.exists()) caDir.mkdirs();
-                File dst = new File(caDir, "ca-" + System.currentTimeMillis() + ".pem");
-                AtomicFiles.write(dst, pem, true);
-                if (activeCaField != null) {
-                    activeCaField.setText(dst.getAbsolutePath());
-                } else if (caPickerTargetWide && wideEdtCa != null) {
-                    wideEdtCa.setText(dst.getAbsolutePath());
-                }
-                toast(getString(R.string.toast_ca_saved_fmt, parsed.size()));
-            } else if (requestCode == REQ_IMPORT_INI) {
-                byte[] raw = SafModern.readUriBytes(this, data, ConfigStore.MAX_FILE_BYTES);
-                importIniText(new String(raw, UTF8));
+                // The wide editor may have been built again since.
+                EditText field = caPickerTargetWide && wideEdtCa != null ? wideEdtCa : activeCaField;
+                if (field != null) field.setText(dst.getAbsolutePath());
+                toast(getString(R.string.toast_ca_saved_fmt, count));
             }
-        } catch (Exception e) {
-            toast(getString(R.string.toast_file_read_error_fmt, e.getMessage()));
-        }
+        };
     }
 
     /* D5: Warn about unsupported WireGuard tunnel, ignore it, preserve INI keys untouched. */
@@ -1261,213 +1290,12 @@ public class ConnectionsActivity extends Activity {
     }
 
     private void showSettingsDialog() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackgroundColor(pal.bg);
-        int p = UiTheme.dp(this, 12);
-        box.setPadding(p, p, p, p);
-
-        final CheckBox chkAuto = new CheckBox(this);
-        chkAuto.setText(R.string.chk_dex_auto_insets);
-        chkAuto.setTextColor(pal.fg);
-        chkAuto.setChecked(settings.dexExternal.autoInsets);
-        final CheckBox chkImm = new CheckBox(this);
-        chkImm.setText(R.string.chk_dex_immersive);
-        chkImm.setTextColor(pal.fg);
-        chkImm.setChecked(settings.dexExternal.immersive);
-        final EditText edtTop = UiTheme.makeEdit(this, pal, "40", String.valueOf(settings.dexExternal.guardTop));
-        final EditText edtBot = UiTheme.makeEdit(this, pal, "52", String.valueOf(settings.dexExternal.guardBottom));
-        edtTop.setInputType(InputType.TYPE_CLASS_NUMBER);
-        edtBot.setInputType(InputType.TYPE_CLASS_NUMBER);
-
-        final CheckBox chkForceRes = new CheckBox(this);
-        chkForceRes.setText(R.string.chk_force_resolution);
-        chkForceRes.setTextColor(pal.fg);
-        chkForceRes.setChecked(settings.forceResolution);
-        final EditText edtForceW = UiTheme.makeEdit(this, pal, "1920", String.valueOf(settings.forcedWidth));
-        final EditText edtForceH = UiTheme.makeEdit(this, pal, "1080", String.valueOf(settings.forcedHeight));
-        edtForceW.setInputType(InputType.TYPE_CLASS_NUMBER);
-        edtForceH.setInputType(InputType.TYPE_CLASS_NUMBER);
-        LinearLayout resRow = new LinearLayout(this);
-        resRow.setOrientation(LinearLayout.HORIZONTAL);
-        resRow.setGravity(Gravity.CENTER_VERTICAL);
-        resRow.addView(edtForceW, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        resRow.addView(UiTheme.makeLabel(this, pal, " \u00D7 ", false, 14, true),
-                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        resRow.addView(edtForceH, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        final CheckBox chkTlsDef = new CheckBox(this);
-        chkTlsDef.setText(R.string.chk_default_tls);
-        chkTlsDef.setTextColor(pal.fg);
-        chkTlsDef.setChecked(settings.defaultTls);
-
-        final CheckBox chkCrosshair = new CheckBox(this);
-        chkCrosshair.setText(R.string.chk_local_crosshair_cursor);
-        chkCrosshair.setTextColor(pal.fg);
-        chkCrosshair.setChecked(settings.localCrosshairCursor);
-
-        final CheckBox chkStreamReport = new CheckBox(this);
-        chkStreamReport.setText(R.string.chk_stream_report);
-        chkStreamReport.setTextColor(pal.fg);
-        chkStreamReport.setChecked(settings.streamReport);
-
-        final ThemeMode[] chosenTheme = new ThemeMode[] { settings.themeMode };
-        final Button btnTheme = UiTheme.makeButton(this, pal, getString(R.string.btn_theme_fmt, chosenTheme[0].key()), 0);
-        btnTheme.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                if (chosenTheme[0] == ThemeMode.SYSTEM) chosenTheme[0] = ThemeMode.LIGHT;
-                else if (chosenTheme[0] == ThemeMode.LIGHT) chosenTheme[0] = ThemeMode.DARK;
-                else chosenTheme[0] = ThemeMode.SYSTEM;
-                btnTheme.setText(getString(R.string.btn_theme_fmt, chosenTheme[0].key()));
+        SettingsDialog.show(this, pal, settings, new Runnable() {
+            @Override public void run() {
+                saveConfig();
+                buildUi();
             }
         });
-
-        final CheckBox chkAudioPb = new CheckBox(this);
-        chkAudioPb.setText(R.string.chk_audio_playback);
-        chkAudioPb.setTextColor(pal.fg);
-        chkAudioPb.setChecked(settings.audioPlaybackEnabled);
-        final CheckBox chkAudioRec = new CheckBox(this);
-        chkAudioRec.setText(R.string.chk_audio_record);
-        chkAudioRec.setTextColor(pal.fg);
-        chkAudioRec.setChecked(settings.audioRecordEnabled);
-        chkAudioRec.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                if (chkAudioRec.isChecked() && Build.VERSION.SDK_INT >= 23
-                        && !PermissionModern.hasRecordAudio(ConnectionsActivity.this)) {
-                    PermissionModern.requestRecordAudio(ConnectionsActivity.this, REQ_PERM_RECORD_AUDIO);
-                }
-            }
-        });
-        final CheckBox chkWebDav = new CheckBox(this);
-        chkWebDav.setText(R.string.chk_webdav_enabled);
-        chkWebDav.setTextColor(pal.fg);
-        chkWebDav.setChecked(settings.webdavEnabled);
-        final CheckBox chkWebDavRo = new CheckBox(this);
-        chkWebDavRo.setText(R.string.chk_webdav_readonly);
-        chkWebDavRo.setTextColor(pal.fg);
-        chkWebDavRo.setChecked(settings.webdavReadonly);
-        final EditText edtWebDavDir = UiTheme.makeEdit(
-                this, pal, getString(R.string.hint_webdav_dir),
-                settings.webdavDir == null ? "" : settings.webdavDir);
-
-        final String[] compChoices = new String[] { "auto_glz", "auto_lz", "lz4", "quic", "glz", "lz", "off" };
-        final int[] compIdx = new int[] { 0 };
-        for (int i = 0; i < compChoices.length; i++) {
-            if (compChoices[i].equals(settings.preferredCompression)) {
-                compIdx[0] = i;
-                break;
-            }
-        }
-        final Button btnComp = UiTheme.makeButton(
-                this, pal, getString(R.string.btn_pref_comp_fmt, compChoices[compIdx[0]]), 0);
-        btnComp.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                compIdx[0] = (compIdx[0] + 1) % compChoices.length;
-                btnComp.setText(getString(R.string.btn_pref_comp_fmt, compChoices[compIdx[0]]));
-            }
-        });
-
-        final String[] kbChoices = new String[] { "auto", "direct" };
-        final int[] kbIdx = new int[] { "direct".equals(settings.keyboardMode) ? 1 : 0 };
-        final Button btnKbMode = UiTheme.makeButton(
-                this, pal, getString(R.string.btn_kb_mode_fmt, kbChoices[kbIdx[0]]), 0);
-        btnKbMode.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                kbIdx[0] = (kbIdx[0] + 1) % kbChoices.length;
-                btnKbMode.setText(getString(R.string.btn_kb_mode_fmt, kbChoices[kbIdx[0]]));
-            }
-        });
-
-        final CheckBox chkFileXfer = new CheckBox(this);
-        chkFileXfer.setText(R.string.chk_file_xfer_enabled);
-        chkFileXfer.setTextColor(pal.fg);
-        chkFileXfer.setChecked(settings.fileXferEnabled);
-
-        final String[] dlChoices = new String[] { "ask", "auto", "off" };
-        final int[] dlIdx = new int[] { 0 };
-        for (int i = 0; i < dlChoices.length; i++) {
-            if (dlChoices[i].equals(settings.downloadPolicy)) {
-                dlIdx[0] = i;
-                break;
-            }
-        }
-        final Button btnDlPolicy = UiTheme.makeButton(
-                this, pal, getString(R.string.btn_dl_policy_fmt, dlChoices[dlIdx[0]]), 0);
-        btnDlPolicy.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                dlIdx[0] = (dlIdx[0] + 1) % dlChoices.length;
-                btnDlPolicy.setText(getString(R.string.btn_dl_policy_fmt, dlChoices[dlIdx[0]]));
-            }
-        });
-
-        box.addView(btnTheme, matchWrap(0, UiTheme.dp(this, 6)));
-        box.addView(btnComp, matchWrap(0, UiTheme.dp(this, 6)));
-        box.addView(btnKbMode, matchWrap(0, UiTheme.dp(this, 6)));
-        box.addView(chkTlsDef, matchWrap(0, UiTheme.dp(this, 4)));
-        box.addView(chkCrosshair, matchWrap(0, UiTheme.dp(this, 4)));
-        box.addView(chkStreamReport, matchWrap(0, UiTheme.dp(this, 4)));
-        box.addView(chkFileXfer, matchWrap(0, UiTheme.dp(this, 4)));
-        box.addView(btnDlPolicy, matchWrap(0, UiTheme.dp(this, 8)));
-        box.addView(UiTheme.makeLabel(this, pal, getString(R.string.guest_resolution_heading), false, 14, true),
-                matchWrap(0, UiTheme.dp(this, 4)));
-        box.addView(chkForceRes, matchWrap(0, UiTheme.dp(this, 4)));
-        box.addView(UiTheme.makeLabel(this, pal,
-                getString(R.string.label_res_width) + " \u00D7 " + getString(R.string.label_res_height),
-                true, 12, false));
-        box.addView(resRow, matchWrap(0, UiTheme.dp(this, 8)));
-        box.addView(UiTheme.makeLabel(this, pal, getString(R.string.dex_margins_heading), false, 14, true),
-                matchWrap(0, UiTheme.dp(this, 4)));
-        box.addView(chkAuto, matchWrap(0, UiTheme.dp(this, 2)));
-        box.addView(chkImm, matchWrap(0, UiTheme.dp(this, 4)));
-        box.addView(UiTheme.makeLabel(this, pal, getString(R.string.label_guard_top), true, 12, false));
-        box.addView(edtTop, matchWrap(0, UiTheme.dp(this, 4)));
-        box.addView(UiTheme.makeLabel(this, pal, getString(R.string.label_guard_bottom), true, 12, false));
-        box.addView(edtBot, matchWrap(0, UiTheme.dp(this, 8)));
-        box.addView(UiTheme.makeLabel(this, pal, getString(R.string.audio_webdav_heading), false, 14, true),
-                matchWrap(0, UiTheme.dp(this, 4)));
-        box.addView(chkAudioPb, matchWrap(0, UiTheme.dp(this, 2)));
-        box.addView(chkAudioRec, matchWrap(0, UiTheme.dp(this, 2)));
-        box.addView(chkWebDav, matchWrap(0, UiTheme.dp(this, 2)));
-        box.addView(chkWebDavRo, matchWrap(0, UiTheme.dp(this, 4)));
-        box.addView(UiTheme.makeLabel(this, pal, getString(R.string.label_webdav_dir), true, 12, false));
-        box.addView(edtWebDavDir, matchWrap(0, 0));
-
-        ScrollView sv = new ScrollView(this);
-        sv.setBackgroundColor(pal.bg);
-        sv.addView(box);
-
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.dlg_settings_title)
-                .setView(sv)
-                .setNegativeButton(R.string.btn_cancel, null)
-                .setPositiveButton(R.string.btn_save, new DialogInterface.OnClickListener() {
-                    @Override public void onClick(DialogInterface d, int w) {
-                        settings.themeMode = chosenTheme[0];
-                        settings.preferredCompression = compChoices[compIdx[0]];
-                        settings.keyboardMode = kbChoices[kbIdx[0]];
-                        settings.defaultTls = chkTlsDef.isChecked();
-                        settings.localCrosshairCursor = chkCrosshair.isChecked();
-                        settings.streamReport = chkStreamReport.isChecked();
-                        settings.fileXferEnabled = chkFileXfer.isChecked();
-                        settings.downloadPolicy = dlChoices[dlIdx[0]];
-                        settings.audioPlaybackEnabled = chkAudioPb.isChecked();
-                        settings.audioRecordEnabled = chkAudioRec.isChecked();
-                        settings.webdavEnabled = chkWebDav.isChecked();
-                        settings.webdavReadonly = chkWebDavRo.isChecked();
-                        settings.webdavDir = edtWebDavDir.getText().toString().trim();
-                        settings.forceResolution = chkForceRes.isChecked();
-                        settings.forcedWidth = parseIntSafe(edtForceW.getText().toString(), settings.forcedWidth);
-                        settings.forcedHeight = parseIntSafe(edtForceH.getText().toString(), settings.forcedHeight);
-                        settings.dexExternal.autoInsets = chkAuto.isChecked();
-                        settings.dexExternal.immersive = chkImm.isChecked();
-                        settings.dexExternal.guardTop = parseIntSafe(edtTop.getText().toString(), 40);
-                        settings.dexExternal.guardBottom = parseIntSafe(edtBot.getText().toString(), 52);
-                        settings.normalize();
-                        saveConfig();
-                        buildUi();
-                    }
-                })
-                .show();
     }
 
     /** Invoked by Android 6.0+ (API 23+); no @Override/super since floor compiles vs android-19. */
@@ -1524,7 +1352,7 @@ public class ConnectionsActivity extends Activity {
         return null;
     }
 
-    private LinearLayout.LayoutParams matchWrap(int top, int bottom) {
+    static LinearLayout.LayoutParams matchWrap(int top, int bottom) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = top;
@@ -1541,10 +1369,6 @@ public class ConnectionsActivity extends Activity {
 
     private void toast(String msg) {
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
-    }
-
-    private static int parseIntSafe(String s, int def) {
-        try { return Integer.parseInt(s.trim()); } catch (Exception e) { return def; }
     }
 
     private static void dismissQuietly(ProgressDialog pd) {

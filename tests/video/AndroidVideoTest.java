@@ -20,6 +20,7 @@ import org.retespice.core.diag.LogRing;
 import org.retespice.core.display.DisplayBudget;
 import org.retespice.core.display.DisplayState;
 import org.retespice.core.proto.SpiceProto;
+import org.retespice.core.video.VideoMemory;
 import org.retespice.core.video.VideoQueue;
 
 /** Run in an isolated emulator process without installing an app or opening a network session. */
@@ -96,11 +97,43 @@ public final class AndroidVideoTest {
             check(held.isRecycled(), "last reader releases");
             check(session.video.memory.used() == 0, "no retained overlay reservations");
         }
+        checkLittleMemory(start, queue, job, jpeg);
         if (benchmark) {
             benchmark(1280, 720);
             benchmark(1920, 1080);
         }
         System.out.println("AndroidVideoTest PASS (100 sessions)");
+    }
+
+    /** Frames that do not fit are dropped, the session goes on: T088. Room for 0 to 3 frames. */
+    private static void checkLittleMemory(Method start, Field queue, DisplayState.StreamJob job, byte[] jpeg)
+            throws Exception {
+        Field memory = VideoPipeline.class.getDeclaredField("memory");
+        memory.setAccessible(true);
+        for (int frames = 0; frames <= 3; frames++) {
+            SpiceSession session = session(8, null);
+            VideoMemory little = new VideoMemory(4096L * frames);
+            memory.set(session.video, little);
+            VideoQueue q = (VideoQueue) queue.get(session.video);
+            Thread worker = (Thread) start.invoke(session.video, true);
+            long last = -1L;
+            int shown = 0;
+            for (int j = 0; j < 30; j++) {
+                q.put(job, jpeg);
+                q.awaitIdle();
+                VideoPipeline.Overlay o = session.video.acquireOverlay();
+                if (o != null) {
+                    if (o.sequence != last) shown++;
+                    last = o.sequence;
+                }
+                session.video.releaseOverlay();
+            }
+            check(worker.isAlive() && session.disconnectReason() == null, "session goes on with room for " + frames);
+            check(shown == (frames < 2 ? frames : 30), "room for " + frames + " frames shows " + shown + " of 30");
+            session.close();
+            worker.join(3000);
+            check(!worker.isAlive() && little.used() == 0, "all room is given back, " + little.used());
+        }
     }
 
     // A microbenchmark of two decode/upload paths, excluding network and display refresh.

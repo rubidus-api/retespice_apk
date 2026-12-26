@@ -134,11 +134,11 @@ else
     SUFFIX="-debug"
     if [ ! -f "$KEYSTORE" ]; then
         echo "==> creating local development key (build/dev.keystore, not for release)"
-        "$KEYTOOL" -genkeypair -v \
+        RETESPICE_SIGN_PASS="$STOREPASS" "$KEYTOOL" -genkeypair -v \
             -keystore "$KEYSTORE" \
             -alias "$KEY_ALIAS" \
             -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass "$STOREPASS" -keypass "$STOREPASS" \
+            -storepass:env RETESPICE_SIGN_PASS -keypass:env RETESPICE_SIGN_PASS \
             -dname "CN=ReteSpice development, OU=dev, O=ReteSpice, C=US" >/dev/null 2>&1
     fi
 fi
@@ -146,11 +146,12 @@ fi
 APK="$ROOT/dist/retespice-$VERSION$SUFFIX.apk"
 
 echo "==> apksigner (v1 + v2 + v3, alignment preserved)"
-"$APKSIGNER" sign \
+# In the environment: every user of the computer can read the arguments of a process.
+RETESPICE_SIGN_PASS="$STOREPASS" "$APKSIGNER" sign \
     --ks "$KEYSTORE" \
     --ks-key-alias "$KEY_ALIAS" \
-    --ks-pass "pass:$STOREPASS" \
-    --key-pass "pass:$STOREPASS" \
+    --ks-pass env:RETESPICE_SIGN_PASS \
+    --key-pass env:RETESPICE_SIGN_PASS \
     --min-sdk-version "$MIN_SDK" \
     --v1-signing-enabled true \
     --v2-signing-enabled true \

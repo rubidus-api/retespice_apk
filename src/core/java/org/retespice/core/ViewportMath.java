@@ -45,10 +45,6 @@ public final class ViewportMath {
             this.immersive = immersive;
             this.extraGuard = extraGuard == null ? Insets.ZERO : extraGuard;
         }
-
-        public static BarGuardConfig dexDefault(int topPx, int bottomPx) {
-            return new BarGuardConfig(true, true, new Insets(0, topPx, 0, bottomPx));
-        }
     }
 
     public static final class RectI {

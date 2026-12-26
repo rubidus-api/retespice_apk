@@ -2,7 +2,9 @@
 package org.retespice.core.input;
 
 import java.io.IOException;
+import java.util.HashSet;
 import java.util.LinkedList;
+import java.util.Set;
 
 import org.retespice.core.diag.LogRing;
 import org.retespice.core.proto.SpiceChannel;
@@ -50,7 +52,8 @@ public final class InputSender implements Runnable {
     private final LinkedList<Entry> queue = new LinkedList<Entry>();
     private final InputsState.MotionCoalescer moves = new InputsState.MotionCoalescer();
     private final InputsState state = new InputsState();
-    private long lastMoveMs;
+    private final Set<Integer> pressed = new HashSet<Integer>();
+    private long lastMoveNanos;
     private volatile int activeButtons;
     private volatile boolean closed;
     private volatile boolean lost;
@@ -66,6 +69,11 @@ public final class InputSender implements Runnable {
 
     /** Buttons as the UI pressed them, before they are sent. */
     public int activeButtons() { return activeButtons; }
+
+    /** A key as the UI pressed it, before it is sent. */
+    public boolean isPressed(int make) {
+        synchronized (lock) { return pressed.contains(Integer.valueOf(make)); }
+    }
 
     int queued() {
         synchronized (lock) { return queue.size(); }
@@ -110,12 +118,9 @@ public final class InputSender implements Runnable {
             if (ignored()) return;
             int bit = InputTracker.buttonToMask(button);
             activeButtons = down ? (activeButtons | bit) : (activeButtons & ~bit);
-            // The guest must be at this place when the button changes.
-            final int[] at = new int[3];
-            final boolean moved = moves.takePosition(at);
+            queueMovesLocked();
             addLocked(new Entry(new Command() {
                 @Override public void send(SpiceChannel ch) throws IOException {
-                    if (moved) sendPosition(at);
                     tracker.onMouseButton(button, down);
                     int mask = tracker.buttonsMask();
                     if (down) InputsState.sendMousePress(ch, button, mask);
@@ -128,13 +133,30 @@ public final class InputSender implements Runnable {
     public void wheel(int steps) {
         synchronized (lock) {
             if (steps == 0 || ignored()) return;
+            boolean full = queue.size() >= SOFT_LIMIT;
             Entry last = queue.isEmpty() ? null : queue.getLast();
-            if (last != null && last.cmd == null && (last.wheel > 0) == (steps > 0)) {
+            if (last != null && last.cmd == null && (last.wheel > 0) == (steps > 0) && (full || !moves.hasPending())) {
                 last.wheel = clampWheel(last.wheel + steps);
-            } else if (queue.size() < SOFT_LIMIT) {
+            } else if (!full) {
+                queueMovesLocked();
                 addLocked(new Entry(null, clampWheel(steps)));
             }
         }
+    }
+
+    /** Buttons and the wheel act where the pointer is, so what moved it before them goes first. */
+    private void queueMovesLocked() {
+        final int[] at = new int[3];
+        final int[] by = new int[2];
+        final boolean position = moves.takePosition(at);
+        final boolean motion = moves.takeMotion(by);
+        if (!position && !motion) return;
+        addLocked(new Entry(new Command() {
+            @Override public void send(SpiceChannel ch) throws IOException {
+                if (position) sendPosition(at);
+                if (motion) sendMotion(by);
+            }
+        }, 0));
     }
 
     private static int clampWheel(int steps) {
@@ -143,19 +165,25 @@ public final class InputSender implements Runnable {
 
     public void key(final int make, final boolean down) {
         if (make == 0) return;
-        enqueue(new Command() {
-            @Override public void send(SpiceChannel ch) throws IOException {
-                tracker.onKey(make, down);
-                if (down) InputsState.sendKeyDown(ch, make);
-                else InputsState.sendKeyUp(ch, make);
-            }
-        });
+        synchronized (lock) {
+            if (ignored()) return;
+            addLocked(new Entry(new Command() {
+                @Override public void send(SpiceChannel ch) throws IOException {
+                    tracker.onKey(make, down);
+                    if (down) InputsState.sendKeyDown(ch, make);
+                    else InputsState.sendKeyUp(ch, make);
+                }
+            }, 0));
+            if (down) pressed.add(Integer.valueOf(make)); // after addLocked(), which may release all
+            else pressed.remove(Integer.valueOf(make));
+        }
     }
 
     public void releaseAll() {
         synchronized (lock) {
             if (ignored()) return;
             activeButtons = 0;
+            pressed.clear();
             addLocked(releaseEntry());
         }
     }
@@ -175,6 +203,7 @@ public final class InputSender implements Runnable {
         if (queue.size() >= HARD_LIMIT) {
             queue.clear();
             activeButtons = 0;
+            pressed.clear();
             queue.addLast(releaseEntry());
             log.append("[Inputs] The server does not read; waiting input dropped, keys released");
         }
@@ -242,7 +271,7 @@ public final class InputSender implements Runnable {
                         if (!moves.hasPending()) {
                             lock.wait();
                         } else if (state.motionsInFlight < InputsState.MOTION_ACK_LIMIT
-                                || System.currentTimeMillis() - lastMoveMs > MOTION_ACK_WAIT_MS) {
+                                || System.nanoTime() - lastMoveNanos > MOTION_ACK_WAIT_MS * 1000000L) {
                             position = moves.takePosition(at);
                             if (!position) moves.takeMotion(by);
                             break;
@@ -254,10 +283,7 @@ public final class InputSender implements Runnable {
                 try {
                     if (e != null) sendEntry(e);
                     else if (position) sendPosition(at);
-                    else {
-                        InputsState.sendMouseMotion(ch, by[0], by[1], tracker.buttonsMask());
-                        moveSent();
-                    }
+                    else sendMotion(by);
                 } catch (IOException ex) {
                     fail(ex);
                 } catch (RuntimeException ex) {
@@ -293,10 +319,15 @@ public final class InputSender implements Runnable {
         moveSent();
     }
 
+    private void sendMotion(int[] by) throws IOException {
+        InputsState.sendMouseMotion(ch, by[0], by[1], tracker.buttonsMask());
+        moveSent();
+    }
+
     private void moveSent() {
         synchronized (lock) {
             state.motionsInFlight++;
-            lastMoveMs = System.currentTimeMillis();
+            lastMoveNanos = System.nanoTime();
         }
     }
 }

@@ -121,6 +121,7 @@ final class VideoPipeline {
     private long sequence;
     private boolean closed;
     private boolean released;
+    private volatile boolean noRoomNoted;
     private int users;
     private volatile Thread displayThread, jpegThread;
 
@@ -299,7 +300,9 @@ final class VideoPipeline {
         }
         DisplayState.Rect[] rest = OverlayRegion.visible(o.dest, o.clipRects);
         if (o.surfaceId == job.surfaceId) {
-            rest = OverlayRegion.subtract(rest, OverlayRegion.visible(job.dest, job.overlayClips()));
+            rest = OverlayRegion.subtract(rest, OverlayRegion.visible(job.dest, job.overlayClips()),
+                    OverlayRegion.MAX_RECTS);
+            if (rest == null) rest = OverlayRegion.visible(o.dest, o.clipRects); // the new frame hides the excess
         }
         copyToSurface(o, rest);
     }
@@ -324,6 +327,7 @@ final class VideoPipeline {
     private void copyPart(Overlay o, int x, int y, int w, int h, int areaW, int areaH,
             DisplayState.Rect dest, DisplayState.Rect[] clips) throws IOException {
         int[] pixels = scratch(w * h);
+        if (pixels == null) return; // the guest's next draw there repairs it
         try {
             o.bitmap.getPixels(pixels, 0, w, x, y, w, h);
         } catch (RuntimeException ex) {
@@ -353,11 +357,14 @@ final class VideoPipeline {
         }
     }
 
-    // Decode and readback are serialized by the queue barrier.
-    private int[] scratch(int pixels) throws IOException {
+    /** Null without room for it. Decode and readback are serialized by the queue barrier. */
+    private int[] scratch(int pixels) {
         if (scratch != null && scratch.length >= pixels) return scratch;
         long bytes = 4L * pixels;
-        if (!memory.reserve(bytes)) throw new IOException("video scratch budget exhausted");
+        if (!memory.reserve(bytes)) {
+            noteNoRoom(bytes);
+            return null;
+        }
         try {
             int[] replacement = new int[pixels];
             if (scratch != null) memory.release(4L * scratch.length);
@@ -365,7 +372,8 @@ final class VideoPipeline {
             return replacement;
         } catch (OutOfMemoryError oom) {
             memory.release(bytes);
-            throw new IOException("video frame allocation failed");
+            noteNoRoom(bytes);
+            return null;
         }
     }
 
@@ -393,8 +401,12 @@ final class VideoPipeline {
     private void decodeJpeg(DisplayState.StreamJob job, byte[] body) throws IOException {
         int idx = freeSlot();
         long bytes = 4L * job.w * job.h;
-        // Include a temporary bitmap for a padded frame or failed inBitmap reuse.
-        if (!memory.reserve(2 * bytes)) throw new IOException("JPEG budget exhausted");
+        // Twice, for a temporary bitmap when a frame is padded or the old bitmap is refused; once will mostly do.
+        long room = memory.reserve(2 * bytes) ? 2 * bytes : reserveFor(idx, bytes) ? bytes : 0L;
+        if (room == 0L && !holds(idx, bytes)) {
+            dropFrame(job, bytes);
+            return;
+        }
         Bitmap decoded = null;
         Bitmap old = pool[idx];
         boolean fresh = false;
@@ -406,12 +418,43 @@ final class VideoPipeline {
                 // A reused bitmap keeps its size in memory and so its reservation, also for a smaller frame.
                 boolean isNew = decoded != old;
                 keepUncovered(job);
-                publish(idx, decoded, job, isNew);
-                fresh = isNew;
+                // Without room of its own a new bitmap takes over that of the old one.
+                publish(idx, decoded, job, isNew && room > 0L);
+                fresh = isNew && room > 0L;
             }
         } finally {
-            memory.release(fresh ? bytes : 2 * bytes);
+            memory.release(fresh ? room - bytes : room);
         }
+    }
+
+    private boolean holds(int idx, long bytes) {
+        synchronized (overlayLock) { return pool[idx] != null && slotBytes[idx] >= bytes; }
+    }
+
+    /** Gives up the bitmap of a free slot when it is too small and in the way. */
+    private boolean reserveFor(int idx, long bytes) {
+        if (memory.reserve(bytes)) return true;
+        synchronized (overlayLock) {
+            if (pool[idx] == null || slotBytes[idx] >= bytes) return false;
+            pool[idx].recycle();
+            pool[idx] = null;
+            memory.release(slotBytes[idx]);
+            slotBytes[idx] = 0L;
+        }
+        return memory.reserve(bytes);
+    }
+
+    /** A picture that does not fit costs its frame, not the session. */
+    private void dropFrame(DisplayState.StreamJob job, long bytes) {
+        synchronized (display.lock) { display.recordStreamFrameError(job.codecType); }
+        noteNoRoom(bytes);
+    }
+
+    private void noteNoRoom(long bytes) {
+        if (noRoomNoted) return;
+        noRoomNoted = true;
+        log.append("[Video] Not enough memory for every frame: " + (bytes >> 20) + " MiB more, "
+                + (memory.used() >> 20) + " MiB in use");
     }
 
     // ------------------------------------------------------------------ display thread
@@ -477,11 +520,8 @@ final class VideoPipeline {
         if (cut != null) {
             DisplayState.Rect[] whole = OverlayRegion.visible(o.dest, o.clipRects);
             if (OverlayRegion.touches(whole, cut)) {
-                left = OverlayRegion.subtract(whole, cut);
-                if (left.length > OverlayRegion.MAX_RECTS) {
-                    flushOverlay();
-                    left = null;
-                }
+                left = OverlayRegion.subtract(whole, cut, OverlayRegion.MAX_RECTS);
+                if (left == null) flushOverlay();
             }
         } else if (o != null && endsOverlay(o, type, body)) {
             flushOverlay();
@@ -531,6 +571,10 @@ final class VideoPipeline {
     private void decodeHere(DisplayState.StreamJob job, byte[] body) throws IOException {
         queue.awaitIdle();
         int[] buf = scratch(job.w * job.h);
+        if (buf == null) {
+            synchronized (display.lock) { display.recordStreamFrameError(job.codecType); }
+            return;
+        }
         int result = display.decodeStreamJob(job, body, buf);
         job.health.record(result);
         if (!overlayEnabled) {
@@ -551,7 +595,10 @@ final class VideoPipeline {
         long bytes = 4L * job.w * job.h;
         boolean replace = old == null || old.isRecycled() || old.getWidth() != job.w
                 || old.getHeight() != job.h || old.getConfig() != Bitmap.Config.ARGB_8888;
-        if (replace && !memory.reserve(bytes)) throw new IOException("bitmap budget exhausted");
+        if (replace && !reserveFor(idx, bytes)) {
+            dropFrame(job, bytes);
+            return;
+        }
         boolean published = false;
         try {
             if (replace) {

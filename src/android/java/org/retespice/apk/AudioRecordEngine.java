@@ -92,7 +92,7 @@ final class AudioRecordEngine {
 
         @Override
         public void run() {
-            long t0 = System.currentTimeMillis();
+            long t0 = System.nanoTime();
             try {
                 byte[] buf = new byte[frameBytes];
                 ch.sendRecordMode(0L, SpiceProto.AUDIO_DATA_MODE_RAW);
@@ -109,7 +109,7 @@ final class AudioRecordEngine {
                     if (muted || state.muted) {
                         Arrays.fill(buf, 0, n, (byte) 0);
                     }
-                    long ts = Math.max(0L, System.currentTimeMillis() - t0);
+                    long ts = (System.nanoTime() - t0) / 1000000L;
                     ch.sendRecordData(ts, buf, 0, n);
                     state.packetsTx++;
                     state.bytesTx += n;

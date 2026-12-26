@@ -96,6 +96,12 @@ public final class TestRunner {
         });
 
         /* RFC 0005, stage 2 */
+        ReviewTests.runAll(new DisplayCodecTests.Checker() {
+            @Override public void check(String name, boolean cond) { TestRunner.check(name, cond); }
+            @Override public void checkEq(String name, Object e, Object a) { TestRunner.checkEq(name, e, a); }
+        });
+
+        /* RFC 0005, stage 2 */
         LifecycleTests.runAll(new DisplayCodecTests.Checker() {
             @Override public void check(String name, boolean cond) { TestRunner.check(name, cond); }
             @Override public void checkEq(String name, Object e, Object a) { TestRunner.checkEq(name, e, a); }

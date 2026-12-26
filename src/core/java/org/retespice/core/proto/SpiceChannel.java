@@ -14,6 +14,7 @@ import java.nio.charset.Charset;
 import java.util.Arrays;
 
 import org.retespice.core.Quiet;
+import org.retespice.core.agent.VdAgent;
 import org.retespice.core.diag.LogRing;
 
 /**
@@ -91,6 +92,28 @@ public final class SpiceChannel implements Closeable {
         /** Local System.nanoTime() when multiMediaTime was valid. */
         public long multiMediaNanos;
         public long ramHint;
+
+        /** News that comes before the session listens, while the channels are still being opened. */
+        void update(int type, byte[] body) {
+            if (type == SpiceProto.MSG_MAIN_AGENT_CONNECTED) {
+                agentConnected = 1L;
+                agentTokens = VdAgent.DEFAULT_RX_TOKENS;
+            } else if (type == SpiceProto.MSG_MAIN_AGENT_CONNECTED_TOKENS) {
+                agentConnected = 1L;
+                agentTokens = body.length >= 4 ? SpiceProto.getU32LE(body, 0) : VdAgent.DEFAULT_RX_TOKENS;
+            } else if (type == SpiceProto.MSG_MAIN_AGENT_DISCONNECTED) {
+                agentConnected = 0L;
+                agentTokens = 0L;
+            } else if (type == SpiceProto.MSG_MAIN_AGENT_TOKEN && body.length >= 4) {
+                agentTokens = Math.min(0xFFFFFFFFL, agentTokens + SpiceProto.getU32LE(body, 0));
+            } else if (type == SpiceProto.MSG_MAIN_MOUSE_MODE && body.length >= 8) {
+                supportedMouseModes = SpiceProto.getU32LE(body, 0);
+                currentMouseMode = SpiceProto.getU32LE(body, 4);
+            } else if (type == SpiceProto.MSG_MAIN_MOUSE_MODE && body.length >= 4) {
+                supportedMouseModes = SpiceProto.getU16LE(body, 0);
+                currentMouseMode = SpiceProto.getU16LE(body, 2);
+            }
+        }
     }
 
     public static final class ChannelId {

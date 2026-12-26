@@ -9,8 +9,6 @@ package org.retespice.core;
  */
 public final class AppPalette {
 
-    public static final int VIEWER_CANVAS = 0xFF121418;
-
     public final int bg;
     public final int bg2;
     public final int bg3;

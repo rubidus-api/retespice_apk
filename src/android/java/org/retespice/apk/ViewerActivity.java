@@ -7,10 +7,7 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.res.Configuration;
-import android.graphics.Color;
-import android.graphics.Rect;
 import android.graphics.Typeface;
-import android.graphics.drawable.ColorDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -33,7 +30,6 @@ import android.widget.FrameLayout;
 import android.widget.Button;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
-import android.widget.PopupWindow;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -71,6 +67,7 @@ public class ViewerActivity extends Activity implements
     private LinearLayout zoomHud;
     private TextView[] zoomPctHolder = new TextView[1];
     private HorizontalScrollView quickKeysScroll;
+    private FloatingHudViews.QuickKeysBar quickKeys;
     private ViewerMenuOverlay menuOverlay;
     private boolean marginPreviewActive;
 
@@ -102,11 +99,8 @@ public class ViewerActivity extends Activity implements
     private int lastObservedImeBottomPx;
     private boolean lastObservedImeVisible;
     private ViewTreeObserver.OnGlobalLayoutListener imeLayoutListener;
-    private PopupWindow imeProbePopup;
-    private View imeProbeView;
-    private ViewTreeObserver.OnGlobalLayoutListener imeProbeListener;
-    private int imeProbeMaxHeight;
-    private volatile int popupImeBottomPx;
+    /** Null from Android 11 on, where the insets tell the height of the keyboard. */
+    private KeyboardProbe keyboardProbe;
     private final Runnable imeRecheckRunnable = new Runnable() {
         @Override public void run() {
             if (Build.VERSION.SDK_INT >= 20 && root != null) {
@@ -223,7 +217,7 @@ public class ViewerActivity extends Activity implements
         if (panButton != null) panButton.setPalette(pal);
         applyImmersiveForCurrentFormFactor();
         fabPlaced = false;
-        imeProbeMaxHeight = 0;
+        if (keyboardProbe != null) keyboardProbe.forgetHeight();
         if (menuOverlay != null) {
             closeMenu();
             openMenu();
@@ -250,7 +244,7 @@ public class ViewerActivity extends Activity implements
         updateSystemKeys();
         if (!hasFocus && session != null) {
             keys.reset();
-            session.releaseAllInputs();
+            releaseInputs();
         } else if (hasFocus && session != null) {
             applyImmersiveForCurrentFormFactor();
             positionHudViews();
@@ -274,8 +268,13 @@ public class ViewerActivity extends Activity implements
     @Override
     protected void onPause() {
         if (keys != null) keys.reset();
-        if (session != null) session.releaseAllInputs();
+        if (session != null) releaseInputs();
         super.onPause();
+    }
+
+    private void releaseInputs() {
+        session.releaseAllInputs();
+        if (quickKeys != null) quickKeys.showReleased();
     }
 
     private boolean isSystemDark() {
@@ -479,9 +478,10 @@ public class ViewerActivity extends Activity implements
         // Quick keys strip (above IME)
         quickKeysScroll = new HorizontalScrollView(this);
         quickKeysScroll.setHorizontalScrollBarEnabled(false);
-        quickKeysScroll.addView(FloatingHudViews.makeQuickKeysBar(this, pal, session, new Runnable() {
+        quickKeys = new FloatingHudViews.QuickKeysBar(this, pal, session, new Runnable() {
             @Override public void run() { toggleSoftKeyboard(); }
-        }));
+        });
+        quickKeysScroll.addView(quickKeys);
         quickKeysScroll.setVisibility(View.GONE);
         root.addView(quickKeysScroll, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
@@ -582,54 +582,13 @@ public class ViewerActivity extends Activity implements
 
         setContentView(root);
         if (Build.VERSION.SDK_INT < 30) {
-            root.post(new Runnable() {
-                @Override public void run() { installImeProbePopup(); }
+            keyboardProbe = new KeyboardProbe(this, root, session.logRing, new KeyboardProbe.Host() {
+                @Override public int cutoutTop() { return cutoutPx()[1]; }
+                @Override public void onKeyboardHeight() { checkImeStateChanged(); }
             });
-        }
-    }
-
-    private void installImeProbePopup() {
-        if (isFinishing() || imeProbePopup != null || root == null || root.getWindowToken() == null) {
-            return;
-        }
-        try {
-            imeProbeView = new View(this);
-            imeProbeView.setBackgroundColor(Color.TRANSPARENT);
-            imeProbePopup = new PopupWindow(imeProbeView, 0, ViewGroup.LayoutParams.MATCH_PARENT);
-            imeProbePopup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            imeProbePopup.setFocusable(false);
-            imeProbePopup.setTouchable(false);
-            imeProbePopup.setOutsideTouchable(false);
-            imeProbePopup.setInputMethodMode(PopupWindow.INPUT_METHOD_NEEDED);
-            imeProbePopup.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-            imeProbeListener = new ViewTreeObserver.OnGlobalLayoutListener() {
-                @Override public void onGlobalLayout() {
-                    if (imeProbeView == null || root == null) return;
-                    int rootH = root.getHeight();
-                    int h = imeProbeView.getHeight();
-                    Rect r = new Rect();
-                    imeProbeView.getWindowVisibleDisplayFrame(r);
-                    int cand = Math.max(rootH, Math.max(h, r.bottom));
-                    if (cand > imeProbeMaxHeight) {
-                        imeProbeMaxHeight = cand;
-                    }
-                    int refH = Math.max(imeProbeMaxHeight, rootH);
-                    /* The probe window stays below a cutout, the viewer window does not. */
-                    int diff = Math.max(refH - cutoutPx()[1] - h, refH - r.bottom);
-                    int measured = (refH > 0 && diff > (refH / 6)) ? diff : 0;
-                    if (measured != popupImeBottomPx) {
-                        popupImeBottomPx = measured;
-                        checkImeStateChanged();
-                    }
-                }
-            };
-            imeProbeView.getViewTreeObserver().addOnGlobalLayoutListener(imeProbeListener);
-            imeProbePopup.showAtLocation(root, Gravity.NO_GRAVITY, 0, 0);
-        } catch (RuntimeException ex) { // without it the keyboard height comes from the insets alone
-            session.logRing.append("Keyboard probe not shown: " + ex);
-            imeProbePopup = null;
-            imeProbeView = null;
-            imeProbeListener = null;
+            root.post(new Runnable() {
+                @Override public void run() { keyboardProbe.show(); }
+            });
         }
     }
 
@@ -813,7 +772,7 @@ public class ViewerActivity extends Activity implements
 
     private void openMenu() {
         if (menuOverlay != null || session == null) return;
-        session.releaseAllInputs();
+        releaseInputs();
         int heads;
         synchronized (session.display.lock) {
             heads = session.display.headCount();
@@ -914,7 +873,7 @@ public class ViewerActivity extends Activity implements
             @Override public void onSwitchMonitor() {
                 int hc;
                 synchronized (session.display.lock) { hc = session.display.headCount(); }
-                if (hc > 1) activeHeadIdx = (activeHeadIdx + 1) % hc;
+                activeHeadIdx = hc > 1 ? (activeHeadIdx + 1) % hc : 0;
                 closeMenu();
                 syncRenderParams(true);
                 scheduleRender();
@@ -961,9 +920,13 @@ public class ViewerActivity extends Activity implements
                         new Runnable() { @Override public void run() { positionHudViews(); syncRenderParams(false); scheduleRender(); } },
                         new Runnable() {
                             @Override public void run() {
-                                marginPreviewActive = false;
                                 applyImmersiveForCurrentFormFactor();
                                 session.persistSettings();
+                            }
+                        },
+                        new Runnable() {
+                            @Override public void run() {
+                                marginPreviewActive = false;
                                 positionHudViews();
                                 scheduleAutoResize();
                                 syncRenderParams(false);
@@ -1206,10 +1169,11 @@ public class ViewerActivity extends Activity implements
         if (Build.VERSION.SDK_INT >= 30 && root != null) {
             return InsetsModern.readImeBottomInset(root);
         }
+        int probed = keyboardProbe == null ? 0 : keyboardProbe.height();
         if (Build.VERSION.SDK_INT >= 20 && root != null) {
-            return Math.max(popupImeBottomPx, InsetsModern.readImeBottomInset(root));
+            return Math.max(probed, InsetsModern.readImeBottomInset(root));
         }
-        return popupImeBottomPx;
+        return probed;
     }
     @Override public int viewHeightPx() { return root != null ? root.getHeight() : 0; }
     @Override public float zoom() { return zoom; }
@@ -1400,19 +1364,7 @@ public class ViewerActivity extends Activity implements
             root.getViewTreeObserver().removeGlobalOnLayoutListener(imeLayoutListener);
             imeLayoutListener = null;
         }
-        if (imeProbeView != null && imeProbeListener != null) {
-            imeProbeView.getViewTreeObserver().removeGlobalOnLayoutListener(imeProbeListener);
-            imeProbeListener = null;
-        }
-        if (imeProbePopup != null) {
-            try {
-                if (imeProbePopup.isShowing()) imeProbePopup.dismiss();
-            } catch (IllegalArgumentException windowGone) {
-                /* then it is off the screen already */
-            }
-            imeProbePopup = null;
-        }
-        imeProbeView = null;
+        if (keyboardProbe != null) keyboardProbe.close();
         if (renderer != null) renderer.stop();
         if (session != null) {
             session.removeListener(this);

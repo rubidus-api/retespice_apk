@@ -57,14 +57,14 @@ public final class GlzDict {
         if (argbCopy == null || argbCopy.length == 0) {
             return;
         }
+        Long key = Long.valueOf(id);
+        Entry prev = entries.remove(key); // also when the new one is not kept: the old one is not this image
+        if (prev != null) {
+            totalBytes -= prev.bytes;
+        }
         long entryBytes = ((long) argbCopy.length) * 4L;
         if (entryBytes > maxBytes) {
             return;
-        }
-        Long key = Long.valueOf(id);
-        Entry prev = entries.remove(key);
-        if (prev != null) {
-            totalBytes -= prev.bytes;
         }
         while (!entries.isEmpty() && (totalBytes + entryBytes > maxBytes || entries.size() >= MAX_SLOTS)) {
             Iterator<Map.Entry<Long, Entry>> it = entries.entrySet().iterator();

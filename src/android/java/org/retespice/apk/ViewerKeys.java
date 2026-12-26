@@ -309,18 +309,20 @@ final class ViewerKeys {
                 return true;
             }
             bridge.onBeforeNonModifierRawKey();
-            boolean needCtrl = ((meta & 0x1000) != 0)
-                    && !session.tracker.isKeyDown(XtScancode.LCTRL)
-                    && !session.tracker.isKeyDown(XtScancode.RCTRL);
-            boolean needAlt = ((meta & 0x02) != 0)
-                    && !session.tracker.isKeyDown(XtScancode.LALT)
-                    && !session.tracker.isKeyDown(XtScancode.RALT);
-            boolean needShift = ((meta & 0x01) != 0)
-                    && !session.tracker.isKeyDown(XtScancode.LSHIFT)
-                    && !session.tracker.isKeyDown(XtScancode.RSHIFT);
-            boolean needMeta = ((meta & 0x10000) != 0)
-                    && !session.tracker.isKeyDown(XtScancode.LWIN)
-                    && !session.tracker.isKeyDown(XtScancode.RWIN);
+            // Its first press has brought the modifiers already.
+            boolean repeated = event.getRepeatCount() > 0 && syntheticMods.get(xt, 0) != 0;
+            boolean needCtrl = !repeated && ((meta & 0x1000) != 0)
+                    && !session.inputs.isPressed(XtScancode.LCTRL)
+                    && !session.inputs.isPressed(XtScancode.RCTRL);
+            boolean needAlt = !repeated && ((meta & 0x02) != 0)
+                    && !session.inputs.isPressed(XtScancode.LALT)
+                    && !session.inputs.isPressed(XtScancode.RALT);
+            boolean needShift = !repeated && ((meta & 0x01) != 0)
+                    && !session.inputs.isPressed(XtScancode.LSHIFT)
+                    && !session.inputs.isPressed(XtScancode.RSHIFT);
+            boolean needMeta = !repeated && ((meta & 0x10000) != 0)
+                    && !session.inputs.isPressed(XtScancode.LWIN)
+                    && !session.inputs.isPressed(XtScancode.RWIN);
             if (needCtrl || needAlt || needShift || needMeta) {
                 int syn = (needCtrl ? SYN_MOD_CTRL : 0)
                         | (needAlt ? SYN_MOD_ALT : 0)

@@ -31,6 +31,8 @@ public final class E2eSpiceServer {
     /** RS_E2E_SLEEP=nosurface|black: the guest display sleeps until the first key or mouse message. */
     private final String sleepMode = System.getenv("RS_E2E_SLEEP");
     private volatile boolean asleep;
+    /** The agent starts again and the mouse mode changes before the client has the list of channels. */
+    volatile boolean newsBeforeChannels;
 
     public static void main(String[] args) throws Exception {
         int port = args.length >= 1 ? Integer.parseInt(args[0]) : 15900;
@@ -158,6 +160,15 @@ public final class E2eSpiceServer {
                 list[6] = SpiceProto.CH_DISPLAY; list[7] = 0;
                 list[8] = SpiceProto.CH_INPUTS; list[9] = 0;
                 list[10] = SpiceProto.CH_CURSOR; list[11] = 0;
+                if (newsBeforeChannels) {
+                    byte[] mode = new byte[4];
+                    SpiceProto.putU16LE(mode, 0, SpiceProto.MOUSE_MODE_SERVER);
+                    SpiceProto.putU16LE(mode, 2, SpiceProto.MOUSE_MODE_SERVER);
+                    writeMsg(out, SpiceProto.MSG_MAIN_AGENT_DISCONNECTED, new byte[4]);
+                    writeMsg(out, SpiceProto.MSG_MAIN_AGENT_CONNECTED_TOKENS, new byte[] { 7, 0, 0, 0 });
+                    writeMsg(out, SpiceProto.MSG_MAIN_AGENT_TOKEN, new byte[] { 2, 0, 0, 0 });
+                    writeMsg(out, SpiceProto.MSG_MAIN_MOUSE_MODE, mode);
+                }
                 writeMsg(out, SpiceProto.MSG_MAIN_CHANNELS_LIST, list);
             } else if (hdr[0] == SpiceProto.MSGC_MAIN_AGENT_START) {
                 int gCaps = (1 << VdAgent.CAP_MONITORS_CONFIG)

@@ -358,7 +358,7 @@ final class ViewerRenderer {
                                 || uploadedHeadTop != headTop;
                         if (needFull) {
                             if (!ensureBitmap(gw, gh)) {
-                                retry();
+                                failed(new OutOfMemoryError("guest picture " + gw + "x" + gh));
                                 return;
                             }
                             backBitmap.setPixels(surf.pixels,
@@ -457,7 +457,7 @@ final class ViewerRenderer {
                                 drewVideo = drawStreamOverlay(canvas, vl, overlay, headLeft, headTop);
                             }
 
-                            drawCursorOverlay(canvas, vl, v);
+                            drawCursorOverlay(canvas, vl, v, headLeft, headTop);
                             overflow = (vl.scrollMaxX > 2 || vl.scrollMaxY > 2);
                             needHudPlace = !v.hudPlaced;
                         } else {
@@ -594,7 +594,8 @@ final class ViewerRenderer {
         return drawn;
     }
 
-    private void drawCursorOverlay(Canvas canvas, ViewportMath.ViewerLayout vl, View v) {
+    /** The virtual cursor is relative to the head on screen, that of the server to the whole surface. */
+    private void drawCursorOverlay(Canvas canvas, ViewportMath.ViewerLayout vl, View v, int headLeft, int headTop) {
         if (vl.srcRect.width() <= 0 || vl.srcRect.height() <= 0) return;
         boolean touchpad = v.touchpad;
         boolean localCross = v.crosshair;
@@ -607,8 +608,8 @@ final class ViewerRenderer {
         synchronized (session.cursor.lock) {
             vis = session.cursor.visible;
             curImg = session.cursor.hasImage ? session.cursor.current : null;
-            cx = useVirt ? pointer.virtualCursorX() : session.cursor.x;
-            cy = useVirt ? pointer.virtualCursorY() : session.cursor.y;
+            cx = useVirt ? pointer.virtualCursorX() : session.cursor.x - headLeft;
+            cy = useVirt ? pointer.virtualCursorY() : session.cursor.y - headTop;
             gen = session.cursor.generation;
         }
         if (localCross) {

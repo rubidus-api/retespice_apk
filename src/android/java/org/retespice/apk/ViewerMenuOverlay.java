@@ -133,7 +133,7 @@ final class ViewerMenuOverlay extends FrameLayout {
         item(disp, pal, act.getString(R.string.menu_pan_btn_fmt, st.panButtonVisible), 0,
                 new Runnable() { @Override public void run() { actions.onCyclePanButton(); } });
         item(disp, pal, act.getString(R.string.menu_redraw), 0, new Runnable() { @Override public void run() { actions.onRedrawGuest(); } });
-        if (headCount > 1) {
+        if (headCount > 1 || activeHead > 0) { // also the way back from a monitor that is gone
             item(disp, pal, act.getString(R.string.viewer_menu_monitor_fmt, activeHead + 1, headCount), 0,
                     new Runnable() { @Override public void run() { actions.onSwitchMonitor(); } });
         }
@@ -390,7 +390,8 @@ final class ViewerMenuOverlay extends FrameLayout {
             final String formFactor,
             final GlobalSettings.FormFactorLayout fl,
             final Runnable onPreviewChanged,
-            final Runnable onApplyAndSave) {
+            final Runnable onApplyAndSave,
+            final Runnable onClosed) {
         final int[] vals = new int[] { fl.guardTop, fl.guardBottom, fl.guardLeft, fl.guardRight };
         final boolean[] autoOn = new boolean[] { fl.autoInsets };
         final boolean[] immOn = new boolean[] { fl.immersive };
@@ -456,25 +457,16 @@ final class ViewerMenuOverlay extends FrameLayout {
 
         final int origT = vals[0], origB = vals[1], origL = vals[2], origR = vals[3];
         final boolean origAuto = autoOn[0], origImm = immOn[0];
+        final boolean[] applied = new boolean[1];
 
         ScrollView sv = new ScrollView(act);
         sv.setBackgroundColor(pal.bg);
         sv.addView(form);
 
-        new AlertDialog.Builder(act)
+        AlertDialog dialog = new AlertDialog.Builder(act)
                 .setTitle(act.getString(R.string.dlg_margins_title_fmt, formFactor))
                 .setView(sv)
-                .setNegativeButton(R.string.btn_cancel, new DialogInterface.OnClickListener() {
-                    @Override public void onClick(DialogInterface d, int w) {
-                        fl.autoInsets = origAuto;
-                        fl.immersive = origImm;
-                        fl.guardTop = origT;
-                        fl.guardBottom = origB;
-                        fl.guardLeft = origL;
-                        fl.guardRight = origR;
-                        if (onPreviewChanged != null) onPreviewChanged.run();
-                    }
-                })
+                .setNegativeButton(R.string.btn_cancel, null)
                 .setPositiveButton(R.string.margins_apply, new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int w) {
                         fl.autoInsets = chkAuto.isChecked();
@@ -483,10 +475,26 @@ final class ViewerMenuOverlay extends FrameLayout {
                         fl.guardBottom = vals[1];
                         fl.guardLeft = vals[2];
                         fl.guardRight = vals[3];
+                        applied[0] = true;
                         if (onApplyAndSave != null) onApplyAndSave.run();
                     }
                 })
-                .show();
+                .create();
+        // Cancel, Back and a touch outside all end here.
+        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override public void onDismiss(DialogInterface d) {
+                if (!applied[0]) {
+                    fl.autoInsets = origAuto;
+                    fl.immersive = origImm;
+                    fl.guardTop = origT;
+                    fl.guardBottom = origB;
+                    fl.guardLeft = origL;
+                    fl.guardRight = origR;
+                }
+                onClosed.run();
+            }
+        });
+        dialog.show();
     }
 
     private static void addPreset(

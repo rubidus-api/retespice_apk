@@ -530,10 +530,10 @@ final class SpiceSession implements Closeable {
             unicodePasteServedSeq = 0;
         }
         if (!agent.pushClipboard(text)) return false;
-        long deadline = System.currentTimeMillis() + 250L;
+        long deadline = System.nanoTime() / 1000000L + 250L;
         synchronized (unicodePasteLock) {
             while (!closed.get() && unicodePasteServedSeq != mySeq) {
-                long rem = deadline - System.currentTimeMillis();
+                long rem = deadline - System.nanoTime() / 1000000L;
                 if (rem <= 0L) return false;
                 unicodePasteLock.wait(rem);
             }

@@ -266,7 +266,11 @@ public final class WebDavServer {
             else if (c == '>') sb.append("&gt;");
             else if (c == '"') sb.append("&quot;");
             else if (c == '\'') sb.append("&apos;");
-            else sb.append(c);
+            else if (Character.isHighSurrogate(c) && i + 1 < src.length() && Character.isLowSurrogate(src.charAt(i + 1))) {
+                sb.append(c).append(src.charAt(++i));
+            } else if (c < 0x20 && c != '\t' && c != '\n' && c != '\r' || Character.isHighSurrogate(c) || Character.isLowSurrogate(c) || c >= 0xFFFE) {
+                sb.append('\uFFFD'); // not allowed in XML; one such name would hide the whole folder
+            } else sb.append(c);
         }
         return sb.toString();
     }
@@ -697,8 +701,6 @@ public final class WebDavServer {
             clients[i] = new ClientSlot();
         }
     }
-
-    public boolean isReadonly() { return readonly; }
     public long requestCount() { return reqCount; }
 
     public void closeAll() {

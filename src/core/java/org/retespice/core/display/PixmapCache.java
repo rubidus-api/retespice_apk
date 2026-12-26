@@ -45,11 +45,10 @@ final class PixmapCache {
     void put(long id, int w, int h, int[] argb, boolean hasAlpha) {
         int n = w * h;
         long bytes = n * 4L;
+        remove(id); // also when the new one is not kept: the old one is not this image
         if (n == 0 || bytes > maxBytes) return;
 
         Long key = Long.valueOf(id);
-        Entry prev = entries.remove(key);
-        if (prev != null) total -= prev.bytes;
         Iterator<Map.Entry<Long, Entry>> it = entries.entrySet().iterator();
         while (it.hasNext() && (total + bytes > maxBytes || entries.size() >= DisplayState.MAX_CACHE_ITEMS)) {
             total -= it.next().getValue().bytes;

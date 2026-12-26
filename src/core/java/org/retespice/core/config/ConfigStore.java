@@ -51,6 +51,14 @@ public final class ConfigStore {
 
     private ConfigStore() {}
 
+    /** Windows editors put it in front; it stays in the file. */
+    private static final char BOM = '\uFEFF';
+
+    private static boolean hasBom(String text) { return text.length() > 0 && text.charAt(0) == BOM; }
+
+    /** An older name of a key is read and rewritten like the key itself, or the two could disagree. */
+    private static String currentName(String key) { return "use_tls".equals(key) ? "tls" : key; }
+
     public static ParseResult parseKeep(String text) {
         if (text == null) text = "";
         if (text.length() > MAX_FILE_BYTES) {
@@ -61,6 +69,7 @@ public final class ConfigStore {
         }
 
         ParseResult res = new ParseResult(text);
+        if (hasBom(text)) text = text.substring(1);
         List<LineEntry> lines = splitLines(text);
 
         Map<String, Profile> bySection = new LinkedHashMap<String, Profile>();
@@ -100,7 +109,7 @@ public final class ConfigStore {
             int eq = le.content.indexOf('=');
             if (eq > 0 && curSecLow != null) {
                 String key = le.content.substring(0, eq).trim();
-                String keyLow = key.toLowerCase(Locale.US);
+                String keyLow = currentName(key.toLowerCase(Locale.US));
                 String val = le.content.substring(eq + 1).trim();
                 le.isKeyVal = true;
                 le.sectionRaw = curSecRaw;
@@ -172,6 +181,9 @@ public final class ConfigStore {
         if (originalText == null || originalText.length() == 0) {
             return formatNew(profiles, settings);
         }
+        if (hasBom(originalText)) {
+            return BOM + updateInPlace(originalText.substring(1), profiles, settings, droppedKeptSections);
+        }
         GlobalSettings s = settings == null ? new GlobalSettings() : settings;
         s.normalize();
         Map<String, String> wantSettings = ownedSettingsMap(s);
@@ -226,7 +238,7 @@ public final class ConfigStore {
                 le.isKeyVal = true;
                 le.sectionLower = curSecLow;
                 le.keyRaw = le.content.substring(0, eq).trim();
-                le.keyLower = le.keyRaw.toLowerCase(Locale.US);
+                le.keyLower = currentName(le.keyRaw.toLowerCase(Locale.US));
                 int valStart = eq + 1;
                 while (valStart < le.content.length() && (le.content.charAt(valStart) == ' ' || le.content.charAt(valStart) == '\t')) {
                     valStart++;
@@ -309,6 +321,7 @@ public final class ConfigStore {
      */
     public static String moveProfile(String text, String name, int dir) {
         if (text == null || name == null || dir == 0) return text;
+        if (hasBom(text)) return BOM + moveProfile(text.substring(1), name, dir);
         List<Profile> order = parseKeep(text).profiles;
         int idx = -1;
         for (int i = 0; i < order.size(); i++) {
@@ -407,6 +420,7 @@ public final class ConfigStore {
 
         /* Emit header */
         out.append(lines.get(start).content).append(lines.get(start).eol);
+        if (lastKeyIdx == start) appendNewKeys(out, targetValues, handled, lines.get(start).eol, defaultEol);
 
         for (int k = start + 1; k < end; k++) {
             LineEntry le = lines.get(k);
@@ -425,17 +439,20 @@ public final class ConfigStore {
             }
 
             if (k == lastKeyIdx) {
-                /* Append new keys directly after the last key line of this section */
-                for (Map.Entry<String, String> e : targetValues.entrySet()) {
-                    if (handled.contains(e.getKey()) || e.getValue() == null) continue;
-                    String eol = le.eol.length() > 0 ? le.eol : defaultEol;
-                    if (out.length() > 0 && out.charAt(out.length() - 1) != '\n') {
-                        out.append(defaultEol);
-                    }
-                    out.append(e.getKey()).append('=').append(e.getValue()).append(eol);
-                    handled.add(e.getKey());
-                }
+                appendNewKeys(out, targetValues, handled, le.eol, defaultEol);
             }
+        }
+    }
+
+    /** Below the last key line of a section, or below its header when it has none. */
+    private static void appendNewKeys(
+            StringBuilder out, Map<String, String> values, Set<String> handled, String lineEol, String defaultEol) {
+        String eol = lineEol.length() > 0 ? lineEol : defaultEol;
+        for (Map.Entry<String, String> e : values.entrySet()) {
+            if (handled.contains(e.getKey()) || e.getValue() == null) continue;
+            if (out.length() > 0 && out.charAt(out.length() - 1) != '\n') out.append(defaultEol);
+            out.append(e.getKey()).append('=').append(e.getValue()).append(eol);
+            handled.add(e.getKey());
         }
     }
 
@@ -515,7 +532,7 @@ public final class ConfigStore {
                 return false;
             }
         }
-        if ("tls".equals(key) || "use_tls".equals(key)) {
+        if ("tls".equals(key)) {
             p.useTls = parseBool(val, true);
             return true;
         }

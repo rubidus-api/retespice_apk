@@ -36,7 +36,7 @@ public final class ServerConnector implements Closeable {
         public boolean webdav;
         public int videoDecoders;
         public boolean streamReport;
-        public String compression = "lz";
+        public String compression = "auto_glz";
         public DisplayBudget budget;
         public int limitMs = LIMIT_MS;
     }
@@ -189,6 +189,8 @@ public final class ServerConnector implements Closeable {
                     c.init.multiMediaNanos = System.nanoTime();
                 } else if (type == SpiceProto.MSG_MAIN_CHANNELS_LIST) {
                     c.channels = SpiceChannel.parseChannelsList(body);
+                } else if (c.init != null) {
+                    c.init.update(type, body);
                 }
             }
         };

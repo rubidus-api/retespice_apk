@@ -31,10 +31,14 @@ public final class OverlayRegion {
     }
 
     /** What is left of a without b. The parts do not overlap if those of a do not. */
-    public static Rect[] subtract(Rect[] a, Rect[] b) {
+    public static Rect[] subtract(Rect[] a, Rect[] b) { return subtract(a, b, Integer.MAX_VALUE); }
+
+    /** The same, or null as soon as there are more parts than that: the work grows with their square. */
+    public static Rect[] subtract(Rect[] a, Rect[] b, int maxParts) {
         ArrayList<Rect> left = new ArrayList<Rect>();
         for (Rect r : a) left.add(r);
         for (Rect cut : b) {
+            if (left.size() > maxParts) return null;
             ArrayList<Rect> next = new ArrayList<Rect>(left.size() + 4);
             for (Rect r : left) {
                 Rect in = r.intersect(cut);
@@ -49,7 +53,7 @@ public final class OverlayRegion {
             }
             left = next;
         }
-        return left.toArray(new Rect[left.size()]);
+        return left.size() > maxParts ? null : left.toArray(new Rect[left.size()]);
     }
 
     private static void add(ArrayList<Rect> out, int top, int left, int bottom, int right) {
@@ -59,7 +63,8 @@ public final class OverlayRegion {
     public static boolean touches(Rect[] a, Rect[] b) {
         for (Rect x : a) {
             for (Rect y : b) {
-                if (!x.intersect(y).isEmpty()) return true;
+                if (Math.max(x.left, y.left) < Math.min(x.right, y.right)
+                        && Math.max(x.top, y.top) < Math.min(x.bottom, y.bottom)) return true;
             }
         }
         return false;
@@ -68,7 +73,7 @@ public final class OverlayRegion {
     /** Pixels in all parts together. */
     public static long area(Rect[] a) {
         long sum = 0L;
-        for (Rect r : a) sum += (long) (r.right - r.left) * (r.bottom - r.top);
+        for (Rect r : a) sum += ((long) r.right - r.left) * ((long) r.bottom - r.top);
         return sum;
     }
 

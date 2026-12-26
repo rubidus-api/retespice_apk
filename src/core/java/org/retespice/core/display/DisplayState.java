@@ -18,6 +18,8 @@ public final class DisplayState {
 
     public static final int MAX_SURFACES = 512;
     public static final int MAX_CACHE_ITEMS = 16384;
+    /** How many times one draw may cover its surface. */
+    private static final int MAX_CLIP_COVER = 8;
     /** Protocol maximum; spice-server opens up to 50 per Display channel. */
     public static final int MAX_STREAMS = 64;
     public static final int MAX_CLIP_RECTS = 4096;
@@ -664,9 +666,11 @@ public final class DisplayState {
         int[] pos = new int[1];
         DrawParser.DisplayBase base = DrawParser.parseDisplayBase(msg, pos);
         synchronized (this.lock) {
-            if (findSurface(base.surfaceId) == null) {
+            Surface dst = findSurface(base.surfaceId);
+            if (dst == null) {
                 throw new CodecException(CodecException.NOT_FOUND, "target surface missing: " + base.surfaceId);
             }
+            checkClipWork(dst, base.box, base.clip);
         }
         DrawParser.Draw d = DrawParser.parseDraw(msgType, base, msg, pos);
         Blitter.Mask mask = null;
@@ -698,6 +702,16 @@ public final class DisplayState {
             }
             primaryDraws++;
             everDrawn = true;
+        }
+    }
+
+    /** Clip rectangles do not overlap in practice; thousands of large ones would hold the lock for seconds. */
+    private static void checkClipWork(Surface dst, Rect box, DrawParser.ClipList clip) throws CodecException {
+        if (clip == null || !clip.hasClip || clip.rects.length <= MAX_CLIP_COVER) return;
+        long all = (long) dst.width * dst.height;
+        Rect inside = box.intersect(new Rect(0, 0, dst.height, dst.width));
+        if (OverlayRegion.area(OverlayRegion.visible(inside, clip.rects)) > MAX_CLIP_COVER * all) {
+            throw new CodecException(CodecException.OVERFLOW, "clip covers the surface too often");
         }
     }
 
@@ -1020,6 +1034,7 @@ public final class DisplayState {
         }
         Surface dst = findSurface(vs.surfaceId);
         if (dst == null || w <= 0 || h <= 0) return false;
+        checkClipWork(dst, dest, vs.clip);
 
         int ci = (vs.codecType >= 0 && vs.codecType < 8) ? vs.codecType : 0;
         boolean useJpeg = (vs.codecType == SpiceProto.VIDEO_CODEC_MJPEG && jpegDecoder != null);
@@ -1088,31 +1103,6 @@ public final class DisplayState {
         int ci = (codecType >= 0 && codecType < 8) ? codecType : 0;
         stats.unhandledMsgs++;
         stats.streamErrorsByCodec[ci]++;
-    }
-
-    /** Returns a defensive copy of a stream's clip rects, or null when unclipped. */
-    public Rect[] copyStreamClipRects(int streamId) {
-        for (int i = 0; i < MAX_STREAMS; i++) {
-            if (streams[i].active && streams[i].id == streamId) {
-                return copyClipRects(streams[i].clip);
-            }
-        }
-        return null;
-    }
-
-    /** Returns a defensive copy of a prepared StreamJob's clip rects, or null when unclipped. */
-    public Rect[] copyJobClipRects(StreamJob job) {
-        return job == null ? null : copyClipRects(job.clip);
-    }
-
-    private static Rect[] copyClipRects(DrawParser.ClipList clip) {
-        if (clip == null || !clip.hasClip || clip.rects == null) return null;
-        Rect[] copy = new Rect[clip.rects.length];
-        for (int i = 0; i < clip.rects.length; i++) {
-            Rect r = clip.rects[i];
-            copy[i] = new Rect(r.top, r.left, r.bottom, r.right);
-        }
-        return copy;
     }
 
     /** An image or mask may reference the overlay even if the destination is elsewhere. */

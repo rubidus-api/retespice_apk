@@ -33,6 +33,7 @@ final class ViewerFiles {
     private final Handler handler;
     private final LinkedList<FileOffer> offers = new LinkedList<FileOffer>();
     private AlertDialog offerDialog;
+    private boolean closed;
 
     ViewerFiles(Activity act, SpiceSession session, Handler handler) {
         this.act = act;
@@ -41,6 +42,7 @@ final class ViewerFiles {
     }
 
     void close() {
+        closed = true;
         if (offerDialog == null) return;
         AlertDialog open = offerDialog;
         offerDialog = null;
@@ -56,7 +58,7 @@ final class ViewerFiles {
 
     /** One question at a time; leaving it with Back refuses the file. */
     private void showNextOffer() {
-        if (offerDialog != null || offers.isEmpty() || act.isFinishing()) return;
+        if (offerDialog != null || offers.isEmpty() || closed || act.isFinishing()) return;
         final FileOffer o = offers.removeFirst();
         final boolean[] accepted = new boolean[1];
         offerDialog = new AlertDialog.Builder(act)
@@ -94,7 +96,9 @@ final class ViewerFiles {
     @SuppressWarnings("deprecation")
     void writeClipboard(String text) {
         if (Build.VERSION.SDK_INT >= 11) {
-            ClipboardModern.setText(act, text);
+            if (!ClipboardModern.setText(act, text)) {
+                Toast.makeText(act, act.getString(R.string.toast_clipboard_unavailable), Toast.LENGTH_SHORT).show();
+            }
             return;
         }
         android.text.ClipboardManager cm =
@@ -139,47 +143,55 @@ final class ViewerFiles {
     }
 
     void picked(int requestCode, Intent data) {
-        if (requestCode == REQ_UPLOAD_FILE && Build.VERSION.SDK_INT >= 19) session.uploadFile(new DocumentUpload(data));
+        if (requestCode == REQ_UPLOAD_FILE && Build.VERSION.SDK_INT >= 19) {
+            session.uploadFile(new DocumentUpload(act.getApplicationContext(), handler, data));
+        }
     }
 
     /** The document the user picked. All of it but the messages runs on the upload thread. */
-    private final class DocumentUpload implements SpiceSession.UploadSource {
+    private static final class DocumentUpload implements SpiceSession.UploadSource {
+        private final Context app; /* not the activity: an upload can outlive it */
+        private final Handler handler;
         private final Intent data;
         private byte[] whole; /* only when the provider does not tell the size */
 
-        DocumentUpload(Intent data) { this.data = data; }
+        DocumentUpload(Context app, Handler handler, Intent data) {
+            this.app = app;
+            this.handler = handler;
+            this.data = data;
+        }
 
-        @Override public String name() { return SafModern.queryDisplayName(act, data); }
+        @Override public String name() { return SafModern.queryDisplayName(app, data); }
 
         @Override public long size() throws IOException {
-            long size = SafModern.querySize(act, data);
+            long size = SafModern.querySize(app, data);
             if (size < 0L) {
-                whole = SafModern.readUriBytes(act, data, MAX_UPLOAD_BYTES);
+                whole = SafModern.readUriBytes(app, data, MAX_UPLOAD_BYTES);
                 size = whole.length;
             }
             if (size > MAX_UPLOAD_BYTES) {
-                throw new IOException(act.getString(R.string.upload_too_large_fmt, MAX_UPLOAD_BYTES >> 20));
+                throw new IOException(app.getString(R.string.upload_too_large_fmt, MAX_UPLOAD_BYTES >> 20));
             }
             return size;
         }
 
         @Override public InputStream open() throws IOException {
-            return whole != null ? new ByteArrayInputStream(whole) : SafModern.open(act, data);
+            return whole != null ? new ByteArrayInputStream(whole) : SafModern.open(app, data);
         }
 
         @Override public void onStarted(String name) {
-            say(act.getString(R.string.toast_upload_started_fmt, name));
+            say(app.getString(R.string.toast_upload_started_fmt, name));
         }
 
         @Override public void onRefused(Exception cause) {
-            say(cause == null ? act.getString(R.string.toast_upload_blocked)
-                    : act.getString(R.string.toast_file_read_error_fmt, cause.getMessage()));
+            say(cause == null ? app.getString(R.string.toast_upload_blocked)
+                    : app.getString(R.string.toast_file_read_error_fmt, cause.getMessage()));
         }
 
         private void say(final String text) {
             handler.post(new Runnable() {
                 @Override public void run() {
-                    Toast.makeText(act, text, Toast.LENGTH_LONG).show();
+                    Toast.makeText(app, text, Toast.LENGTH_LONG).show();
                 }
             });
         }

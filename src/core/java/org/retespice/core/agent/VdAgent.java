@@ -201,9 +201,11 @@ public final class VdAgent {
     /** Streaming VDAgentMessage reassembler over raw AGENT_DATA chunks. */
     public static final class RxStream {
         private static final int START_BYTES = 65536;
+        /** For everything but clipboard and file data. */
+        private static final int MAX_CONTROL_BYTES = 65536;
 
         public interface MessageHandler {
-            /** @param payload null for a clipboard over the limit of this stream, which is not stored */
+            /** @param payload null for a clipboard over the limit of this stream; other large messages are dropped */
             void onMessage(int type, long opaque, byte[] payload);
         }
 
@@ -271,7 +273,8 @@ public final class VdAgent {
                             }
                             dispatched++;
                         } else {
-                            boolean skip = type == CLIPBOARD && msgSize > maxClipboard;
+                            boolean skip = type == CLIPBOARD ? msgSize > maxClipboard
+                                    : type != FILE_XFER_DATA && msgSize > MAX_CONTROL_BYTES;
                             payload = skip ? null : new byte[Math.min(msgSize, START_BYTES)];
                             readingPayload = true;
                         }
@@ -296,6 +299,7 @@ public final class VdAgent {
                         payload = null;
                         payloadPos = 0;
                         readingPayload = false;
+                        if (done == null && t != CLIPBOARD) continue;
                         if (handler != null) {
                             handler.onMessage(t, op, done);
                         }

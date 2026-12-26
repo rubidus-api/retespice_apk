@@ -2,12 +2,16 @@
 package org.retespice.apk;
 
 import android.os.Looper;
+import android.os.SystemClock;
+import android.view.InputDevice;
+import android.view.MotionEvent;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.Map;
 
+import org.retespice.core.ViewportMath;
 import org.retespice.core.audio.AudioState;
 import org.retespice.core.config.GlobalSettings;
 import org.retespice.core.config.Profile;
@@ -16,7 +20,7 @@ import org.retespice.core.display.DisplayBudget;
 import org.retespice.core.proto.SpiceChannel;
 import org.retespice.core.proto.SpiceProto;
 
-/** Life and end of a session on Android, without an app or a server: T063 and T064. */
+/** Life and end of a session on Android, without an app or a server: T063, T064 and T087. */
 public final class AndroidSessionTest {
 
     private static volatile Throwable uncaught;
@@ -37,6 +41,7 @@ public final class AndroidSessionTest {
             lostInputsAreReported();
             closeReleasesKeys();
             closeDoesNotWait();
+            fingersLeftOver();
             recordRestarts();
             check(uncaught == null, "no exception reached the default handler: " + uncaught);
             System.out.println("AndroidSessionTest PASS");
@@ -172,6 +177,85 @@ public final class AndroidSessionTest {
             if (SpiceProto.getU16LE(sent, at + 8) == type) n++;
         }
         return n;
+    }
+
+    /** Two fingers go down at y=100, move 60 down, one is lifted and the other moves on: T087. */
+    private static void fingersLeftOver() throws Exception {
+        for (final String mode : new String[] { "direct", "touchpad", "zoom" }) {
+            for (int lifted = 0; lifted < 2; lifted++) {
+                final Rig r = new Rig();
+                r.session.currentMouseMode = SpiceProto.MOUSE_MODE_CLIENT;
+                final float[] pan = new float[2];
+                final float[] jump = new float[1];
+                ViewerTouchController t = new ViewerTouchController(new ViewerTouchController.Host() {
+                    @Override public SpiceSession session() { return r.session; }
+                    @Override public ViewportMath.ViewerLayout currentLayout() {
+                        return ViewportMath.computeViewerLayout("1:1", new ViewportMath.RectI(0, 0, 800, 600),
+                                800, 600, 1f, 0f, 0f, 0);
+                    }
+                    @Override public int guestWidth() { return 800; }
+                    @Override public int guestHeight() { return 600; }
+                    @Override public int activeHeadIndex() { return 0; }
+                    @Override public int imeBottomPx() { return 0; }
+                    @Override public int viewHeightPx() { return 600; }
+                    @Override public float zoom() { return 2f; }
+                    @Override public void setZoomAndPan(float z, float x, float y) {
+                        jump[0] = Math.max(jump[0], Math.abs(x - pan[0]) + Math.abs(y - pan[1]));
+                        pan[0] = x;
+                        pan[1] = y;
+                    }
+                    @Override public float panX() { return pan[0]; }
+                    @Override public float panY() { return pan[1]; }
+                    @Override public boolean isZoomMode() { return "zoom".equals(mode); }
+                    @Override public boolean isTouchpadMode() { return "touchpad".equals(mode); }
+                    @Override public boolean isPointerTaken() { return false; }
+                    @Override public void onVirtualCursorMoved(int gx, int gy) {}
+                    @Override public void onUserInteractionStart() {}
+                    @Override public void onUserInteractionEnd() {}
+                });
+                touch(t, MotionEvent.ACTION_DOWN, 100, 100);
+                touch(t, MotionEvent.ACTION_POINTER_DOWN | 1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT, 100, 100, 500, 100);
+                for (int y = 110; y <= 160; y += 10) touch(t, MotionEvent.ACTION_MOVE, 100, y, 500, y);
+                touch(t, MotionEvent.ACTION_POINTER_UP | lifted << MotionEvent.ACTION_POINTER_INDEX_SHIFT, 100, 160, 500, 160);
+                Thread.sleep(150);
+                int moves = count(r.inputs.sent(), SpiceProto.MSGC_INPUTS_MOUSE_POSITION);
+                int x = lifted == 0 ? 500 : 100;
+                for (int y = 170; y <= 260; y += 10) touch(t, MotionEvent.ACTION_MOVE, x, y);
+                touch(t, MotionEvent.ACTION_UP, x, 260);
+                Thread.sleep(150);
+                byte[] sent = r.inputs.sent();
+                String what = mode + ", finger " + lifted + " lifted first: ";
+                if ("zoom".equals(mode)) {
+                    check(jump[0] <= 20f, what + "the picture does not jump, most " + jump[0]);
+                } else {
+                    int wheel = count(sent, SpiceProto.MSGC_INPUTS_MOUSE_PRESS);
+                    check(wheel == 2, what + "two wheel steps and no other button, presses " + wheel);
+                    check(count(sent, SpiceProto.MSGC_INPUTS_MOUSE_POSITION) == moves, what + "the pointer stays");
+                }
+                r.session.close();
+                check(threadsGone(), what + "threads end");
+            }
+        }
+    }
+
+    private static void touch(ViewerTouchController t, int action, float... xy) {
+        int n = xy.length / 2;
+        MotionEvent.PointerProperties[] p = new MotionEvent.PointerProperties[n];
+        MotionEvent.PointerCoords[] c = new MotionEvent.PointerCoords[n];
+        for (int i = 0; i < n; i++) {
+            p[i] = new MotionEvent.PointerProperties();
+            p[i].id = i;
+            p[i].toolType = MotionEvent.TOOL_TYPE_FINGER;
+            c[i] = new MotionEvent.PointerCoords();
+            c[i].x = xy[2 * i];
+            c[i].y = xy[2 * i + 1];
+            c[i].pressure = 1f;
+        }
+        long now = SystemClock.uptimeMillis();
+        MotionEvent ev = MotionEvent.obtain(now, now, action, n, p, c, 0, 0, 1f, 1f, 0, 0,
+                InputDevice.SOURCE_TOUCHSCREEN, 0);
+        t.onTouchEvent(ev);
+        ev.recycle();
     }
 
     private static void closeReleasesKeys() throws Exception {
