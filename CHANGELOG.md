@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 This project follows Keep a Changelog.
 
+## [0.2.4] - 2026-12-26
+
+### Changed
+
+- On Android 5.0 and newer the guest screen, the video and the pointer are drawn with OpenGL ES. A small change sends only its own pixels to the GPU instead of the whole screen. Session Info shows `Render: GL`.
+- If OpenGL does not work on a device, the app goes on with the former way by itself. `renderer=canvas` in the settings file chooses it for good.
+- A change beside a playing video no longer waits until the current video frame is decoded.
+
+### Fixed
+
+- The Integer scale and 1:1 with a whole zoom are sharp again on Android 10 and newer.
+
 ## [0.2.3] - 2026-12-26
 
 ### Fixed

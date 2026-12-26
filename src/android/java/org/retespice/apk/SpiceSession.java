@@ -122,7 +122,8 @@ final class SpiceSession implements Closeable {
 
     private int cursorDecodeErrCount;
     volatile int renderFps;
-    volatile boolean renderHwCanvas;
+    /** "GL", "HW" or "SW" canvas. */
+    volatile String renderPath = "";
 
     /* Synchronized vdagent Unicode clipboard-paste state */
     private final Object unicodePasteLock = new Object();
@@ -1007,7 +1008,7 @@ final class SpiceSession implements Closeable {
               .append(" H265=").append(st.streamFramesByCodec[SpiceProto.VIDEO_CODEC_H265])
               .append('\n');
         }
-        sb.append("Render: ").append(renderHwCanvas ? "HW" : "SW")
+        sb.append("Render: ").append(renderPath)
           .append(" (").append(renderFps).append(" fps)");
         long mjpegDroppedFrames = video.droppedFrames();
         if (mjpegDroppedFrames > 0L) {

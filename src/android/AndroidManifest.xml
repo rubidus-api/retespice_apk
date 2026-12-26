@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.retespice"
-    android:versionCode="21"
-    android:versionName="0.2.3"
+    android:versionCode="22"
+    android:versionName="0.2.4"
     android:installLocation="auto">
 
     <!-- Best-effort minSdk 9 floor (D2); raise promptly to 16 or 21 on real friction.

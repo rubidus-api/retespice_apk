@@ -10,6 +10,7 @@ import android.graphics.RectF;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Process;
+import android.os.SystemClock;
 import android.view.SurfaceHolder;
 
 import org.retespice.core.ViewportMath;
@@ -20,13 +21,15 @@ import org.retespice.core.video.VideoMemory;
 
 /**
  * Draws the guest screen, the video on top of it and the pointer, on a thread of its own. The thread
- * owns the bitmaps and frees them when it ends. It gets what the UI decides as one View object, so a
+ * owns the painter and the pointer image and frees them when it ends. It gets what the UI decides as one View object, so a
  * frame never mixes old and new values.
  */
 final class ViewerRenderer {
 
     static final int BACKGROUND = 0xFF121418;
     private static final int MAX_RETRIES = 30;
+    /** After as many failures in a row OpenGL is given up for this viewer. */
+    private static final int MAX_GL_FAILURES = 3;
 
     /** On the UI thread. */
     interface Host {
@@ -83,28 +86,30 @@ final class ViewerRenderer {
     private boolean running;
     private boolean dirty;
     private boolean fullUpload = true;
+    private boolean detach;
     private int retries;
 
     /** Held while drawing: once setSurfaceReady(false) returns, nothing touches the surface. */
     private final Object surfaceLock = new Object();
     private volatile boolean surfaceReady;
+    private volatile int surfaceGen;
 
     /* The render thread asks for a nudge, the UI thread gives it. */
     private volatile int nudgePrimGen = -1;
     private volatile boolean nudgeArmed;
 
     /* Render thread only. */
-    private final Paint drawPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
-    private final Paint crispPaint = new Paint();
-    private final Paint guardPaint = new Paint();
-    private final Paint cursorPaint = new Paint();
-    private boolean allowHwCanvas = true;
-    private Bitmap backBitmap;
+    private ScreenPainter painter;
+    private boolean allowGl;
+    private int glFailures;
+    private int paintedSurfaceGen;
     private long backBytes;
     private int backW;
     private int backH;
     private Bitmap cursorBitmap;
     private long cursorBitmapGen = -1;
+    private static final long FALLBACK_GEN = -2L;
+    private Bitmap fallbackPointer;
     private int uploadedPrimGen = -1;
     private int uploadedHeadsGen = -1;
     private int uploadedHeadIdx = -1;
@@ -135,6 +140,8 @@ final class ViewerRenderer {
         this.pointer = pointer;
         this.handler = handler;
         this.host = host;
+        allowGl = Build.VERSION.SDK_INT >= GlPainter.MIN_SDK && !session.budget.preferRgb565
+                && !"canvas".equals(session.settings.renderer);
         for (int i = 0; i < dirtyRectsTmp.length; i++) dirtyRectsTmp[i] = new DisplayState.Rect();
     }
 
@@ -154,16 +161,42 @@ final class ViewerRenderer {
     void request() {
         synchronized (lock) {
             dirty = true;
-            lock.notify();
+            lock.notifyAll();
         }
     }
 
     void setSurfaceReady(boolean ready) {
         synchronized (surfaceLock) { surfaceReady = ready; }
+        if (!ready) detachSurface();
+    }
+
+    /** OpenGL holds the surface between two frames too; it has to let go before the surface ends. */
+    private void detachSurface() {
+        synchronized (lock) {
+            if (!running) return;
+            detach = true;
+            lock.notifyAll();
+            long end = SystemClock.uptimeMillis() + 800L;
+            try {
+                while (detach) {
+                    long left = end - SystemClock.uptimeMillis();
+                    if (left <= 0L) return;
+                    lock.wait(left);
+                }
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    /** A new surface or a new size. */
+    void surfaceChanged() {
+        surfaceGen++; // UI thread only
+        setSurfaceReady(true);
     }
 
     void surfaceCreated() {
-        setSurfaceReady(true);
+        surfaceChanged();
         synchronized (lock) { retries = 0; }
     }
 
@@ -211,13 +244,25 @@ final class ViewerRenderer {
         }
         try {
             while (true) {
-                boolean full;
+                boolean full = false;
+                boolean leave;
                 synchronized (lock) {
-                    while (running && !dirty) lock.wait();
+                    while (running && !dirty && !detach) lock.wait();
                     if (!running) return;
-                    dirty = false;
-                    full = fullUpload;
-                    fullUpload = false;
+                    leave = detach;
+                    if (!leave) {
+                        dirty = false;
+                        full = fullUpload;
+                        fullUpload = false;
+                    }
+                }
+                if (leave) {
+                    if (painter != null) painter.releaseSurface();
+                    synchronized (lock) {
+                        detach = false;
+                        lock.notifyAll();
+                    }
+                    continue;
                 }
                 try {
                     renderFrame(full);
@@ -228,17 +273,40 @@ final class ViewerRenderer {
         } catch (InterruptedException ex) {
             session.logRing.append("Drawing interrupted"); // nobody does that
         } finally {
-            if (backBitmap != null) {
-                backBitmap.recycle();
-                backBitmap = null;
-                memory.release(backBytes);
-                backBytes = 0;
+            dropPainter();
+            synchronized (lock) {
+                detach = false;
+                lock.notifyAll();
             }
             if (cursorBitmap != null) {
                 cursorBitmap.recycle();
                 cursorBitmap = null;
             }
+            if (fallbackPointer != null) fallbackPointer.recycle();
+            fallbackPointer = null;
         }
+    }
+
+    private ScreenPainter painter() {
+        if (painter == null) {
+            painter = allowGl ? new GlPainter(holder) : new CanvasPainter(holder, session.budget.preferRgb565);
+        }
+        return painter;
+    }
+
+    /** The next frame starts with a new painter and the whole picture. */
+    private void dropPainter() {
+        if (painter != null) painter.release();
+        painter = null;
+        memory.release(backBytes);
+        backBytes = 0L;
+        backW = backH = 0;
+    }
+
+    private void glFailed(String why, boolean forGood) {
+        dropPainter();
+        if (forGood || ++glFailures >= MAX_GL_FAILURES) allowGl = false;
+        session.logRing.append("OpenGL drawing failed: " + why + (allowGl ? "" : "; using Canvas"));
     }
 
     /** One frame may fail for lack of memory; a picture that keeps failing ends the session. */
@@ -348,7 +416,6 @@ final class ViewerRenderer {
                     if (gw > 0 && gh > 0) {
                         int headsGen = display.headsGeneration();
                         boolean needFull = forceFullUpload
-                                || backBitmap == null || backBitmap.isRecycled()
                                 || backW != gw || backH != gh
                                 || uploadedPrimGen != primGenSnap
                                 || uploadedHeadsGen != headsGen
@@ -357,13 +424,11 @@ final class ViewerRenderer {
                                 || uploadedHeadLeft != headLeft
                                 || uploadedHeadTop != headTop;
                         if (needFull) {
-                            if (!ensureBitmap(gw, gh)) {
+                            if (!ensurePicture(gw, gh)) {
                                 failed(new OutOfMemoryError("guest picture " + gw + "x" + gh));
                                 return;
                             }
-                            backBitmap.setPixels(surf.pixels,
-                                    headTop * surf.width + headLeft,
-                                    surf.width, 0, 0, gw, gh);
+                            painter.putPixels(surf.pixels, headTop * surf.width + headLeft, surf.width, 0, 0, gw, gh);
                             uploadedPrimGen = primGenSnap;
                             uploadedHeadsGen = headsGen;
                             uploadedHeadIdx = headIdx;
@@ -380,13 +445,12 @@ final class ViewerRenderer {
                                 int ix1 = Math.min(headRectTmp.right, dr.right);
                                 int iy1 = Math.min(headRectTmp.bottom, dr.bottom);
                                 if (ix1 > ix0 && iy1 > iy0) {
-                                    backBitmap.setPixels(surf.pixels,
-                                            iy0 * surf.width + ix0,
-                                            surf.width,
-                                            ix0 - headLeft,
-                                            iy0 - headTop,
-                                            ix1 - ix0,
-                                            iy1 - iy0);
+                                    if (!painter.putPixels(surf.pixels, iy0 * surf.width + ix0, surf.width,
+                                            ix0 - headLeft, iy0 - headTop, ix1 - ix0, iy1 - iy0)) {
+                                        painter.putPixels(surf.pixels, headTop * surf.width + headLeft,
+                                                surf.width, 0, 0, gw, gh);
+                                        break;
+                                    }
                                 }
                             }
                         }
@@ -401,92 +465,89 @@ final class ViewerRenderer {
         this.guestW = gw;
         this.guestH = gh;
 
-        // Step B: lock surface (GPU HW canvas on API 26+, else SW canvas) under surfaceLock only
+        // Step B: draw on the surface, under surfaceLock only
         boolean overflow = false;
         boolean needHudPlace = false;
         boolean posted = false;
-        boolean usedHw = false;
         boolean needRetry = false;
         synchronized (surfaceLock) {
             if (surfaceReady) {
-                Canvas canvas = null;
+                ScreenPainter p = painter();
                 boolean drewVideo = false;
+                boolean begun = false;
+                String glProblem = null;
+                if (paintedSurfaceGen != surfaceGen) {
+                    paintedSurfaceGen = surfaceGen;
+                    p.surfaceChanged();
+                }
                 try {
-                    if (allowHwCanvas && Build.VERSION.SDK_INT >= 26) {
-                        canvas = SurfaceModern.lockHardwareCanvas(holder);
-                        if (canvas != null) {
-                            usedHw = true;
-                        } else {
-                            allowHwCanvas = false;
-                        }
-                    }
-                    if (canvas == null) {
-                        canvas = holder.lockCanvas();
-                    }
-                    if (canvas == null) {
+                    begun = p.begin();
+                    if (!begun) {
                         needRetry = true;
                     } else {
-                        int cw = canvas.getWidth();
-                        int ch = canvas.getHeight();
+                        int cw = p.width();
+                        int ch = p.height();
                         int imeB = v.imeBottom;
                         ViewportMath.Insets eff = v.insets;
                         // Never shrink guest viewport when soft keyboard opens; pan instead.
                         ViewportMath.RectI safe = ViewportMath.computeSafeViewport(cw, ch, eff);
                         int occludedBottom = imeB > 0 ? Math.max(0, imeB - eff.bottom) : 0;
 
-                        if (shown && backBitmap != null && !backBitmap.isRecycled() && gw > 0 && gh > 0) {
+                        if (shown && gw > 0 && gh > 0) {
                             ViewportMath.ViewerLayout vl = ViewportMath.computeViewerLayout(
                                     v.scaleMode, safe, gw, gh, v.zoom, v.panX, v.panY, occludedBottom);
                             layout = vl;
 
-                            guardPaint.setColor(BACKGROUND);
                             int dl = vl.dstRect.left;
                             int dt = vl.dstRect.top;
                             int dr = vl.dstRect.right;
                             int db = vl.dstRect.bottom;
-                            if (dt > 0) canvas.drawRect(0, 0, cw, dt, guardPaint);
-                            if (db < ch) canvas.drawRect(0, db, cw, ch, guardPaint);
-                            if (dl > 0) canvas.drawRect(0, Math.max(0, dt), dl, Math.min(ch, db), guardPaint);
-                            if (dr < cw) canvas.drawRect(dr, Math.max(0, dt), cw, Math.min(ch, db), guardPaint);
+                            if (dt > 0) p.fill(0, 0, cw, dt, BACKGROUND);
+                            if (db < ch) p.fill(0, db, cw, ch, BACKGROUND);
+                            if (dl > 0) p.fill(0, Math.max(0, dt), dl, Math.min(ch, db), BACKGROUND);
+                            if (dr < cw) p.fill(dr, Math.max(0, dt), cw, Math.min(ch, db), BACKGROUND);
 
                             srcRectTmp.set(vl.srcRect.left, vl.srcRect.top, vl.srcRect.right, vl.srcRect.bottom);
                             dstRectTmp.set(dl, dt, dr, db);
-                            canvas.drawBitmap(backBitmap, srcRectTmp, dstRectTmp, vl.crispNearest ? crispPaint : drawPaint);
+                            p.drawPicture(srcRectTmp, dstRectTmp, vl.crispNearest);
 
                             if (overlay != null && overlay.surfaceId == headSurfId) {
-                                drewVideo = drawStreamOverlay(canvas, vl, overlay, headLeft, headTop);
+                                drewVideo = drawStreamOverlay(p, vl, overlay, headLeft, headTop);
                             }
 
-                            drawCursorOverlay(canvas, vl, v, headLeft, headTop);
+                            drawCursorOverlay(p, vl, v, headLeft, headTop);
                             overflow = (vl.scrollMaxX > 2 || vl.scrollMaxY > 2);
                             needHudPlace = !v.hudPlaced;
                         } else {
-                            canvas.drawColor(BACKGROUND);
+                            p.fill(0, 0, cw, ch, BACKGROUND);
                         }
 
                         if (v.marginPreview) {
-                            guardPaint.setColor(0x559B1B30);
-                            if (eff.top > 0) canvas.drawRect(0, 0, cw, eff.top, guardPaint);
-                            if (eff.bottom > 0) canvas.drawRect(0, ch - eff.bottom, cw, ch, guardPaint);
-                            if (eff.left > 0) canvas.drawRect(0, 0, eff.left, ch, guardPaint);
-                            if (eff.right > 0) canvas.drawRect(cw - eff.right, 0, cw, ch, guardPaint);
+                            int red = 0x559B1B30;
+                            if (eff.top > 0) p.fill(0, 0, cw, eff.top, red);
+                            if (eff.bottom > 0) p.fill(0, ch - eff.bottom, cw, ch, red);
+                            if (eff.left > 0) p.fill(0, 0, eff.left, ch, red);
+                            if (eff.right > 0) p.fill(cw - eff.right, 0, cw, ch, red);
                         }
                     }
                 } catch (RuntimeException surfaceFailure) {
                     needRetry = true;
+                    glProblem = surfaceFailure.getMessage();
                 } finally {
-                    if (canvas != null) {
+                    if (begun) {
                         try {
-                            holder.unlockCanvasAndPost(canvas);
+                            p.end();
                             posted = !needRetry;
                         } catch (RuntimeException surfaceLost) {
                             needRetry = true;
+                            glProblem = surfaceLost.getMessage();
                         }
                     }
                     if (posted && drewVideo && overlay.codecType == SpiceProto.VIDEO_CODEC_MJPEG) {
                         session.video.timings.posted(overlay.sequence, System.nanoTime() - overlay.receivedNanos);
                     }
                 }
+                if (glProblem != null && p instanceof GlPainter) glFailed(glProblem, false);
             } else {
                 needRetry = true;
             }
@@ -499,7 +560,8 @@ final class ViewerRenderer {
 
         if (posted) {
             synchronized (lock) { retries = 0; }
-            session.renderHwCanvas = usedHw;
+            glFailures = 0;
+            session.renderPath = painter.name();
             long nowMs = android.os.SystemClock.uptimeMillis();
             if (fpsWindowStartMs == 0L) {
                 fpsWindowStartMs = nowMs;
@@ -534,7 +596,7 @@ final class ViewerRenderer {
     }
 
     private boolean drawStreamOverlay(
-            Canvas canvas, ViewportMath.ViewerLayout vl,
+            ScreenPainter p, ViewportMath.ViewerLayout vl,
             VideoPipeline.Overlay ov, int headLeft, int headTop) {
         if (!DisplayState.visibleClip(ov.clipRects) || ov.bitmap == null || ov.bitmap.isRecycled()
                 || ov.dest == null || ov.w <= 0 || ov.h <= 0
@@ -572,30 +634,19 @@ final class ViewerRenderer {
                 float ir = Math.min(vl.dstRect.right, crR);
                 float ib = Math.min(vl.dstRect.bottom, cb);
                 if (ir <= il || ib <= it) continue;
-                canvas.save();
-                canvas.clipRect(il, it, ir, ib);
-                if (!topDown) {
-                    canvas.scale(1f, -1f, (dl + dr) * 0.5f, (dt + db) * 0.5f);
-                }
-                canvas.drawBitmap(ov.bitmap, streamSrcTmp, streamDstTmp, drawPaint);
-                canvas.restore();
+                p.drawVideo(ov.bitmap, ov.sequence, streamSrcTmp, streamDstTmp, !topDown, il, it, ir, ib);
                 drawn = true;
             }
         } else {
-            canvas.save();
-            canvas.clipRect(vl.dstRect.left, vl.dstRect.top, vl.dstRect.right, vl.dstRect.bottom);
-            if (!topDown) {
-                canvas.scale(1f, -1f, (dl + dr) * 0.5f, (dt + db) * 0.5f);
-            }
-            canvas.drawBitmap(ov.bitmap, streamSrcTmp, streamDstTmp, drawPaint);
-            canvas.restore();
+            p.drawVideo(ov.bitmap, ov.sequence, streamSrcTmp, streamDstTmp, !topDown,
+                    vl.dstRect.left, vl.dstRect.top, vl.dstRect.right, vl.dstRect.bottom);
             drawn = true;
         }
         return drawn;
     }
 
     /** The virtual cursor is relative to the head on screen, that of the server to the whole surface. */
-    private void drawCursorOverlay(Canvas canvas, ViewportMath.ViewerLayout vl, View v, int headLeft, int headTop) {
+    private void drawCursorOverlay(ScreenPainter p, ViewportMath.ViewerLayout vl, View v, int headLeft, int headTop) {
         if (vl.srcRect.width() <= 0 || vl.srcRect.height() <= 0) return;
         boolean touchpad = v.touchpad;
         boolean localCross = v.crosshair;
@@ -624,7 +675,7 @@ final class ViewerRenderer {
         float vy = vl.dstRect.top + (cy - vl.srcRect.top) * sy;
 
         if (localCross) {
-            drawMonPeekCrosshair(canvas, vx, vy, session.activeMouseButtonsMask());
+            drawMonPeekCrosshair(p, vx, vy, session.activeMouseButtonsMask());
             return;
         }
 
@@ -641,70 +692,66 @@ final class ViewerRenderer {
                 cursorBitmap.setPixels(curImg.pixels, 0, curImg.width, 0, 0, curImg.width, curImg.height);
                 cursorBitmapGen = gen;
             }
-            canvas.drawBitmap(cursorBitmap, vx - curImg.hotX, vy - curImg.hotY, cursorPaint);
+            // On whole pixels: between them its edges would blur.
+            p.drawPointer(cursorBitmap, gen, Math.round(vx - curImg.hotX), Math.round(vy - curImg.hotY));
         } else {
-            // Crisp fallback pointer for Touchpad Mode when guest cursor shape hasn't arrived
-            float r = UiTheme.dp(ctx, 6);
-            cursorPaint.setColor(0xFFFFFFFF);
-            cursorPaint.setStyle(Paint.Style.FILL);
-            canvas.drawCircle(vx, vy, r, cursorPaint);
-            cursorPaint.setColor(0xFF000000);
-            cursorPaint.setStyle(Paint.Style.STROKE);
-            cursorPaint.setStrokeWidth(Math.max(1f, UiTheme.dp(ctx, 2)));
-            canvas.drawCircle(vx, vy, r, cursorPaint);
+            // Fallback pointer for Touchpad Mode while the guest has not sent one
+            if (fallbackPointer == null) fallbackPointer = ring(UiTheme.dp(ctx, 6), Math.max(1f, UiTheme.dp(ctx, 2)));
+            float half = fallbackPointer.getWidth() * 0.5f;
+            p.drawPointer(fallbackPointer, FALLBACK_GEN, vx - half, vy - half);
         }
     }
 
-    private void drawMonPeekCrosshair(Canvas canvas, float vx, float vy, int buttonsMask) {
+    private static Bitmap ring(float r, float stroke) {
+        int size = 2 * (int) Math.ceil(r + stroke);
+        Bitmap image = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(image);
+        Paint paint = new Paint();
+        paint.setColor(0xFFFFFFFF);
+        canvas.drawCircle(size * 0.5f, size * 0.5f, r, paint);
+        paint.setColor(0xFF000000);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(stroke);
+        canvas.drawCircle(size * 0.5f, size * 0.5f, r, paint);
+        return image;
+    }
+
+    /** Black outline around a vivid cross, 3 to 1 (MonPeek style). */
+    private void drawMonPeekCrosshair(ScreenPainter p, float vx, float vy, int buttonsMask) {
         float d = ctx.getResources().getDisplayMetrics().density;
-        float innerW = Math.max(1.5f, d * 1.15f);
-        float outerW = innerW * 3.0f;
-        float arm = UiTheme.dp(ctx, 11);
-        float x0 = vx - arm;
-        float x1 = vx + arm;
-        float y0 = vy - arm;
-        float y1 = vy + arm;
-
-        boolean prevAa = cursorPaint.isAntiAlias();
-        Paint.Cap prevCap = cursorPaint.getStrokeCap();
-        cursorPaint.setAntiAlias(false);
-        cursorPaint.setStyle(Paint.Style.STROKE);
-        cursorPaint.setStrokeCap(Paint.Cap.SQUARE);
-
-        // Exact 3:1 black outline + vivid inner cross (MonPeek style)
-        cursorPaint.setColor(CursorState.CROSSHAIR_COLOR_OUTLINE);
-        cursorPaint.setStrokeWidth(outerW);
-        canvas.drawLine(x0, vy, x1, vy, cursorPaint);
-        canvas.drawLine(vx, y0, vx, y1, cursorPaint);
-
-        cursorPaint.setColor(CursorState.crosshairColorForButtons(buttonsMask));
-        cursorPaint.setStrokeWidth(innerW);
-        canvas.drawLine(x0, vy, x1, vy, cursorPaint);
-        canvas.drawLine(vx, y0, vx, y1, cursorPaint);
-
-        cursorPaint.setStrokeCap(prevCap);
-        cursorPaint.setAntiAlias(prevAa);
+        int line = Math.max(1, Math.round(Math.max(1.5f, d * 1.15f)));
+        int arm = UiTheme.dp(ctx, 11);
+        int left = Math.round(vx - line * 0.5f), top = Math.round(vy - line * 0.5f);
+        cross(p, left - line, top - line, 3 * line, arm, CursorState.CROSSHAIR_COLOR_OUTLINE);
+        cross(p, left, top, line, arm, CursorState.crosshairColorForButtons(buttonsMask));
     }
 
-    private boolean ensureBitmap(int w, int h) {
-        if (backBitmap != null && backW == w && backH == h && !backBitmap.isRecycled()) return true;
-        Bitmap.Config cfg = session.budget.preferRgb565 ? Bitmap.Config.RGB_565 : Bitmap.Config.ARGB_8888;
-        long bytes = (session.budget.preferRgb565 ? 2L : 4L) * w * h;
-        if (!memory.reserve(bytes)) return false;
-        Bitmap replacement;
-        try {
-            replacement = Bitmap.createBitmap(w, h, cfg);
-        } catch (IllegalArgumentException | OutOfMemoryError allocationFailure) {
-            memory.release(bytes);
-            return false;
+    /** On whole pixels, so that every line is equally wide. */
+    private static void cross(ScreenPainter p, int left, int top, int line, int arm, int argb) {
+        p.fill(left - arm, top, left + line + arm, top + line, argb);
+        p.fill(left, top - arm, left + line, top + line + arm, argb);
+    }
+
+    /** Room for the guest picture. Without room for a texture the Canvas may still do. */
+    private boolean ensurePicture(int w, int h) {
+        for (;;) {
+            ScreenPainter p = painter();
+            if (backW == w && backH == h) return true;
+            long bytes = p.pictureBytes(w, h);
+            memory.release(backBytes);
+            backBytes = 0L;
+            backW = backH = 0;
+            if (memory.reserve(bytes)) {
+                if (p.setPicture(w, h)) {
+                    backBytes = bytes;
+                    backW = w;
+                    backH = h;
+                    return true;
+                }
+                memory.release(bytes);
+            }
+            if (!(p instanceof GlPainter)) return false;
+            glFailed("no picture of " + w + "x" + h, true);
         }
-        if (Build.VERSION.SDK_INT >= 12) SurfaceModern.setHasAlphaFalse(replacement);
-        if (backBitmap != null) backBitmap.recycle();
-        memory.release(backBytes);
-        backBytes = bytes;
-        backBitmap = replacement;
-        backW = w;
-        backH = h;
-        return true;
     }
 }

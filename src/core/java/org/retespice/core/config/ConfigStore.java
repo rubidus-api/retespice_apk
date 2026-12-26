@@ -484,6 +484,7 @@ public final class ConfigStore {
         m.put("default_tls", s.defaultTls ? "1" : "0");
         m.put("image_compression", s.preferredCompression);
         m.put("scale_mode", s.scaleMode);
+        m.put("renderer", s.renderer);
         m.put("force_resolution", s.forceResolution ? "1" : "0");
         m.put("forced_width", String.valueOf(s.forcedWidth));
         m.put("forced_height", String.valueOf(s.forcedHeight));
@@ -555,6 +556,7 @@ public final class ConfigStore {
             if (!"lz".equals(val)) s.preferredCompression = val;
         }
         else if ("scale_mode".equals(key)) s.scaleMode = val;
+        else if ("renderer".equals(key)) s.renderer = val;
         else if ("force_resolution".equals(key)) s.forceResolution = parseBool(val, false);
         else if ("forced_width".equals(key)) s.forcedWidth = parseInt(val, s.forcedWidth);
         else if ("forced_height".equals(key)) s.forcedHeight = parseInt(val, s.forcedHeight);

@@ -76,6 +76,8 @@ public final class GlobalSettings {
     public boolean defaultTls = true;
     public String preferredCompression = "auto_glz";
     public String scaleMode = "fit";
+    /** "auto" or "canvas". Only in the settings file: a way out if OpenGL misbehaves on a device. */
+    public String renderer = "auto";
     public boolean forceResolution = false;
     public int forcedWidth = 1920;
     public int forcedHeight = 1080;
@@ -108,6 +110,7 @@ public final class GlobalSettings {
         c.defaultTls = defaultTls;
         c.preferredCompression = preferredCompression;
         c.scaleMode = scaleMode;
+        c.renderer = renderer;
         c.forceResolution = forceResolution;
         c.forcedWidth = forcedWidth;
         c.forcedHeight = forcedHeight;
@@ -140,6 +143,7 @@ public final class GlobalSettings {
     public void normalize() {
         preferredCompression = oneOf(preferredCompression, "auto_glz",
                 "off", "auto_glz", "auto_lz", "quic", "glz", "lz", "lz4");
+        renderer = oneOf(renderer, "auto", "canvas");
         scaleMode = oneOf(scaleMode, "fit",
                 "fit", "1:1", "one_to_one", "stretch", "integer", "auto_resize");
         if ("one_to_one".equals(scaleMode)) scaleMode = "1:1";

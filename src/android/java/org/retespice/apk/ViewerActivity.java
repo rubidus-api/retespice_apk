@@ -1027,7 +1027,7 @@ public class ViewerActivity extends Activity implements
 
     @Override
     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
-        renderer.setSurfaceReady(true);
+        renderer.surfaceChanged();
         positionHudViews();
         syncRenderParams(true);
         scheduleAutoResize();

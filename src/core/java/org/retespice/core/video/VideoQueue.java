@@ -6,9 +6,11 @@ import java.util.LinkedList;
 import org.retespice.core.display.DisplayState;
 import org.retespice.core.display.DisplayState.StreamJob;
 import org.retespice.core.display.DisplayState.Rect;
+import org.retespice.core.display.OverlayRegion;
 
 /** One display producer and one MJPEG consumer. Ownership transfers at put().
- * The producer must awaitIdle before changing stream state or writing the overlay. */
+ * The producer must awaitIdle before changing stream state or writing the overlay. A draw that only
+ * replaces pixels beside every frame in here need not wait: see touches(). */
 public final class VideoQueue {
     public static final class Frame {
         public final StreamJob job;
@@ -84,6 +86,22 @@ public final class VideoQueue {
     public synchronized void awaitIdle() throws IOException {
         while (!closed && (active != null || !pending.isEmpty())) waitForWorker();
         if (closed) throw new IOException("video queue closed");
+    }
+
+    /**
+     * True if a frame that waits or is being decoded covers a part of area on that surface. Once false it
+     * stays false until the producer puts another frame, so the producer can draw there in the meantime.
+     */
+    public synchronized boolean touches(int surfaceId, Rect[] area) {
+        if (active != null && touches(active, surfaceId, area)) return true;
+        for (Frame f : pending) {
+            if (touches(f, surfaceId, area)) return true;
+        }
+        return false;
+    }
+
+    private static boolean touches(Frame f, int surfaceId, Rect[] area) {
+        return f.job.surfaceId == surfaceId && OverlayRegion.touches(new Rect[] { f.job.dest }, area);
     }
 
     public synchronized void close() {

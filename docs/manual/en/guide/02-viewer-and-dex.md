@@ -63,7 +63,7 @@ If the guest display is asleep when you connect, ReteSpice wakes it by itself: i
 
 Open the viewer menu and tap **KB** to switch modes. **Auto** accepts composed text. When the guest agent and clipboard policy allow it, committed Unicode text goes through the guest clipboard and may replace its contents. **Direct Keys** requests raw key events. For Korean input without clipboard paste, select the two-set layout in the guest and use the **한/영** quick key.
 
-In Session Info, MJPEG p50, p95 and p99 show the median and upper percentiles of time from receiving a frame to submitting it to Canvas. The values exclude network transit and panel refresh. The dropped count tracks pending frames replaced by newer ones. New settings default to `lz` compression.
+In Session Info, MJPEG p50, p95 and p99 show the median and upper percentiles of time from receiving a frame to submitting it to the screen. The values exclude network transit and panel refresh. The dropped count tracks pending frames replaced by newer ones. New settings default to `lz` compression.
 
 On a slow link, try **Report video arrival so the server adapts quality (experimental)** in **Settings**. It is off by default, applies from the next connection, and makes no difference on a fast link. Session Info shows how many reports were sent.
 

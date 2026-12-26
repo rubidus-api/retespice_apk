@@ -208,6 +208,20 @@ final class VideoPipelineTests {
         q.done();
         q.awaitIdle();
         c.checkEq("no retained bytes", 0L, q.bytes());
+        Rect[] beside = { new Rect(4,0,8,4) }, over = { new Rect(4,0,8,4), new Rect(1,1,3,3) };
+        c.check("T089 empty queue touches nothing", !q.touches(0, over));
+        q.put(a, new byte[2]);
+        q.put(b, new byte[2]);
+        c.check("T089 waiting frame", q.touches(0, over) && !q.touches(0, beside));
+        c.check("T089 other surface", !q.touches(1, over));
+        c.check("T089 edges do not touch", !q.touches(0, new Rect[] { new Rect(2,0,4,4), new Rect(0,4,2,6) }));
+        q.take();
+        c.check("T089 frame being decoded", q.touches(0, new Rect[] { new Rect(0,0,1,1) }));
+        q.done();
+        c.check("T089 finished frame", !q.touches(0, new Rect[] { new Rect(0,0,1,1) })
+                && q.touches(0, new Rect[] { new Rect(0,3,1,4) }));
+        q.take();
+        q.done();
         boolean refused = false;
         try { q.put(a, new byte[9]); } catch (java.io.IOException expected) { refused = true; }
         c.check("oversized body rejected", refused && q.bytes() == 0);

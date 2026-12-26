@@ -522,6 +522,11 @@ public final class TestRunner {
         checkEq("the old default is not a choice", "auto_glz", cmp.settings.preferredCompression);
         checkEq("an old choice stays", "quic", ConfigStore.parseKeep(
                 "[settings]\npreferred_compression=quic\n").settings.preferredCompression);
+        ConfigStore.ParseResult drawn = ConfigStore.parseKeep("[settings]\nrenderer=canvas\n");
+        checkEq("renderer=canvas is kept", "canvas", ConfigStore.parseKeep(ConfigStore.updateInPlace(
+                "[settings]\nrenderer=canvas\n", drawn.profiles, drawn.settings, null)).settings.renderer);
+        checkEq("renderer is automatic otherwise", "auto",
+                ConfigStore.parseKeep("[settings]\nrenderer=vulkan\n").settings.renderer);
         cmp.settings.preferredCompression = "lz";
         String cmpSaved = ConfigStore.updateInPlace(cmpIni, cmp.profiles, cmp.settings, null);
         checkEq("LZ can still be chosen", "lz", ConfigStore.parseKeep(cmpSaved).settings.preferredCompression);

@@ -493,7 +493,7 @@ final class VideoPipeline {
     private void onMessage(int type, byte[] body) throws IOException {
         boolean data = type == SpiceProto.MSG_DISPLAY_STREAM_DATA || type == SpiceProto.MSG_DISPLAY_STREAM_DATA_SIZED;
         if (!data) {
-            queue.awaitIdle();
+            if (!besideVideo(type, body)) queue.awaitIdle();
             needsRender = true;
         }
         if (type == SpiceProto.MSG_DISPLAY_MARK || type == SpiceProto.MSG_DISPLAY_SURFACE_CREATE) immediate = true;
@@ -510,6 +510,21 @@ final class VideoPipeline {
             }
             logDisplayError(type, ex);
         }
+    }
+
+    /**
+     * True for a draw that neither the frames in the queue nor the one on the screen can notice, in
+     * either order. The queue is asked first: a frame that leaves it in between is on the screen then.
+     */
+    private boolean besideVideo(int type, byte[] body) {
+        if (body.length < 4) return false;
+        int surfaceId = SpiceProto.getI32LE(body, 0);
+        DisplayState.Rect[] area = OverlayRegion.replaced(type, body, surfaceId);
+        if (area == null || queue.touches(surfaceId, area)) return false;
+        Overlay o;
+        synchronized (overlayLock) { o = front; }
+        return o == null || o.surfaceId != surfaceId
+                || !OverlayRegion.touches(new DisplayState.Rect[] { o.dest }, area);
     }
 
     private void onDisplayMessage(int type, byte[] body) throws IOException, CodecException {

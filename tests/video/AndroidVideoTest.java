@@ -46,7 +46,7 @@ public final class AndroidVideoTest {
                 "reuse");
         SpiceSession unused = session(8, null);
         ViewerRenderer viewer = new ViewerRenderer(null, unused, null, null, null, null);
-        Method draw = ViewerRenderer.class.getDeclaredMethod("drawStreamOverlay", Canvas.class,
+        Method draw = ViewerRenderer.class.getDeclaredMethod("drawStreamOverlay", ScreenPainter.class,
                 ViewportMath.ViewerLayout.class, VideoPipeline.Overlay.class, int.class, int.class);
         draw.setAccessible(true);
         ViewportMath.RectI r = new ViewportMath.RectI(0, 0, 32, 32);
@@ -61,12 +61,16 @@ public final class AndroidVideoTest {
         VideoPipeline.Overlay snap = new VideoPipeline.Overlay(plain, new DisplayState.Rect[0]);
         input.eraseColor(0xff000000);
         Canvas canvas = new Canvas(input);
-        draw.invoke(viewer, canvas, layout, snap, 0, 0);
+        CanvasPainter painter = new CanvasPainter(null, false);
+        Field target = CanvasPainter.class.getDeclaredField("canvas");
+        target.setAccessible(true);
+        target.set(painter, canvas);
+        draw.invoke(viewer, painter, layout, snap, 0, 0);
         check(input.getPixel(0,0) == 0xff000000, "empty clip hidden");
         snap = new VideoPipeline.Overlay(plain, new DisplayState.Rect[] { new DisplayState.Rect(0,0,8,8) });
-        draw.invoke(viewer, canvas, layout, snap, 0, 0);
+        draw.invoke(viewer, painter, layout, snap, 0, 0);
         check(input.getPixel(0,0) != 0xff000000 && input.getPixel(20,20) == 0xff000000, "partial clip");
-        draw.invoke(viewer, canvas, layout, plain, 0, 0);
+        draw.invoke(viewer, painter, layout, plain, 0, 0);
         check(input.getPixel(20,20) != 0xff000000, "unclipped");
         check(JpegModern.decodeToBitmap(jpeg, 0, jpeg.length, 1, 1, null, false) == null,
                 "reject oversized JPEG before scaling");
@@ -208,7 +212,7 @@ public final class AndroidVideoTest {
         ViewerRenderer viewer = new ViewerRenderer(null, session, (android.view.SurfaceHolder) holder, null,
                 new android.os.Handler(), null);
         viewer.surfaceCreated();
-        field("allowHwCanvas").setBoolean(viewer, false);
+        field("allowGl").setBoolean(viewer, false);
         Method render = ViewerRenderer.class.getDeclaredMethod("renderFrame", boolean.class);
         render.setAccessible(true);
         render.invoke(viewer, true);

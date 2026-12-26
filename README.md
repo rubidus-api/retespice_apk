@@ -1,4 +1,4 @@
-[한국어](README.ko.md) | **English** · [Pages](https://rubidus-api.github.io/retespice_apk/) · [Releases](https://github.com/rubidus-api/retespice_apk/releases) · [APK v0.2.3](https://github.com/rubidus-api/retespice_apk/releases/download/v0.2.3/retespice-0.2.3.apk) · [Manual](https://rubidus-api.github.io/retespice_apk/en/manual/) · [PDF(en)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.2.3/retespice-manual-0.2.3-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.2.3/retespice-manual-0.2.3-ko.pdf)
+[한국어](README.ko.md) | **English** · [Pages](https://rubidus-api.github.io/retespice_apk/) · [Releases](https://github.com/rubidus-api/retespice_apk/releases) · [APK v0.2.4](https://github.com/rubidus-api/retespice_apk/releases/download/v0.2.4/retespice-0.2.4.apk) · [Manual](https://rubidus-api.github.io/retespice_apk/en/manual/) · [PDF(en)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.2.4/retespice-manual-0.2.4-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/retespice_apk/releases/download/v0.2.4/retespice-manual-0.2.4-ko.pdf)
 
 # ReteSpice
 
@@ -12,7 +12,7 @@ A lightweight, pure-Java SPICE client for Android under the MIT license, inspire
 
 ## Status
 
-ReteSpice `v0.2.3` does less work for each video frame, keeps the Wi-Fi radio awake while the guest screen is visible, and lets the server choose the image compression, which sends less data when you scroll. Clicks and wheel turns act where the pointer is, and a video frame that does not fit in memory no longer ends the session. You can cancel a connection attempt, and an import asks before it changes saved connections or turns off TLS.
+ReteSpice `v0.2.4` draws the guest screen with OpenGL ES on Android 5.0 and newer, so a small change sends only its own pixels to the GPU. It does less work for each video frame, keeps the Wi-Fi radio awake while the guest screen is visible, and lets the server choose the image compression, which sends less data when you scroll. Clicks and wheel turns act where the pointer is, and a video frame that does not fit in memory no longer ends the session. You can cancel a connection attempt, and an import asks before it changes saved connections or turns off TLS.
 
 ## Features
 
@@ -43,7 +43,7 @@ Requires JDK and Android SDK command-line tools only (no Gradle, no AndroidX, no
 sh scripts/test.sh                 # Pure-Java unit, codec, loopback & soak tests
 sh scripts/build.sh                # Two-pass javac, api-check (minSdk 9 / Android 2.3), single-dex debug APK
 sh scripts/build.sh --unsigned     # Deterministic unsigned APK for reproducibility verification
-sh scripts/emulator.sh <avd-name> dist/retespice-0.2.3-debug.apk
+sh scripts/emulator.sh <avd-name> dist/retespice-0.2.4-debug.apk
 ```
 
 ## Guest Setup
