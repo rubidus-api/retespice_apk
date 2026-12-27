@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <rect x="0" y="0" width="256" height="256" rx="56" fill="#9b1b30"/>
+  
+  <g fill="#ffffff">
+    
+    <path d="M40 42 H67 C77 42 82 48 82 56 C82 63 78 68 71 70 L84 90 H72 L60 71 H50 V90 H40 Z M50 51 V62 H65 C70 62 72 59.5 72 56.5 C72 53.5 70 51 65 51 Z"/>
+    
+    <path d="M96 42 H130 V51 H106 V61 H126 V70 H106 V81 H130 V90 H96 Z"/>
+    
+    <path d="M140 42 H178 V51 H164 V90 H154 V51 H140 Z"/>
+    
+    <path d="M188 42 H222 V51 H198 V61 H218 V70 H198 V81 H222 V90 H188 Z"/>
+  </g>
+  
+  <rect x="44" y="114" width="168" height="82" rx="14" fill="none" stroke="#ffffff" stroke-width="13"/>
+  
+  <rect x="116" y="196" width="24" height="19" fill="#ffffff"/>
+  <rect x="86" y="209" width="84" height="13" rx="6.5" fill="#ffffff"/>
+  
+  <polygon points="108,130 156,156 135,161 146,181 136,186 125,166 108,177" fill="#ffffff"/>
+</svg>
