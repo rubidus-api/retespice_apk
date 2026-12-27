@@ -31,10 +31,42 @@ final class InputCursorTests {
         testFitFillsMargins(c);
         testFreePlacement(c);
         testBoxOnDisplayEdge(c);
+        testKeyboardHeightAfterTurn(c);
         testViewportLayoutAndSnap(c);
         testCursorLargeCacheAndInputPacing(c);
         testEvdevHangulAndImeTextBridge(c);
         testFourChannelMockSession(c);
+    }
+
+    /** 480x800 turned to 800x480 and back; the viewer window and the probe window follow in any order. */
+    private static void testKeyboardHeightAfterTurn(DisplayCodecTests.Checker c) {
+        for (int first = 0; first < 2; first++) {
+            String order = first == 0 ? "probe first: " : "viewer first: ";
+            KeyboardHeight k = new KeyboardHeight();
+            c.checkEq(order + "no keyboard", 0, k.measure(480, 800, 800, 480, 800, 0));
+            c.checkEq(order + "keyboard", 300, k.measure(480, 800, 500, 480, 500, 0));
+            c.checkEq(order + "keyboard closed", 0, k.measure(480, 800, 800, 480, 800, 0));
+            k.forget();
+            if (first == 0) k.measure(480, 800, 480, 800, 480, 0);
+            else k.measure(800, 480, 800, 480, 800, 0);
+            c.checkEq(order + "no keyboard after the turn", 0, k.measure(800, 480, 480, 800, 480, 0));
+            c.checkEq(order + "keyboard after the turn", 200, k.measure(800, 480, 280, 800, 280, 0));
+            k.forget();
+            if (first == 0) k.measure(800, 480, 500, 480, 500, 0);
+            else k.measure(480, 800, 280, 800, 280, 0);
+            c.checkEq(order + "keyboard open while turning back", 300, k.measure(480, 800, 500, 480, 500, 0));
+        }
+        // As seen on Android 10: only the probe is late.
+        KeyboardHeight late = new KeyboardHeight();
+        late.measure(480, 800, 800, 480, 800, 0);
+        late.forget();
+        late.measure(800, 480, 800, 800, 480, 0);
+        c.checkEq("probe late: no keyboard after the turn", 0, late.measure(800, 480, 480, 800, 480, 0));
+        late.forget();
+        late.measure(480, 800, 480, 480, 800, 0);
+        c.checkEq("probe late: no keyboard after turning back", 0, late.measure(480, 800, 800, 480, 800, 0));
+        c.checkEq("below a cutout", 0, new KeyboardHeight().measure(480, 800, 760, 480, 800, 40));
+        c.checkEq("a navigation bar is no keyboard", 0, new KeyboardHeight().measure(480, 800, 728, 480, 728, 0));
     }
 
     private static void testXtScancode(DisplayCodecTests.Checker c) {

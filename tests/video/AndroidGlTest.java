@@ -5,8 +5,16 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.PixelFormat;
+import android.graphics.SurfaceTexture;
 import android.media.Image;
 import android.media.ImageReader;
+import android.opengl.EGL14;
+import android.opengl.EGLConfig;
+import android.opengl.EGLContext;
+import android.opengl.EGLDisplay;
+import android.opengl.EGLSurface;
+import android.opengl.GLES11Ext;
+import android.opengl.GLES20;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -52,6 +60,7 @@ public final class AndroidGlTest {
                 benchmark(true);
                 benchmark(false);
             } else {
+                surfaceTurns();
                 sizesChange();
                 samePicture();
                 surfaceComesAndGoes();
@@ -66,8 +75,8 @@ public final class AndroidGlTest {
     }
 
     /** A surface whose frames can be read, behind a SurfaceHolder. */
-    private static final class Screen implements InvocationHandler {
-        final int w, h;
+    private static class Screen implements InvocationHandler {
+        int w, h;
         final ImageReader reader;
         final SurfaceHolder holder;
         volatile boolean broken;
@@ -130,6 +139,116 @@ public final class AndroidGlTest {
             }
             image.close();
             return out;
+        }
+    }
+
+    /**
+     * Changes its size and stays the same surface, as that of a SurfaceView does when the display turns.
+     * Its frames are read with an OpenGL context of the calling thread, so only the Canvas can draw on it.
+     */
+    private static final class TurningScreen extends Screen {
+        private static final int ROOM = 640;
+        private final EGLDisplay display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY);
+        private final EGLContext context;
+        private final EGLSurface target;
+        private final SurfaceTexture texture;
+        private final Surface surface;
+        private final int program;
+        private final float[] matrix = new float[16];
+        private long last;
+
+        TurningScreen(int w, int h) {
+            super(w, h);
+            EGL14.eglInitialize(display, new int[1], 0, new int[1], 0);
+            EGLConfig[] found = new EGLConfig[1];
+            EGL14.eglChooseConfig(display, new int[] { EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8,
+                    EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT, EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                    EGL14.EGL_NONE }, 0, found, 0, 1, new int[1], 0);
+            context = EGL14.eglCreateContext(display, found[0], EGL14.EGL_NO_CONTEXT,
+                    new int[] { EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE }, 0);
+            target = EGL14.eglCreatePbufferSurface(display, found[0],
+                    new int[] { EGL14.EGL_WIDTH, ROOM, EGL14.EGL_HEIGHT, ROOM, EGL14.EGL_NONE }, 0);
+            check(EGL14.eglMakeCurrent(display, target, target, context), "a context to read with");
+            int[] name = new int[1];
+            GLES20.glGenTextures(1, name, 0);
+            texture = new SurfaceTexture(name[0]);
+            texture.setDefaultBufferSize(w, h);
+            surface = new Surface(texture);
+            program = GLES20.glCreateProgram();
+            shader(GLES20.GL_VERTEX_SHADER, "attribute vec4 p; uniform mat4 m; varying vec2 t;"
+                    + "void main() { gl_Position = vec4(p.xy * 2.0 - 1.0, 0.0, 1.0); t = (m * vec4(p.xy, 0.0, 1.0)).xy; }");
+            shader(GLES20.GL_FRAGMENT_SHADER, "#extension GL_OES_EGL_image_external : require\n"
+                    + "precision highp float; varying vec2 t; uniform samplerExternalOES s;"
+                    + "void main() { gl_FragColor = texture2D(s, t); }");
+            GLES20.glLinkProgram(program);
+            GLES20.glUseProgram(program);
+            GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_NEAREST);
+            GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_NEAREST);
+            java.nio.FloatBuffer corners = ByteBuffer.allocateDirect(32).order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer();
+            corners.put(new float[] { 0, 0, 1, 0, 0, 1, 1, 1 }).position(0);
+            int at = GLES20.glGetAttribLocation(program, "p");
+            GLES20.glEnableVertexAttribArray(at);
+            GLES20.glVertexAttribPointer(at, 2, GLES20.GL_FLOAT, false, 0, corners);
+        }
+
+        private void shader(int type, String source) {
+            int shader = GLES20.glCreateShader(type);
+            GLES20.glShaderSource(shader, source);
+            GLES20.glCompileShader(shader);
+            GLES20.glAttachShader(program, shader);
+        }
+
+        void turn() {
+            int old = w;
+            w = h;
+            h = old;
+            texture.setDefaultBufferSize(w, h);
+        }
+
+        @Override public Object invoke(Object proxy, Method m, Object[] args) throws Throwable {
+            String n = m.getName();
+            if (n.equals("getSurface")) return surface;
+            if (n.equals("lockHardwareCanvas")) return Surface.class.getMethod("lockHardwareCanvas").invoke(surface);
+            if (n.equals("lockCanvas")) return surface.lockCanvas(null);
+            if (n.equals("unlockCanvasAndPost")) surface.unlockCanvasAndPost((Canvas) args[0]);
+            return null;
+        }
+
+        /** What stays on the display when nothing is drawn any more. */
+        @Override int[] pixels() throws Exception {
+            boolean any = false;
+            for (long quiet = SystemClock.uptimeMillis() + 300L, end = quiet + 15000L; ; Thread.sleep(5)) {
+                texture.updateTexImage();
+                long now = SystemClock.uptimeMillis();
+                if (texture.getTimestamp() != last) {
+                    last = texture.getTimestamp();
+                    any = true;
+                    quiet = now + 300L;
+                }
+                if (any && now > quiet) break;
+                check(now < end, "a frame arrives");
+            }
+            texture.getTransformMatrix(matrix);
+            GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "m"), 1, false, matrix, 0);
+            GLES20.glViewport(0, 0, w, h);
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+            ByteBuffer b = ByteBuffer.allocateDirect(4 * w * h);
+            GLES20.glReadPixels(0, 0, w, h, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, b);
+            check(GLES20.glGetError() == GLES20.GL_NO_ERROR, "the frame is read");
+            int[] out = new int[w * h];
+            for (int i = 0; i < out.length; i++) {
+                int at = 4 * ((h - 1 - i / w) * w + i % w);
+                out[i] = 0xff000000 | (b.get(at) & 0xff) << 16 | (b.get(at + 1) & 0xff) << 8 | (b.get(at + 2) & 0xff);
+            }
+            return out;
+        }
+
+        void close() {
+            surface.release();
+            texture.release();
+            EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT);
+            EGL14.eglDestroySurface(display, target);
+            EGL14.eglDestroyContext(display, context);
         }
     }
 
@@ -312,6 +431,37 @@ public final class AndroidGlTest {
             gl.close();
             canvas.close();
         }
+    }
+
+    /** The display turns and nothing else happens: the one picture drawn after that has to be complete. */
+    private static void surfaceTurns() throws Exception {
+        if (android.os.Build.VERSION.SDK_INT < 26) return; // no hardware Canvas
+        int[][] right = new int[2][];
+        for (int i = 0; i < 2; i++) {
+            Viewer v = new Viewer(new Screen(i == 0 ? 360 : 500, i == 0 ? 500 : 360), false);
+            v.view("stretch", 1f, 0f, 0f, false, false, false);
+            right[i] = v.draw(true, "HW");
+            v.close();
+        }
+        TurningScreen screen = new TurningScreen(360, 500);
+        Viewer v = new Viewer(screen, false);
+        v.view("stretch", 1f, 0f, 0f, false, false, false);
+        int wrong = 0;
+        for (int i = 0; i < 8; i++) {
+            if (i > 0) {
+                screen.turn();
+                v.renderer.surfaceChanged();
+            }
+            int[] now = v.draw(true, "HW");
+            int off = 0;
+            for (int p = 0; p < now.length; p++) if (now[p] != right[i % 2][p]) off++;
+            System.out.println("turn " + i + ": " + off + " of " + now.length + " pixels differ");
+            if (off > now.length / 50) wrong++; // the reader takes a neighbouring pixel in a few places
+            compared++;
+        }
+        v.close();
+        screen.close();
+        check(wrong == 0, wrong + " of 8 pictures are wrong after a turn");
     }
 
     /** The guest changes its resolution again and again; every first picture after that has to be complete. */

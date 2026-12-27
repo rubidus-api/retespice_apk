@@ -564,6 +564,7 @@ public class ViewerActivity extends Activity implements
 
         imeLayoutListener = new ViewTreeObserver.OnGlobalLayoutListener() {
             @Override public void onGlobalLayout() {
+                if (keyboardProbe != null) keyboardProbe.onGlobalLayout();
                 checkImeStateChanged();
             }
         };

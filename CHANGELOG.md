@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 This project follows Keep a Changelog.
 
+## [0.2.6] - 2026-12-27
+
+### Fixed
+
+- With `renderer=canvas` on Android 8.0 and newer, the picture fills the screen again after every turn of the display. Before, sometimes only a part of the old size was drawn until the next change.
+- On Android 10 and older, turning the display no longer makes the app take the keyboard for open, which moved the floating controls.
+
 ## [0.2.5] - 2026-12-27
 
 ### Fixed

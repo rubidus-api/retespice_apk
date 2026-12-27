@@ -22,6 +22,8 @@ final class CanvasPainter implements ScreenPainter {
     private final Paint color = new Paint();
     private boolean allowHardware = true;
     private boolean hardware;
+    /** Size of the last frame of the hardware Canvas; 0 before the first one. */
+    private int postedW, postedH;
     private Bitmap back;
     private Canvas canvas;
 
@@ -59,6 +61,13 @@ final class CanvasPainter implements ScreenPainter {
         canvas = null;
         if (allowHardware && Build.VERSION.SDK_INT >= 26) {
             canvas = SurfaceModern.lockHardwareCanvas(holder);
+            if (canvas != null && postedW != 0 && (canvas.getWidth() != postedW || canvas.getHeight() != postedH)) {
+                // The buffer for this frame may be there since the last one, in the old size. Use it up.
+                canvas.drawColor(ViewerRenderer.BACKGROUND);
+                postedW = postedH = 0;
+                holder.unlockCanvasAndPost(canvas);
+                canvas = SurfaceModern.lockHardwareCanvas(holder);
+            }
             hardware = canvas != null;
             allowHardware = hardware;
         }
@@ -94,6 +103,10 @@ final class CanvasPainter implements ScreenPainter {
     @Override public void end() {
         Canvas done = canvas;
         canvas = null;
+        if (hardware) {
+            postedW = done.getWidth();
+            postedH = done.getHeight();
+        }
         holder.unlockCanvasAndPost(done);
     }
 

@@ -12,6 +12,7 @@ import android.view.ViewTreeObserver;
 import android.view.WindowManager;
 import android.widget.PopupWindow;
 
+import org.retespice.core.KeyboardHeight;
 import org.retespice.core.diag.LogRing;
 
 /**
@@ -31,7 +32,7 @@ final class KeyboardProbe implements ViewTreeObserver.OnGlobalLayoutListener {
     private final Host host;
     private PopupWindow popup;
     private View view;
-    private int maxHeight;
+    private final KeyboardHeight keyboard = new KeyboardHeight();
     private volatile int height;
 
     KeyboardProbe(Activity act, View root, LogRing log, Host host) {
@@ -44,7 +45,7 @@ final class KeyboardProbe implements ViewTreeObserver.OnGlobalLayoutListener {
     int height() { return height; }
 
     /** After a change of the screen the largest height so far means nothing. */
-    void forgetHeight() { maxHeight = 0; }
+    void forgetHeight() { keyboard.forget(); }
 
     void show() {
         if (act.isFinishing() || popup != null || root.getWindowToken() == null) return;
@@ -67,17 +68,14 @@ final class KeyboardProbe implements ViewTreeObserver.OnGlobalLayoutListener {
         }
     }
 
+    /** Also for the viewer to call when its own window was laid out: after a turn that may come last. */
     @Override
     public void onGlobalLayout() {
-        if (view == null) return;
-        int rootH = root.getHeight();
-        int h = view.getHeight();
+        if (view == null || view.getHeight() == 0) return; // not laid out yet
         Rect r = new Rect();
         view.getWindowVisibleDisplayFrame(r);
-        maxHeight = Math.max(maxHeight, Math.max(rootH, Math.max(h, r.bottom)));
-        /* The probe window stays below a cutout, the viewer window does not. */
-        int diff = Math.max(maxHeight - host.cutoutTop() - h, maxHeight - r.bottom);
-        int measured = (maxHeight > 0 && diff > (maxHeight / 6)) ? diff : 0;
+        int measured = keyboard.measure(root.getWidth(), root.getHeight(), view.getHeight(),
+                r.width(), r.bottom, host.cutoutTop());
         if (measured != height) {
             height = measured;
             host.onKeyboardHeight();
