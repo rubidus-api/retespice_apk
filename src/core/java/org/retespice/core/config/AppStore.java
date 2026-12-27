@@ -128,9 +128,10 @@ public final class AppStore {
         return new ImportPlan(profiles, unreadable, ConfigStore.parseKeep(fileText));
     }
 
-    /** Changes the list only; call save next. */
+    /** Changes the list, and the renderer if the file names one; call save next. */
     public synchronized void apply(ImportPlan plan) {
         plan.apply(profiles);
+        if (plan.file.hasRenderer) settings.renderer = plan.file.settings.renderer;
         if (text.length() == 0 && !iniProtected) {
             text = plan.file.originalText; // a first import keeps its comments and unknown keys
             unreadable.addAll(plan.file.keptUnreadableSections);

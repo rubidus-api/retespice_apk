@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 This project follows Keep a Changelog.
 
+## [0.2.5] - 2026-12-27
+
+### Fixed
+
+- Importing a file with `renderer=canvas` or `renderer=auto` under `[settings]` now applies that choice. Before, an import took over connections only, so there was no way to leave OpenGL on a normal device. Other settings of the file are still not applied.
+
 ## [0.2.4] - 2026-12-26
 
 ### Changed

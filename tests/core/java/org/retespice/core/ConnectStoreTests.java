@@ -280,6 +280,18 @@ final class ConnectStoreTests {
         c.check("Import: nothing to ask about a new connection only",
                 !back.planImport("[other]\nhost=o\nport=5900\ntls=1\n").needsConsent());
 
+        back.settings.scaleMode = "1:1";
+        back.apply(back.planImport("[settings]\nrenderer=canvas\nscale_mode=fit\n"));
+        back.save();
+        AppStore drawn = new AppStore(dir, new LogRing(8));
+        c.check("Import: the renderer of the file is used, other settings and connections stay",
+                drawn.settings.renderer.equals("canvas") && drawn.settings.scaleMode.equals(back.settings.scaleMode)
+                && !drawn.settings.scaleMode.equals("fit") && drawn.profiles.size() == 3);
+        drawn.apply(drawn.planImport("[settings]\nscale_mode=fit\n"));
+        c.checkEq("Import: a file without a renderer keeps the choice", "canvas", drawn.settings.renderer);
+        drawn.apply(drawn.planImport("[settings]\nrenderer=auto\n"));
+        c.checkEq("Import: renderer=auto goes back", "auto", drawn.settings.renderer);
+
         StringBuilder many = new StringBuilder();
         for (int i = 0; i < 31; i++) many.append("[m").append(i).append("]\nhost=h\nport=5900\ntls=1\n\n");
         ImportPlan full = back.planImport(many.toString());

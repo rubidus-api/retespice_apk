@@ -25,6 +25,8 @@ public final class ConfigStore {
         public final GlobalSettings settings = new GlobalSettings();
         public final List<String> keptUnreadableSections = new ArrayList<String>();
         public final String originalText;
+        /** The file names a renderer; an import takes over this one setting (D23). */
+        boolean hasRenderer;
 
         public ParseResult(String originalText) {
             this.originalText = originalText;
@@ -123,6 +125,7 @@ public final class ConfigStore {
                 }
                 if ("settings".equals(curSecLow)) {
                     applySetting(res.settings, keyLow, val);
+                    if ("renderer".equals(keyLow)) res.hasRenderer = true;
                 } else {
                     Profile p = bySection.get(curSecLow);
                     if (p != null) {
